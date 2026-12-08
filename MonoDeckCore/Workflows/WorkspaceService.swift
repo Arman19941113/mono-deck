@@ -247,7 +247,9 @@ public struct WorkspaceService: Sendable {
     try await checkWorktree(resource, at: path, repository: repository)
     return path
   }
-  func checkedRepository(for resource: Resource, in record: WorkspaceRecord) async throws
+  func checkedRepository(
+    for resource: Resource, in record: WorkspaceRecord, forBranchUpdate: Bool = false
+  ) async throws
     -> RepositoryInspection
   {
     try store.checkBoundary(record.rootURL)
@@ -274,6 +276,12 @@ public struct WorkspaceService: Sendable {
     } else {
       mainWorktreeURL = record.rootURL
       origin = nil
+    }
+    if forBranchUpdate, let origin {
+      var inspection = try await inspectRepository(atMainWorktree: mainWorktreeURL)
+      try await git.checkFetchOrigin(origin, at: mainWorktreeURL)
+      inspection.origin = origin
+      return inspection
     }
     return try await inspectRepository(atMainWorktree: mainWorktreeURL, origin: origin)
   }

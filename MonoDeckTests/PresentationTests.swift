@@ -36,10 +36,10 @@ import Testing
     #expect(text.resultTitle(retained) != text.resultTitle(failed))
   }
 
-  @Test(arguments: ["repo.update", "worktree.update"])
+  @Test(arguments: ["repo.update", "worktree.update", "worktree.pull"])
   func updatesOnlyUseToolbarCompletionWhenThereIsNothingToReport(_ command: String) async throws {
     try await withModel { model in
-      let worktree = command == "worktree.update"
+      let worktree = command != "repo.update"
       let resource: Resource = worktree ? .group("feature") : .repository("repo")
       var current = ItemResult(.repository("current"))
       current.data = ["disposition": "up-to-date"]
@@ -48,8 +48,13 @@ import Testing
         .init(command: command, workspace: root.path, items: unchanged)
       }
       await (try #require(model.operation)).value
-      let completion = model.text.string(
-        worktree ? .uiWorktreesNeedNoUpdate : .uiRepositoriesNeedNoUpdate)
+      let completionMessage: LocalizedStringResource =
+        switch command {
+        case "repo.update": .uiRepositoriesNeedNoUpdate
+        case "worktree.update": .uiWorktreesNeedNoUpdate
+        default: .uiRemoteBranchesNeedNoUpdate
+        }
+      let completion = model.text.string(completionMessage)
       #expect(model.presentation.updateCompletion == completion)
       #expect(model.presentation.result == nil && !model.busy)
 
@@ -80,6 +85,27 @@ import Testing
       #expect(model.presentation.result?.reasonCode == "workspace-record-missing")
       #expect(model.presentation.updateCompletion == nil)
     }
+  }
+
+  @Test(arguments: [AppLocale.english, .simplifiedChinese])
+  func updatesReportNewDefaultBranchesAndConflictedRebases(_ locale: AppLocale) {
+    let text = InterfaceText(locale: locale)
+    var current = ItemResult(.repository("repo"))
+    current.data = [
+      "disposition": "up-to-date", "previous-base": "origin/old", "base": "origin/new",
+    ]
+    current.effects = [.init("update-default-branch", "origin/new")]
+    let update = OperationResult(command: "repo.update", workspace: nil, items: [current])
+    #expect(text.resultDisplayItems(update).map(\.resource) == [current.resource])
+    #expect(text.resultStatus(current) == text.string(.uiUpdatedDefaultBranch))
+
+    let conflict = ItemResult(
+      .member(groupName: "task", repositoryID: "repo"), status: .failed,
+      error: MonoDeckError("rebase-conflict", .worktreeRebaseConflict))
+    #expect(text.resultStatus(conflict) == text.string(.uiRebaseConflictNeedsAttention))
+    #expect(
+      text.resultMessage(conflict, overallMessage: nil)
+        == text.string(.messageWorktreeRebaseConflict))
   }
 
   @Test func repositoryAdditionFailureKeepsFormAndClearsDetailsWithTheError() async throws {

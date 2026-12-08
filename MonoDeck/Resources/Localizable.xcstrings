@@ -455,6 +455,23 @@
         }
       }
     },
+    "message.branchInUseAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Branch '%@' is in use at %@."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分支 %1$@ 正由工作树 %2$@ 使用。"
+          }
+        }
+      }
+    },
     "message.branchIsAlreadyCheckedOut": {
       "extractionState": "manual",
       "localizations": {
@@ -2231,6 +2248,23 @@
         }
       }
     },
+    "message.localDefaultBranchMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local default branch '%@' does not exist."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对应的本地主分支 %@ 不存在。"
+          }
+        }
+      }
+    },
     "message.loginShellCouldNotCompleteCLICheckCheck": {
       "extractionState": "manual",
       "localizations": {
@@ -3710,6 +3744,108 @@
         }
       }
     },
+    "message.worktreeRebaseConflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebase paused with conflicts. Resolve them in this worktree and continue or abort the rebase."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基因冲突暂停。请在此工作树中解决冲突后继续，或中止变基。"
+          }
+        }
+      }
+    },
+    "message.worktreeRebaseContainsMerges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The commits to replay include a merge commit."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待变基的提交中包含合并提交。"
+          }
+        }
+      }
+    },
+    "message.worktreeRebaseNeedsForcePush": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebasing would prevent a fast-forward push to '%@'."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基后将无法以快进方式推送到 %@。"
+          }
+        }
+      }
+    },
+    "message.worktreeRebaseProtectedPaths": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebasing would affect a protected group path or its root .gitignore."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基会影响分组受保护的路径或组根的 .gitignore。"
+          }
+        }
+      }
+    },
+    "message.worktreeRebaseUnrelated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The branches have no common ancestor."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两个分支没有共同祖先。"
+          }
+        }
+      }
+    },
+    "message.worktreeRebaseWouldOverwriteIgnored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebasing could overwrite ignored files in this worktree."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基可能覆盖此工作树中已被 Git 忽略的文件。"
+          }
+        }
+      }
+    },
     "message.worktreeRegistrationIsMissing": {
       "extractionState": "manual",
       "localizations": {
@@ -3723,6 +3859,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Git 工作树注册缺失：%1$@"
+          }
+        }
+      }
+    },
+    "message.worktreeRemoteBranchMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote branch '%@' does not exist."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程分支 %@ 不存在。"
+          }
+        }
+      }
+    },
+    "message.worktreeRemoteUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote '%@' has no configured URL."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程仓库 %@ 未配置 URL。"
           }
         }
       }
@@ -4685,13 +4855,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repository update cancelled"
+            "value": "Default branch sync cancelled"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "已取消更新仓库"
+            "value": "已取消同步主分支"
           }
         }
       }
@@ -4702,13 +4872,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update repositories?"
+            "value": "Sync default branches?"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新仓库？"
+            "value": "同步主分支？"
           }
         }
       }
@@ -4719,13 +4889,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t update repositories"
+            "value": "Couldn’t sync default branches"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法更新仓库"
+            "value": "同步主分支失败"
           }
         }
       }
@@ -4736,13 +4906,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repository update partially completed"
+            "value": "Default branch sync partially completed"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仓库更新部分完成"
+            "value": "同步主分支部分完成"
           }
         }
       }
@@ -4753,13 +4923,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repository update skipped"
+            "value": "Default branch sync skipped"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "已跳过更新仓库"
+            "value": "已跳过同步主分支"
           }
         }
       }
@@ -4770,13 +4940,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repositories updated"
+            "value": "Default branches synced"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仓库已更新"
+            "value": "主分支同步完成"
           }
         }
       }
@@ -4787,13 +4957,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repositories updated with warnings"
+            "value": "Default branches synced with warnings"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仓库已更新，请查看提示"
+            "value": "主分支同步完成，请查看提示"
           }
         }
       }
@@ -4985,19 +5155,104 @@
         }
       }
     },
+    "result.worktreePullCancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following remote branches cancelled"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消跟进远程分支"
+          }
+        }
+      }
+    },
+    "result.worktreePullComplete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktrees updated from remote branches"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟进远程分支完成"
+          }
+        }
+      }
+    },
+    "result.worktreePullFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t follow remote branches"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟进远程分支失败"
+          }
+        }
+      }
+    },
+    "result.worktreePullPartial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following remote branches partially completed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟进远程分支部分完成"
+          }
+        }
+      }
+    },
+    "result.worktreePullSkipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following remote branches skipped"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过跟进远程分支"
+          }
+        }
+      }
+    },
     "result.worktreeUpdateCancelled": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktree update cancelled"
+            "value": "Following default branches cancelled"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树更新已取消"
+            "value": "已取消跟进主分支"
           }
         }
       }
@@ -5008,13 +5263,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktree update complete"
+            "value": "Worktrees updated from default branches"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树更新完成"
+            "value": "跟进主分支完成"
           }
         }
       }
@@ -5025,13 +5280,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktree update failed"
+            "value": "Couldn’t follow default branches"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树更新失败"
+            "value": "跟进主分支失败"
           }
         }
       }
@@ -5042,13 +5297,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktree update partially completed"
+            "value": "Following default branches partially completed"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树更新部分完成"
+            "value": "跟进主分支部分完成"
           }
         }
       }
@@ -5059,13 +5314,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktree update skipped"
+            "value": "Following default branches skipped"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树更新已跳过"
+            "value": "已跳过跟进主分支"
           }
         }
       }
@@ -6811,6 +7066,23 @@
         }
       }
     },
+    "ui.fastForwarded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast-forwarded"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已快进"
+          }
+        }
+      }
+    },
     "ui.filterRepositories": {
       "extractionState": "manual",
       "localizations": {
@@ -6841,6 +7113,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在完成当前项，随后取消…"
+          }
+        }
+      }
+    },
+    "ui.followingRemoteBranches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following remote branches…"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在跟进远程分支…"
+          }
+        }
+      }
+    },
+    "ui.followRemoteBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Remote Branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟进远程分支"
+          }
+        }
+      }
+    },
+    "ui.followRemoteBranchHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetch the same-name branch on origin regardless of the configured upstream, then fast-forward or rebase. Worktrees without a matching remote branch are skipped."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按工作树当前分支的名称，从 origin 获取同名分支，再快进或变基。此操作与上游配置无关，远程缺少同名分支时跳过。"
           }
         }
       }
@@ -7599,13 +7922,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "There are no repositories to update."
+            "value": "There are no repositories to sync."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有可更新的仓库。"
+            "value": "没有可同步的仓库。"
           }
         }
       }
@@ -7899,6 +8222,23 @@
         }
       }
     },
+    "ui.paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂停"
+          }
+        }
+      }
+    },
     "ui.preparingUpdate": {
       "extractionState": "manual",
       "localizations": {
@@ -8035,6 +8375,57 @@
         }
       }
     },
+    "ui.rebase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebase"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基"
+          }
+        }
+      }
+    },
+    "ui.rebaseConflictNeedsAttention": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebase conflict · Resolve manually"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基冲突，需手动处理"
+          }
+        }
+      }
+    },
+    "ui.rebased": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebased"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已变基"
+          }
+        }
+      }
+    },
     "ui.refreshGitDetails": {
       "extractionState": "manual",
       "localizations": {
@@ -8154,6 +8545,57 @@
         }
       }
     },
+    "ui.remoteBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程分支"
+          }
+        }
+      }
+    },
+    "ui.remoteBranchesNeedNoUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktrees already include the latest commits from their matching branches on origin"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各工作树已包含 origin 同名分支的最新提交"
+          }
+        }
+      }
+    },
+    "ui.remoteDefaultBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote default branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程默认分支"
+          }
+        }
+      }
+    },
     "ui.removeRecordEntry": {
       "extractionState": "manual",
       "localizations": {
@@ -8194,13 +8636,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "No repository updates needed"
+            "value": "Local default branches already include the latest commits from origin"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仓库无需更新"
+            "value": "各仓库的本地主分支已包含 origin 默认分支的最新提交"
           }
         }
       }
@@ -9017,6 +9459,23 @@
         }
       }
     },
+    "ui.updatedDefaultBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default branch updated"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认分支已更新"
+          }
+        }
+      }
+    },
     "ui.updateDownloadFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -9047,6 +9506,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "请检查网络连接后重新下载。"
+          }
+        }
+      }
+    },
+    "ui.updatedRemoteRefs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote refs updated"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程跟踪引用已更新"
           }
         }
       }
@@ -9108,13 +9584,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Repositories"
+            "value": "Sync Default Branch"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新仓库"
+            "value": "同步主分支"
           }
         }
       }
@@ -9125,13 +9601,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fetch each repository’s locally recorded default branch from its remote and try to fast-forward the corresponding local branch."
+            "value": "Fetch the default branch advertised by origin, refresh origin/HEAD, and fast-forward the matching local branch in each repository."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "从远端获取各仓库本地记录的默认分支，并尝试快进对应的本地分支。"
+            "value": "获取各仓库 origin 的默认分支，刷新 origin/HEAD，并快进同名本地分支。"
           }
         }
       }
@@ -9244,13 +9720,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Worktrees"
+            "value": "Follow Default Branch"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新工作树"
+            "value": "跟进主分支"
           }
         }
       }
@@ -9261,13 +9737,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use local Git data to try to fast-forward the current branches of group root worktrees and the worktrees within each group."
+            "value": "Fetch the default branch from origin and fast-forward or rebase each task branch onto it. Group roots without an origin are skipped."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用本地 Git 数据，尝试快进分组根工作树和组内工作树的当前分支。"
+            "value": "获取 origin 的默认分支，将各工作树当前分支快进或变基到该分支。没有 origin 的组根会跳过。"
           }
         }
       }
@@ -9312,13 +9788,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updating repositories"
+            "value": "Syncing default branches"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在更新仓库"
+            "value": "正在同步主分支"
           }
         }
       }
@@ -9329,13 +9805,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updating repositories…"
+            "value": "Syncing default branches…"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在更新仓库…"
+            "value": "正在同步主分支…"
           }
         }
       }
@@ -9346,13 +9822,30 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updating worktrees"
+            "value": "Following default branches…"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在更新工作树"
+            "value": "正在跟进主分支…"
+          }
+        }
+      }
+    },
+    "ui.upToDate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已是最新"
           }
         }
       }
@@ -9601,30 +10094,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "No worktree updates needed"
+            "value": "Worktrees already include the latest commits from the default branches on origin"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树无需更新"
-          }
-        }
-      }
-    },
-    "ui.worktreeUpdateSucceeded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updated"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新成功"
+            "value": "各工作树已包含 origin 默认分支的最新提交"
           }
         }
       }

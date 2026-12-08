@@ -51,10 +51,19 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
 4. Select a group or member and use the toolbar to open its directory in an installed agent, editor, terminal, or Git tool. Make changes, commit, and merge in your external tools.
 5. Use Git Browser to review local changes and see which commits are unique to the selected checkout and which commits it is missing. The commit lists compare the checkout with the locally recorded remote default branch.
-6. Update repositories or worktrees as needed.
+6. Choose an update action in the sidebar.
 
-   - Click the update icon in the `repositories` section to **update repositories**. MonoDeck fetches the branch that each repository's local `origin/HEAD` points to, then attempts a fast-forward-only merge in its main worktree. The main worktree must be clean and have the corresponding local branch checked out.
-   - Click the update icon in the `worktrees` section to **update worktrees**. MonoDeck uses local Git data to fast-forward the current branches of registered group roots and their member worktrees. For a member worktree, the base is its repository's local `origin/HEAD`. For a group root, the base is the workspace repository's local `origin/HEAD`, or the branch checked out at the workspace root if that reference is missing. MonoDeck skips a worktree if its base is unavailable, its HEAD is detached, it has uncommitted changes, a Git operation is in progress, or its branch has diverged from the base.
+   | Action | Commit source | Update target | Strategy |
+   | --- | --- | --- | --- |
+   | `repositories` · **Sync Default Branch** | Remote default branch | Local branch with the same name as the default branch | Refresh `origin/HEAD` after fetching. Fast-forward only. Skip a target that is missing, has diverged, or is checked out in another worktree. |
+   | `worktrees` · **Follow Default Branch** | Remote default branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase onto the default branch if the same-name remote branch is absent or the default branch contains its tip. Otherwise, skip. |
+   | `worktrees` · **Follow Remote Branch** | Same-name remote branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase onto the freshly fetched tip. Skip if the remote branch is absent. |
+
+   The remote default branch is the branch currently advertised as the default by `origin`. **Sync Default Branch** requires a clean main worktree with no Git operation in progress when the target branch is checked out there. When another branch is checked out, MonoDeck advances only the target branch and preserves the current checkout's files and index.
+
+   For example, with `dev` checked out, **Follow Remote Branch** always fetches `origin/dev`, even if `dev` tracks another branch or has no upstream. **Follow Default Branch** checks `origin/dev` only when a rebase is needed. It uses the history fetched from `origin` during the operation to determine whether a regular push would be a fast-forward. When the workspace has no `origin`, both actions skip group roots. Each member worktree still uses its own repository's `origin`.
+
+   Both worktree actions require a clean worktree with a local branch checked out and no Git operation in progress. A task branch that already contains the source commit needs no update. MonoDeck skips unrelated histories and any rebase that would replay a merge commit. If a rebase encounters conflicts, the results identify the worktree. Resolve the conflicts there and continue the rebase, or abort it.
 
    ![Worktree update results with updated and skipped items organized by group](./.github/assets/3-worktree-update-results.png)
 

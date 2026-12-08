@@ -37,7 +37,22 @@ extension InterfaceText {
       return string(.messageRepositoryRemoteMustResolveLocalPathInsideTemporary(arg1))
     case .repositoryDirectoryIsMissing: return string(.messageRepositoryDirectoryIsMissing)
     case .repositoryChangedDuringUpdate: return string(.messageRepositoryChangedDuringUpdate)
+    case .branchInUseAt(let branch, let path): return string(.messageBranchInUseAt(branch, path))
+    case .localDefaultBranchMissing(let branch):
+      return string(.messageLocalDefaultBranchMissing(branch))
     case .worktreeChangedDuringUpdate: return string(.messageWorktreeChangedDuringUpdate)
+    case .worktreeRemoteUnavailable(let remote):
+      return string(.messageWorktreeRemoteUnavailable(remote))
+    case .worktreeRemoteBranchMissing(let branch):
+      return string(.messageWorktreeRemoteBranchMissing(branch))
+    case .worktreeRebaseNeedsForcePush(let branch):
+      return string(.messageWorktreeRebaseNeedsForcePush(branch))
+    case .worktreeRebaseUnrelated: return string(.messageWorktreeRebaseUnrelated)
+    case .worktreeRebaseContainsMerges: return string(.messageWorktreeRebaseContainsMerges)
+    case .worktreeRebaseProtectedPaths: return string(.messageWorktreeRebaseProtectedPaths)
+    case .worktreeRebaseWouldOverwriteIgnored:
+      return string(.messageWorktreeRebaseWouldOverwriteIgnored)
+    case .worktreeRebaseConflict: return string(.messageWorktreeRebaseConflict)
     case .worktreeUpdateBaseUnavailable: return string(.messageWorktreeUpdateBaseUnavailable)
     case .worktreeUpdateCannotFastForward: return string(.messageWorktreeUpdateCannotFastForward)
     case .worktreeUpdateOperationInProgress:

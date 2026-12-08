@@ -34,6 +34,73 @@ extension Git {
     }
     return values
   }
+  func branchOccupant(
+    _ branch: String, at repository: URL, excluding worktree: URL? = nil,
+    registrations knownRegistrations: [WorktreeRegistration]? = nil
+  ) async throws -> String? {
+    let entries: [WorktreeRegistration]
+    if let knownRegistrations {
+      entries = knownRegistrations
+    } else {
+      entries = try await registrations(at: repository)
+    }
+    let common = try await run(
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"], at: repository
+    ).text
+    let heads = URL(fileURLWithPath: common).appending(path: "refs/heads")
+    let target = PathSafety.identity(heads.appending(path: branch))
+    func matches(_ name: String) -> Bool {
+      name == branch || PathSafety.identity(heads.appending(path: name)) == target
+    }
+    let excluded = worktree.map(PathSafety.identity)
+    let eligible = entries.filter { PathSafety.identity(URL(fileURLWithPath: $0.path)) != excluded }
+    if let entry = eligible.first(where: { $0.branch.map(matches) == true }) { return entry.path }
+
+    let commonDirectory = URL(fileURLWithPath: common)
+    var directories: [(path: String, directory: URL)] = []
+    if let main = entries.first { directories.append((main.path, commonDirectory)) }
+    let worktrees = commonDirectory.appending(path: "worktrees")
+    if PathSafety.exists(worktrees) {
+      // The administrative directory survives a missing or moved checkout.
+      for directory in try FileManager.default.contentsOfDirectory(
+        at: worktrees, includingPropertiesForKeys: nil)
+      {
+        let gitdir = directory.appending(path: "gitdir")
+        guard PathSafety.exists(gitdir) else { continue }
+        let name = try String(contentsOf: gitdir, encoding: .utf8).trimmingCharacters(in: .newlines)
+        let file =
+          name.hasPrefix("/") ? URL(fileURLWithPath: name) : directory.appending(path: name)
+        directories.append((file.deletingLastPathComponent().path, directory))
+      }
+    }
+    let paths = Dictionary(
+      eligible.map { (PathSafety.identity(URL(fileURLWithPath: $0.path)), $0.path) },
+      uniquingKeysWith: { first, _ in first })
+    // Rebase and bisect can reserve a branch even while the checkout's HEAD is detached.
+    for (path, directory) in directories {
+      guard let checkout = paths[PathSafety.identity(URL(fileURLWithPath: path))] else { continue }
+      for name in ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"] {
+        let file = directory.appending(path: name)
+        guard PathSafety.exists(file) else { continue }
+        let value = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)
+        if value.hasPrefix("refs/heads/") {
+          if matches(String(value.dropFirst("refs/heads/".count))) { return checkout }
+        } else if name == "BISECT_START", matches(value) {
+          return checkout
+        }
+      }
+      let updateRefs = directory.appending(path: "rebase-merge/update-refs")
+      if PathSafety.exists(updateRefs) {
+        let contents = try String(contentsOf: updateRefs, encoding: .utf8)
+        if contents.split(separator: "\n").contains(where: {
+          $0.hasPrefix("refs/heads/") && matches(String($0.dropFirst("refs/heads/".count)))
+        }) {
+          return checkout
+        }
+      }
+    }
+    return nil
+  }
   func checkBranchNotInUse(
     _ branch: String, registrations: [WorktreeRegistration], at repository: URL,
     excluding worktreePath: String? = nil, commonDirectory: String? = nil
@@ -75,6 +142,34 @@ extension Git {
           "origin-mismatch", .repositoryOriginDoesNotMatchWorkspaceRecord(path.path))
       }
     }
+  }
+  func checkFetchOrigin(_ expected: String, at path: URL) async throws {
+    guard try await configuredFetchOriginURL(at: path) == expected else {
+      throw MonoDeckError(
+        "origin-mismatch", .repositoryOriginDoesNotMatchWorkspaceRecord(path.path))
+    }
+  }
+  func configuredFetchOriginURL(at path: URL) async throws -> String? {
+    let urls = try await run(
+      ["config", "--null", "--get-all", "remote.origin.url"], at: path, allowFailure: true)
+    if urls.status == 1 {
+      throw MonoDeckError("remote-unavailable", .worktreeRemoteUnavailable("origin"))
+    }
+    guard urls.status == 0 else {
+      let diagnostic = Self.sanitize(String(decoding: urls.stderr, as: UTF8.self))
+      throw MonoDeckError(
+        "git-failed", .gitFailed("config", Int(urls.status), .diagnostic(diagnostic)))
+    }
+    // An empty entry clears earlier URLs. Compare the first remaining URL before insteadOf rewriting.
+    var fetchURL: String?
+    for value in urls.stdout.split(separator: 0, omittingEmptySubsequences: false).dropLast() {
+      if value.isEmpty {
+        fetchURL = nil
+      } else if fetchURL == nil {
+        fetchURL = String(decoding: value, as: UTF8.self)
+      }
+    }
+    return fetchURL
   }
   func repositoryMetadata(at path: URL, validateHEAD: Bool = false) async throws -> (
     topLevel: String, commonDirectory: String

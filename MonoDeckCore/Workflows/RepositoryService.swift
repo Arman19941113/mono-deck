@@ -416,117 +416,175 @@ extension WorkspaceService {
           item.resource, status: .skipped,
           error: MonoDeckError("resource-missing", .repositoryDirectoryIsMissing))
       }
-      try await git.checkRepository(path, origin: repository.url, main: true)
-      let directory = try RepositoryDirectory(path)
-      let gitDirectory = try RepositoryDirectory(path.appending(path: ".git"))
-      let state = try await repositoryUpdateState(at: path)
-      guard state.changes.isEmpty else {
-        return ItemResult(
-          item.resource, status: .skipped,
-          error: MonoDeckError("working-tree-dirty", .workingTreeHasChanges))
+      try await git.checkRepository(path, main: true)
+      try await git.checkFetchOrigin(repository.url, at: path)
+      let context = try RepositoryUpdateContext(path: path)
+      item.data = [:]
+      let initial = try await repositoryUpdateState(at: path)
+      let refs = try await git.run(
+        ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/heads/"], at: path
+      )
+      var localBranches: [String: String] = [:]
+      for line in refs.stdout.split(separator: 10) {
+        let fields = line.split(separator: 0, omittingEmptySubsequences: false)
+        if fields.count == 3, fields[2].isEmpty {
+          localBranches[String(decoding: fields[0], as: UTF8.self)] = String(
+            decoding: fields[1], as: UTF8.self)
+        }
       }
-      guard let branch = state.branch else {
-        return ItemResult(
-          item.resource, status: .skipped, error: MonoDeckError("detached-head", .detachedHEAD))
+      guard let origin = try await resolvedOriginURL(at: path) else {
+        throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
       }
-      let base = try await git.run(
-        ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: path, allowFailure: true)
-      guard base.status == 0, base.text.hasPrefix("refs/remotes/origin/"),
-        try await git.oid(base.text, at: path) != nil
-      else {
-        throw MonoDeckError("base-unavailable", .baseBranchIsUnavailableFixOriginHEADIn)
+      let base = try await fetchDefaultBranch(at: path, origin: origin)
+      base.recordEffects(in: &item, at: path)
+      let branch = String(base.name.dropFirst("origin/".count))
+      let localRef = "refs/heads/\(branch)"
+      item.data?["branch"] = branch
+      item.data?["base"] = base.name
+      if let checkout = initial.branch, checkout.hasPrefix("refs/heads/") {
+        item.data?["current-branch"] = String(checkout.dropFirst("refs/heads/".count))
       }
-      let remoteBranch = "refs/heads/" + base.text.dropFirst("refs/remotes/origin/".count)
-      guard branch == remoteBranch else {
-        return ItemResult(
-          item.resource, status: .skipped,
-          error: MonoDeckError("not-default-branch", .currentBranchIsNotBaseBranch))
-      }
-      guard let before = state.headOID else {
-        throw MonoDeckError("resource-unavailable", .headIsUnavailable)
-      }
-      let context = RepositoryUpdateContext(
-        directory: directory, gitDirectory: gitDirectory, origin: repository.url,
-        branch: branch, base: base.text, head: before)
       try context.validateIdentity()
-      try checkCancellation()
-      try await checkRemoteBoundary(repository.url, at: path)
-      item.effects.append(.init("update-refs", path.path, state: "unknown"))
-      _ = try await git.run(
-        ["fetch", "--no-recurse-submodules", "origin", "+\(remoteBranch):\(base.text)"], at: path)
-      item.effects[item.effects.count - 1].state = "applied"
-      let target = try await validateRepositoryUpdate(context)
-      item.effects.append(.init("fast-forward", path.path, state: "unknown"))
-      _ = try await git.run(
-        ["merge", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", target],
-        at: path)
-      try context.validateIdentity()
-      let after = try await git.oid("HEAD", at: path)
-      if after != target {
-        guard after == before,
-          try await git.run(
-            ["merge-base", "--is-ancestor", target, before], at: path, allowFailure: true
-          ).status == 0
-        else {
+      try await git.checkRepository(path, main: true)
+      try await git.checkFetchOrigin(repository.url, at: path)
+      let current = try await repositoryUpdateState(at: path)
+      guard current.branch == initial.branch, current.headOID == initial.headOID,
+        try await git.oid(localRef, at: path) == localBranches[localRef]
+      else { throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate) }
+      let checkedOut = current.branch == localRef
+      if let owner = try await git.branchOccupant(
+        branch, at: path, excluding: checkedOut ? path : nil)
+      {
+        item.data?["worktree-path"] = owner
+        throw MonoDeckError("branch-in-use", .branchInUseAt(branch, owner))
+      }
+      guard let before = localBranches[localRef] else {
+        throw MonoDeckError("local-branch-missing", .localDefaultBranchMissing(branch))
+      }
+      if checkedOut {
+        guard current.changes == initial.changes else {
           throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
         }
+        if updateOperationInProgress(in: context.gitDirectory.url) {
+          throw MonoDeckError("git-operation-in-progress", .worktreeUpdateOperationInProgress)
+        }
+        guard current.changes.isEmpty else {
+          throw MonoDeckError("working-tree-dirty", .workingTreeHasChanges)
+        }
+      }
+      if try await isUpdateAncestor(base.oid, of: before, at: path) {
+        item.data?["disposition"] = "up-to-date"
+        return item
+      }
+      guard try await isUpdateAncestor(before, of: base.oid, at: path) else {
+        throw MonoDeckError("not-fast-forward", .worktreeUpdateCannotFastForward)
+      }
+      try context.validateIdentity()
+      guard try await git.oid(base.ref, at: path) == base.oid,
+        try await git.run(
+          ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: path, allowFailure: true
+        ).text == base.ref
+      else { throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate) }
+      try checkCancellation()
+      if checkedOut {
+        let latest = try await repositoryUpdateState(at: path)
+        guard latest.branch == localRef, latest.headOID == before, latest.changes.isEmpty,
+          !updateOperationInProgress(in: context.gitDirectory.url)
+        else { throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate) }
+        item.effects.append(.init("fast-forward", path.path, state: "unknown"))
+        _ = try await git.run(
+          [
+            "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-squash", "--no-autostash",
+            "--no-overwrite-ignore", base.oid,
+          ], at: path, cancellable: false)
+      } else {
+        try await advanceUnoccupiedBranch(
+          localRef, from: before, to: base, in: context, item: &item)
+      }
+      try context.validateIdentity()
+      guard try await git.oid(localRef, at: path, cancellable: false) == base.oid else {
+        throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
       }
       item.effects[item.effects.count - 1].state = "applied"
-      item.data = ["disposition": before == after ? "up-to-date" : "updated"]
+      item.data?["disposition"] = "updated"
     } catch {
-      fail(&item, error)
-      if !item.effects.isEmpty {
+      if let failure = error as? RemoteFetchFailure {
+        item.effects += failure.effects
+        fail(&item, failure.error)
+      } else {
+        fail(&item, error)
+      }
+      if [
+        "branch-in-use", "local-branch-missing", "working-tree-dirty", "git-operation-in-progress",
+        "not-fast-forward",
+      ].contains(item.reasonCode ?? "") {
+        item.status = .skipped
+      }
+      if !item.effects.isEmpty || item.status == .cancelled {
         let path = record.repositoryDirectoryURL(repository.id)
-        let head = try? await git.run(
-          ["rev-parse", "--verify", "HEAD"], at: path, allowFailure: true, cancellable: false)
-        let status = try? await git.run(
-          ["status", "--porcelain=v1", "-z", "--untracked-files=all"], at: path, allowFailure: true,
-          cancellable: false)
-        var actual: [String: String] = [:]
-        if head?.status == 0 { actual["actual-head"] = head?.text }
-        if status?.status == 0 {
-          actual["working-tree"] = status?.stdout.isEmpty == true ? "clean" : "dirty"
+        if let head = try? await git.oid("HEAD", at: path, cancellable: false) {
+          item.data?["actual-head"] = head
         }
-        if !actual.isEmpty { item.data = actual }
+        let status = try? await git.run(
+          ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+          at: path, allowFailure: true,
+          cancellable: false)
+        if status?.status == 0 {
+          item.data?["working-tree"] = status?.stdout.isEmpty == true ? "clean" : "dirty"
+        }
       }
     }
     return item
   }
 
-  private func validateRepositoryUpdate(_ context: RepositoryUpdateContext) async throws -> String {
-    try checkCancellation()
-    try context.validateIdentity()
+  private func advanceUnoccupiedBranch(
+    _ ref: String, from before: String, to base: FetchedBranch, in context: RepositoryUpdateContext,
+    item: inout ItemResult
+  ) async throws {
     let path = context.directory.url
-    let state = try await repositoryUpdateState(at: path)
-    guard state.changes.isEmpty else {
+    let shortName = String(ref.dropFirst("refs/heads/".count))
+    let registrations = try await git.registrations(at: path)
+    if let owner = try await git.branchOccupant(shortName, at: path, registrations: registrations) {
+      item.data?["worktree-path"] = owner
+      throw MonoDeckError("branch-in-use", .branchInUseAt(shortName, owner))
+    }
+    guard let main = registrations.first else {
       throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
     }
-    try await git.checkRepository(path, main: true)
-    let origin = try await git.run(
-      ["config", "--get", "remote.origin.url"], at: path, allowFailure: true)
-    let base = try await git.run(
-      ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: path, allowFailure: true)
-    guard origin.status == 0, origin.text == context.origin,
-      state.branch == context.branch,
-      base.status == 0, base.text == context.base,
-      let target = try await git.oid(context.base, at: path),
-      state.headOID == context.head
-    else {
-      throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
+    // Git permits a transaction to verify HEAD only for its own checkout.
+    var commands: [String]
+    if let checkedOut = main.branch {
+      commands = ["option no-deref", "symref-verify HEAD", "refs/heads/\(checkedOut)"]
+    } else {
+      commands = ["verify HEAD", main.oid]
     }
+    commands += [
+      "option no-deref", "symref-verify refs/remotes/origin/HEAD", base.ref,
+      "verify \(base.ref)", base.oid,
+      "option no-deref", "update \(ref)", base.oid, before,
+    ]
     try context.validateIdentity()
     try checkCancellation()
-    return target
+    let output = try await git.run(
+      ["update-ref", "-m", "MonoDeck: fast-forward default branch", "--stdin", "-z"],
+      at: path, allowFailure: true, cancellable: false,
+      input: Data((commands.joined(separator: "\0") + "\0").utf8))
+    guard output.status == 0 else {
+      throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
+    }
+    item.effects.append(.init("fast-forward", ref, state: "unknown"))
   }
 
   private func repositoryUpdateState(at path: URL) async throws -> (
     changes: [FileChange], branch: String?, headOID: String?
   ) {
+    var reader = git
+    reader.runner.environment["GIT_OPTIONAL_LOCKS"] = "0"
     let state = try Git.parseWorkingState(
-      await git.run(
+      await reader.run(
         [
           "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z",
-          "--untracked-files=normal",
+          "--untracked-files=normal", "--ignore-submodules=none",
         ], at: path
       ).stdout)
     var branch = state.branch.map { "refs/heads/\($0)" }
@@ -546,10 +604,10 @@ extension WorkspaceService {
 private struct RepositoryUpdateContext: Sendable {
   let directory: RepositoryDirectory
   let gitDirectory: RepositoryDirectory
-  let origin: String
-  let branch: String
-  let base: String
-  let head: String
+  init(path: URL) throws {
+    directory = try RepositoryDirectory(path)
+    gitDirectory = try RepositoryDirectory(path.appending(path: ".git"))
+  }
 
   func validateIdentity() throws {
     do {

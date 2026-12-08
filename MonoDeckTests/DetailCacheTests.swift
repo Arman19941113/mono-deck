@@ -5,6 +5,55 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct DetailCacheTests {
+  @Test func branchUpdateEffectsRefreshOnlyWorktreesOfTheAffectedRepository() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("first", repositoryIDs: ["repo"])
+    try await fixture.prepareGroup("second", repositoryIDs: ["repo"])
+    let now = ContinuousClock.now
+    let model = try await makeModel(fixture, now: { now })
+    let repository = Resource.repository("repo")
+    let first = Resource.member(groupName: "first", repositoryID: "repo")
+    let second = Resource.member(groupName: "second", repositoryID: "repo")
+    let groupRoot = Resource.group("first")
+    let resources = [groupRoot, repository, first, second]
+    for resource in resources {
+      model.workspace.selection = resource
+      try await waitForDetail(model)
+      try #require(model.workspace.detail.summary != nil)
+    }
+
+    for resource in resources {
+      model.workspace.selection = resource
+      #expect(!model.workspace.detailLoading)
+    }
+    var fetched = ItemResult(repository)
+    fetched.data = ["disposition": "up-to-date"]
+    var paused = ItemResult(
+      first, status: .failed, error: MonoDeckError("rebase-conflict", .worktreeRebaseConflict))
+    paused.effects = [.init("rebase", first.path, state: "paused")]
+    var outcomes = ["update-refs", "update-default-branch"].map { effect in
+      fetched.effects = [.init(effect, repository.path)]
+      return OperationResult(command: "repo.update", workspace: fixture.root.path, items: [fetched])
+    }
+    outcomes.append(
+      .init(
+        command: "worktree.pull", workspace: fixture.root.path, status: .failed, items: [paused]))
+    for outcome in outcomes {
+      model.workspace.selection = nil
+      model.management.run { _, _, _ in outcome }
+      await (try #require(model.operation)).value
+      model.presentation.dismissResult()
+      for resource in resources {
+        model.workspace.selection = resource
+        #expect(
+          model.workspace.detailLoading == (resource != groupRoot), "\(outcome.items): \(resource)")
+        try await waitForDetail(model)
+      }
+    }
+    await model.workspace.stopReads()
+  }
+
   @Test(arguments: [false, true])
   func appSubmoduleFilteringPreservesCLIAndSafetyChecks(_ changesHead: Bool) async throws {
     let fixture = try await Fixture(template: .singleRepository)

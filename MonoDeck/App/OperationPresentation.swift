@@ -157,8 +157,8 @@ final class OperationPresentation {
       title = text.string(.uiCancelling)
     } else if openingWorkspace {
       title = text.string(.uiReloadingWorkspace)
-    } else if progress?.phase == .updatingWorktrees {
-      title = text.string(.uiUpdatingWorktrees)
+    } else if let phase = progress?.phase {
+      title = text.statusText(phase.rawValue)
     } else {
       title = text.string(.uiUpdatingRepositories)
     }

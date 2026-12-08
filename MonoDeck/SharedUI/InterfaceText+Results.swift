@@ -47,6 +47,13 @@ extension InterfaceText {
       .skipped: .resultWorktreeUpdateSkipped,
       .cancelled: .resultWorktreeUpdateCancelled,
     ],
+    "worktree.pull": [
+      .success: .resultWorktreePullComplete,
+      .partialSuccess: .resultWorktreePullPartial,
+      .failed: .resultWorktreePullFailed,
+      .skipped: .resultWorktreePullSkipped,
+      .cancelled: .resultWorktreePullCancelled,
+    ],
     "repo.delete": [
       .success: .resultRepoDeleteSuccess,
       .partialSuccess: .resultRepoDeletePartialSuccess,

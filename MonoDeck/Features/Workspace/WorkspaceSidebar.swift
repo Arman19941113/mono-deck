@@ -148,26 +148,22 @@ struct WorkspaceSidebar: View {
       }.accessibilityLabel(title).accessibilityValue(
         expanded.wrappedValue
           ? preferences.text.string(.uiExpanded) : preferences.text.string(.uiCollapsed))
-      let repositories = add == .add
-      let updateTitle = preferences.text.string(
-        repositories ? .uiUpdateRepositories : .uiUpdateWorktrees)
-      let updateHelp = preferences.text.string(
-        repositories ? .uiUpdateRepositoriesHelp : .uiUpdateWorktreesHelp)
-      Button {
-        if repositories { management.updateRepositories() } else { management.updateWorktrees() }
-      } label: {
-        Image(systemName: "arrow.clockwise")
-          .font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
-          .accessibilityHidden(true)
+      if add == .add {
+        updateButton(
+          .uiUpdateRepositories, help: .uiUpdateRepositoriesHelp, symbol: "arrow.clockwise"
+        ) {
+          management.updateRepositories()
+        }
+      } else {
+        updateButton(
+          .uiFollowRemoteBranch, help: .uiFollowRemoteBranchHelp, symbol: "arrow.down.to.line"
+        ) {
+          management.pullWorktrees()
+        }
+        updateButton(.uiUpdateWorktrees, help: .uiUpdateWorktreesHelp, symbol: "arrow.clockwise") {
+          management.updateWorktrees()
+        }
       }
-      .buttonStyle(
-        HoverPlainButtonStyle(
-          shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
-        )
-      )
-      .help("\(updateTitle)\n\(updateHelp)")
-      .accessibilityLabel(updateTitle)
-      .accessibilityHint(updateHelp)
       Button {
         management.requestForm(add == .add ? .addRepository : .createGroup)
       } label: {
@@ -190,6 +186,27 @@ struct WorkspaceSidebar: View {
           ? preferences.text.string(.uiAddRepository2)
           : preferences.text.string(.uiCreateWorktreeGroup2))
     }.frame(height: 32)
+  }
+
+  private func updateButton(
+    _ title: LocalizedStringResource, help: LocalizedStringResource, symbol: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    let title = preferences.text.string(title)
+    let hint = preferences.text.string(help)
+    return Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
+        .accessibilityHidden(true)
+    }
+    .buttonStyle(
+      HoverPlainButtonStyle(
+        shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
+      )
+    )
+    .help("\(title)\n\(hint)")
+    .accessibilityLabel(title)
+    .accessibilityHint(hint)
   }
 
   private var visibleResources: [Resource] {

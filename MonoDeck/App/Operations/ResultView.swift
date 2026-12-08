@@ -10,7 +10,9 @@ struct ResultView: View {
   var dismissTitle: String? = nil
   var dismiss: () -> Void
   @State private var showingUpdateError = false
-  private var isWorktreeUpdate: Bool { result.command == "worktree.update" }
+  private var isWorktreeUpdate: Bool {
+    result.command == "worktree.update" || result.command == "worktree.pull"
+  }
   private var isUpdate: Bool { isWorktreeUpdate || result.command == "repo.update" }
 
   var body: some View {
@@ -52,7 +54,7 @@ struct ResultView: View {
             if isUpdate, !items.isEmpty {
               UpdateResultsView(
                 text: text, items: items, workspace: result.workspace,
-                isWorktreeUpdate: isWorktreeUpdate)
+                command: result.command)
             } else {
               ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 itemContents(item, count: items.count)

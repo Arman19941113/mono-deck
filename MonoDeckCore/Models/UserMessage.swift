@@ -24,6 +24,16 @@ public indirect enum UserMessage: Sendable, Equatable {
   case worktreeUpdateBaseUnavailable
   case worktreeUpdateCannotFastForward
   case worktreeUpdateOperationInProgress
+  case branchInUseAt(String, String)
+  case localDefaultBranchMissing(String)
+  case worktreeRemoteBranchMissing(String)
+  case worktreeRemoteUnavailable(String)
+  case worktreeRebaseNeedsForcePush(String)
+  case worktreeRebaseUnrelated
+  case worktreeRebaseContainsMerges
+  case worktreeRebaseProtectedPaths
+  case worktreeRebaseWouldOverwriteIgnored
+  case worktreeRebaseConflict
   case workingTreeHasChanges
   case detachedHEAD
   case couldNotReadCurrentBranch
@@ -253,6 +263,27 @@ public indirect enum UserMessage: Sendable, Equatable {
       return "The current branch cannot fast-forward to the base branch."
     case .worktreeUpdateOperationInProgress:
       return "Finish the Git operation in this worktree before updating it."
+    case .branchInUseAt(let branch, let path):
+      return "Branch '\(branch)' is in use at \(path)."
+    case .localDefaultBranchMissing(let branch):
+      return "Local default branch '\(branch)' does not exist."
+    case .worktreeRemoteBranchMissing(let branch):
+      return "Remote branch '\(branch)' does not exist."
+    case .worktreeRemoteUnavailable(let remote):
+      return "Remote '\(remote)' has no configured URL."
+    case .worktreeRebaseNeedsForcePush(let branch):
+      return "Rebasing would prevent a fast-forward push to '\(branch)'."
+    case .worktreeRebaseUnrelated:
+      return "The branches have no common ancestor."
+    case .worktreeRebaseContainsMerges:
+      return "The commits to replay include a merge commit."
+    case .worktreeRebaseProtectedPaths:
+      return "Rebasing would affect a protected group path or its root .gitignore."
+    case .worktreeRebaseWouldOverwriteIgnored:
+      return "Rebasing could overwrite ignored files in this worktree."
+    case .worktreeRebaseConflict:
+      return
+        "Rebase paused with conflicts. Resolve them in this worktree and continue or abort the rebase."
     case .workingTreeHasChanges: return "Working tree has changes."
     case .detachedHEAD: return "Detached HEAD."
     case .couldNotReadCurrentBranch: return "Could not read the current branch."

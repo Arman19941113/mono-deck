@@ -71,12 +71,13 @@ struct InterfaceText {
   }
 
   func resultDisplayItems(_ result: OperationResult) -> [ItemResult] {
-    if result.command == "workspace.configuration.import" || result.command == "worktree.update" {
+    if result.command == "workspace.configuration.import" {
       return result.items
     }
-    if result.command == "repo.update" {
+    if ["repo.update", "worktree.update", "worktree.pull"].contains(result.command) {
       return result.items.filter {
-        $0.status != .success || $0.hasWarning || $0.data?["disposition"] != "up-to-date"
+        $0.status != .success || $0.hasWarning || !$0.effects.isEmpty
+          || $0.data?["disposition"] != "up-to-date"
       }
     }
     guard result.status != .success || result.hasWarnings else { return result.items }
@@ -98,13 +99,15 @@ struct InterfaceText {
       "completed-with-warnings": .uiCompletedWithWarnings,
       "not-processed": .uiNotProcessed,
       "added": .uiAdded, "already-exists": .uiAlreadyExists, "updated": .uiUpdated,
+      "fast-forwarded": .uiFastForwarded, "rebased": .uiRebased, "up-to-date": .uiUpToDate,
       "Clean": .uiClean, "Dirty": .uiDirty, "Unavailable": .uiUnavailable, "Unset": .uiUnset,
       "Added": .uiAdded2, "Moved": .uiMoved, "Modified": .uiModified, "Deleted": .uiDeleted,
       "Untracked": .uiUntracked, "Conflict": .uiConflict,
       "Checking repository…": .uiCheckingRepository, "Cloning…": .uiCloning,
       "Opening workspace…": .uiOpeningWorkspace,
-      "Updating repositories…": .uiUpdatingRepositories2,
-      "Updating worktrees…": .uiUpdatingWorktrees,
+      OperationPhase.updatingRepositories.rawValue: .uiUpdatingRepositories2,
+      OperationPhase.updatingWorktrees.rawValue: .uiUpdatingWorktrees,
+      OperationPhase.pullingWorktrees.rawValue: .uiFollowingRemoteBranches,
       "Scanning local repositories…": .uiScanningLocalRepositories,
       "Creating…": .uiCreating, "Creating group root worktree…": .uiCreatingGroupRootWorktree,
       "Saving…": .uiSaving, "Cleaning up…": .uiCleaningUp, "Deleting…": .uiDeleting,
@@ -121,7 +124,9 @@ struct InterfaceText {
       "remove-worktree": .uiRemoveWorktree, "remove-record-entry": .uiRemoveRecordEntry,
       "delete-branch": .uiDeleteBranch,
       "move-to-trash": .uiMoveTrash, "update-refs": .uiUpdateRefs, "fast-forward": .uiFastForward,
-      "applied": .uiApplied, "reverted": .uiCleanedUp, "unknown": .uiUnconfirmed,
+      "update-default-branch": .uiUpdatedDefaultBranch, "rebase": .uiRebase,
+      "applied": .uiApplied, "paused": .uiPaused, "reverted": .uiCleanedUp,
+      "unknown": .uiUnconfirmed,
       "Agent": .uiAgent, "Git GUI": .uiGitGUI, "Editor": .uiEditor, "Terminal": .uiTerminal,
     ]
     guard let label = labels[value] else { return value }
@@ -129,10 +134,21 @@ struct InterfaceText {
   }
   func resultStatus(_ item: ItemResult) -> String {
     if item.reasonCode == "not-processed" { return statusText("not-processed") }
+    if item.reasonCode == "rebase-conflict" { return string(.uiRebaseConflictNeedsAttention) }
     guard let disposition = item.data?["disposition"], disposition != item.status.rawValue else {
       return statusText(item.status.rawValue)
     }
-    if item.status == .success { return statusText(disposition) }
+    if item.status == .success {
+      let applied = item.effects.filter { $0.state == "applied" }.map(\.action)
+      if disposition == "up-to-date" {
+        if applied.contains("update-default-branch") { return string(.uiUpdatedDefaultBranch) }
+        if applied.contains("update-refs") { return string(.uiUpdatedRemoteRefs) }
+      }
+      if disposition == "updated", applied.contains("fast-forward") {
+        return string(.uiFastForwarded)
+      }
+      return statusText(disposition)
+    }
     return statusText(item.status.rawValue) + " · " + statusText(disposition)
   }
   func resultMessage(_ item: ItemResult, overallMessage: String?) -> String? {

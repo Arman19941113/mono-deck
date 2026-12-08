@@ -20,7 +20,8 @@ description: Inspect existing MonoDeck workspaces and manage their repositories,
 - Queries read local snapshots without taking the workspace lock, writing, or fetching. The tree checks directory and `.git` entry types, omitting missing, mistyped, and symlinked paths even when registered. Use resource status or operation checks for Git health, remotes, and ownership. Refresh relevant lists when state may have changed.
 - Get `resource["repository-id"]` from `repository` items in `repo list --json` and `resource["group-name"]` from `group` items in `group list --json`, which also lists `member` items. `resource.path` is relative to the workspace. Repository IDs use the URL basename without trailing `.git`, are unique ignoring case, and are independent of `--display-name`.
 - The `repo add` plan action `maintain-workspace-ignore` can commit the entire workspace `.gitignore` when it differs from HEAD, including manual edits. Automatic commits require HEAD to resolve to a local branch.
-- Use the App to initialize or recover a workspace, scan local repositories, import or export YAML, update repositories, or update worktrees.
+- Use the App to initialize or recover a workspace, scan local repositories, or import or export YAML. **Sync Default Branch** fetches each member repository's default branch from `origin` and fast-forwards its local counterpart.
+- For a checked-out task branch, **Follow Default Branch** uses the default branch on `origin`. **Follow Remote Branch** uses `origin/<checked-out-branch>` regardless of its upstream. Both fast-forward when possible. On divergence, the former can rebase if the same-name remote branch is absent or its tip is already in the fetched default branch. The latter rebases onto the fetched same-name branch and skips if that branch is absent. Both skip group roots when the workspace has no `origin`. A rebase conflict stays in the reported worktree for manual resolution.
 
 ## Planning and execution
 

@@ -195,7 +195,7 @@ final class ManagementModel {
         guard self.operations.isCurrent(operationID), self.operations.kind != .workspace,
           self.operationGeneration == operationToken, self.session.contextID == contextID
         else { return }
-        if progress.phase == .updatingWorktrees,
+        if [.updatingRepositories, .updatingWorktrees, .pullingWorktrees].contains(progress.phase),
           progress.completed < (self.operations.progress?.completed ?? 0)
         {
           return
@@ -244,6 +244,7 @@ final class ManagementModel {
         switch outcome.command {
         case "repo.update": .uiRepositoriesNeedNoUpdate
         case "worktree.update": .uiWorktreesNeedNoUpdate
+        case "worktree.pull": .uiRemoteBranchesNeedNoUpdate
         default: nil
         }
       if noChangesMessage != nil, session.contextID != contextID {
@@ -523,8 +524,9 @@ final class ManagementModel {
         title: .uiUpdateRepositories, hasTargets: !session.sidebarStructure.repositories.isEmpty,
         emptyMessage: .uiNoRepositoriesToUpdate)
     else { return }
-    run { service, root, progress in await service.updateRepositories(at: root, progress: progress)
-    }
+    run(
+      { service, root, progress in await service.updateRepositories(at: root, progress: progress) },
+      initialPhase: .updatingRepositories)
   }
   func updateWorktrees() {
     guard
@@ -535,6 +537,17 @@ final class ManagementModel {
     run(
       { service, root, progress in await service.updateWorktrees(at: root, progress: progress) },
       initialPhase: .updatingWorktrees)
+  }
+
+  func pullWorktrees() {
+    guard
+      canStartUpdate(
+        title: .uiFollowRemoteBranch, hasTargets: !session.sidebarStructure.groups.isEmpty,
+        emptyMessage: .uiNoWorktreesToUpdate)
+    else { return }
+    run(
+      { service, root, progress in await service.pullWorktrees(at: root, progress: progress) },
+      initialPhase: .pullingWorktrees)
   }
 
   private func canStartUpdate(

@@ -46,13 +46,34 @@ struct AppCommands: Commands {
         openWindow(id: "main")
         model.management.requestForm(.createGroup)
       }.keyboardShortcut("n", modifiers: [.command, .shift])
-      Button(model.text.string(.uiUpdateRepositories)) { model.management.updateRepositories() }
-        .disabled(
-          !model.workspace.canManage || model.workspace.sidebarStructure.repositories.isEmpty)
+      updateButton(.uiUpdateRepositories, help: .uiUpdateRepositoriesHelp) {
+        model.management.updateRepositories()
+      }
+      .disabled(!model.workspace.canManage || model.workspace.sidebarStructure.repositories.isEmpty)
+      Group {
+        updateButton(.uiUpdateWorktrees, help: .uiUpdateWorktreesHelp) {
+          model.management.updateWorktrees()
+        }
+        updateButton(.uiFollowRemoteBranch, help: .uiFollowRemoteBranchHelp) {
+          model.management.pullWorktrees()
+        }
+      }
+      .disabled(!model.workspace.canManage || model.workspace.sidebarStructure.groups.isEmpty)
       Divider()
       ResourceActions(
         workspace: model.workspace, management: model.management, operations: model.operations,
         text: model.presentation.text, resource: model.workspace.selection)
     }
+  }
+
+  private func updateButton(
+    _ title: LocalizedStringResource, help: LocalizedStringResource, action: @escaping () -> Void
+  ) -> some View {
+    let title = model.text.string(title)
+    let hint = model.text.string(help)
+    return Button(title, action: action)
+      .help("\(title)\n\(hint)")
+      .accessibilityLabel(title)
+      .accessibilityHint(hint)
   }
 }

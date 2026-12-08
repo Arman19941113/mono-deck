@@ -5,13 +5,15 @@ struct UpdateResultsView: View {
   let text: InterfaceText
   let items: [ItemResult]
   let workspace: String?
-  let isWorktreeUpdate: Bool
+  let command: String
+  private var isWorktreeUpdate: Bool { command != "repo.update" }
+
   var body: some View {
     DialogResourceTable(
       rows: displayRows(),
       targetHeading: text.string(isWorktreeUpdate ? .uiWorktreeUpdateTarget : .uiRepository),
       statusHeading: text.string(.uiResult),
-      statusWidth: isWorktreeUpdate ? 112 : 96
+      statusWidth: items.contains { $0.reasonCode == "rebase-conflict" } ? 226 : 156
     ) { row in
       let resource = row.resource
       let title =
@@ -21,8 +23,7 @@ struct UpdateResultsView: View {
     } status: { row in
       if let item = row.item {
         UpdateResultButton(
-          text: text, item: item, fullPath: fullPath(for: row.resource),
-          isWorktreeUpdate: isWorktreeUpdate)
+          text: text, item: item, fullPath: fullPath(for: row.resource), command: command)
       }
     }
   }
@@ -60,7 +61,7 @@ private struct UpdateResultButton: View {
   var text: InterfaceText
   var item: ItemResult
   var fullPath: String
-  var isWorktreeUpdate: Bool
+  var command: String
   @State private var showingDetails = false
 
   var body: some View {
@@ -68,9 +69,11 @@ private struct UpdateResultButton: View {
     return Button {
       showingDetails.toggle()
     } label: {
-      InlineStatusLabel(title: statusLabel, symbol: status.symbolName, iconColor: status.iconColor)
-        .padding(.horizontal, 6).frame(minHeight: 26)
-        .contentShape(Rectangle())
+      InlineStatusLabel(
+        title: text.resultStatus(item), symbol: status.symbolName, iconColor: status.iconColor
+      )
+      .padding(.horizontal, 6).frame(minHeight: 26)
+      .contentShape(Rectangle())
     }
     .buttonStyle(
       HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 6), hoverForeground: .primary)
@@ -84,25 +87,24 @@ private struct UpdateResultButton: View {
     .detailsPopover(isPresented: $showingDetails) {
       UpdateResultPopover(
         text: text, item: item, fullPath: fullPath,
-        updateID: updateID, branchDetails: isWorktreeUpdate ? branchDetails : nil)
+        updateID: updateID, branchDetails: branchDetails)
     }
-    .fixedSize(horizontal: !isWorktreeUpdate, vertical: true)
   }
 
-  private var branchDetails: String {
-    let branch = item.data?["branch"] ?? "—"
-    let base = item.data?["base"] ?? "—"
-    return "\(text.string(.uiHeadBranch)) \(branch)\n\(text.string(.uiBaseBranch)) \(base)"
-  }
-  private var updateID: String { isWorktreeUpdate ? "worktree-update" : "repo-update" }
-  private var statusLabel: String {
-    guard isWorktreeUpdate else { return text.resultStatus(item) }
-    switch item.status {
-    case .success: return text.string(.uiWorktreeUpdateSucceeded)
-    case .failed: return text.string(.uiFailed2)
-    default: return text.resultStatus(item)
+  private var branchDetails: String? {
+    let branch: String
+    if command == "repo.update" {
+      guard item.data?["branch"] != nil || item.data?["base"] != nil else { return nil }
+      branch = item.data?["current-branch"] ?? "—"
+    } else {
+      branch = item.data?["branch"] ?? "—"
     }
+    let base = item.data?["base"] ?? "—"
+    let source = text.string(command == "worktree.pull" ? .uiRemoteBranch : .uiRemoteDefaultBranch)
+    let transition = item.data?["previous-base"].map { "\($0) → \(base)" } ?? base
+    return "\(text.string(.uiHeadBranch)) \(branch)\n\(source) \(transition)"
   }
+  private var updateID: String { command.replacingOccurrences(of: ".", with: "-") }
 }
 
 struct UpdateResultPopover: View {

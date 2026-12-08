@@ -45,11 +45,15 @@ import Testing
     }
   }
 
-  @Test(arguments: [true, false])
-  func updatesReportPreparationBeforeCheckingForTargets(_ repositories: Bool) async throws {
+  @Test(arguments: ["repo.update", "worktree.update", "worktree.pull"])
+  func updatesReportPreparationBeforeCheckingForTargets(_ command: String) async throws {
     try await withModel(template: .emptyWorkspace) { model, _ in
-      let update =
-        repositories ? model.management.updateRepositories : model.management.updateWorktrees
+      let update: () -> Void =
+        switch command {
+        case "repo.update": model.management.updateRepositories
+        case "worktree.update": model.management.updateWorktrees
+        default: model.management.pullWorktrees
+        }
       let preparing = model.text.message(WorkspaceActionIssue.preparing)
 
       model.workspace.maintenanceState = .pending
@@ -67,7 +71,7 @@ import Testing
       model.workspace.maintenanceState = .ready
       update()
       let emptyMessage = model.text.string(
-        repositories ? .uiNoRepositoriesToUpdate : .uiNoWorktreesToUpdate)
+        command == "repo.update" ? .uiNoRepositoriesToUpdate : .uiNoWorktreesToUpdate)
       #expect(model.presentation.message == emptyMessage && !model.busy)
     }
   }
