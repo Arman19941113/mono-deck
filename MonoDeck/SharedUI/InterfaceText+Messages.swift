@@ -43,8 +43,6 @@ extension InterfaceText {
     case .worktreeChangedDuringUpdate: return string(.messageWorktreeChangedDuringUpdate)
     case .worktreeRemoteUnavailable(let remote):
       return string(.messageWorktreeRemoteUnavailable(remote))
-    case .worktreeRemoteBranchMissing(let branch):
-      return string(.messageWorktreeRemoteBranchMissing(branch))
     case .worktreeRebaseNeedsForcePush(let branch):
       return string(.messageWorktreeRebaseNeedsForcePush(branch))
     case .worktreeRebaseUnrelated: return string(.messageWorktreeRebaseUnrelated)

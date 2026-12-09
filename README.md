@@ -56,12 +56,12 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
    | Action | Commit source | Update target | Strategy |
    | --- | --- | --- | --- |
    | `repositories` · **Sync Default Branch** | Remote default branch | Local branch with the same name as the default branch | Refresh `origin/HEAD` after fetching. Fast-forward only. Skip a target that is missing, has diverged, or is checked out in another worktree. |
-   | `worktrees` · **Follow Default Branch** | Remote default branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase onto the default branch if the same-name remote branch is absent or the default branch contains its tip. Otherwise, skip. |
-   | `worktrees` · **Follow Remote Branch** | Same-name remote branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase onto the freshly fetched tip. Skip if the remote branch is absent. |
+   | `worktrees` · **Follow Default Branch** | Remote default branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase if the same-name remote branch is absent or the default branch contains its tip. Otherwise, skip the rebase to keep a fast-forward push to the same-name remote branch possible. |
+   | `worktrees` · **Follow Remote Branch** | Same-name remote branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase onto the freshly fetched tip. Silently ignore a worktree if its branch is absent from the remote. |
 
    The remote default branch is the branch currently advertised as the default by `origin`. **Sync Default Branch** requires a clean main worktree with no Git operation in progress when the target branch is checked out there. When another branch is checked out, MonoDeck advances only the target branch and preserves the current checkout's files and index.
 
-   For example, with `dev` checked out, **Follow Remote Branch** always fetches `origin/dev`, even if `dev` tracks another branch or has no upstream. **Follow Default Branch** checks `origin/dev` only when a rebase is needed. It uses the history fetched from `origin` during the operation to determine whether a regular push would be a fast-forward. When the workspace has no `origin`, both actions skip group roots. Each member worktree still uses its own repository's `origin`.
+   When the workspace has no `origin`, both worktree actions skip group roots. Member worktrees still use their own repository's `origin`.
 
    Both worktree actions require a clean worktree with a local branch checked out and no Git operation in progress. A task branch that already contains the source commit needs no update. MonoDeck skips unrelated histories and any rebase that would replay a merge commit. If a rebase encounters conflicts, the results identify the worktree. Resolve the conflicts there and continue the rebase, or abort it.
 

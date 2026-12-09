@@ -99,7 +99,7 @@ extension WorkspaceService {
     let repository = try FetchRepository(path: path, origin: origin)
     try await repository.validate(using: self)
     try await checkRemoteBoundary("origin", at: path)
-    // A successful empty advertisement means the branch was deleted. Transport errors must propagate.
+    // Only a successful query can establish that the remote branch is absent.
     let listing = try await git.run(
       ["ls-remote", "--refs", "--", "origin", target.source], at: path)
     guard

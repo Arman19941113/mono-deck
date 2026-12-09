@@ -45,6 +45,9 @@ struct WorktreeUpdateTests {
     try await publishWorkspaceDefault(fixture, branch: "trunk", tip: defaultTip)
     let taskTip = try await writeCommit("notes", content: "remote task notes", at: root, git: git)
     _ = try await git.run(["push", "origin", "HEAD:refs/heads/feature"], at: root)
+    let trackingRef = "refs/remotes/origin/feature"
+    _ = try await git.run(["update-ref", "-d", trackingRef], at: root)
+    try #require(await git.oid(trackingRef, at: root) == nil)
     let localTip = try await writeCommit(
       "notes", content: "workspace-only notes", at: root, git: git)
 
@@ -53,6 +56,7 @@ struct WorktreeUpdateTests {
     #expect(item.status == .success && item.effects.contains { $0.action == "fast-forward" })
     #expect(item.data?["base"] == (action == .follow ? "origin/trunk" : "origin/feature"))
     #expect(try await git.oid("HEAD", at: group) == (action == .follow ? defaultTip : taskTip))
+    #expect(try await git.oid(trackingRef, at: root) == (action == .pull ? taskTip : nil))
     #expect(try await git.oid("HEAD", at: root) == localTip)
     let repeated = await action.run(fixture.service, at: root)
     #expect(repeated.status == .success && repeated.items.isEmpty)
@@ -269,24 +273,34 @@ struct WorktreeUpdateTests {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     try await fixture.prepareGroup("dev", repositoryIDs: ["repo"])
+    try await publishWorkspaceDefault(fixture)
     let git = fixture.service.git
-    let member = fixture.root.appending(path: "worktrees/dev/repo")
+    let group = fixture.root.appending(path: "worktrees/dev")
+    let member = group.appending(path: "repo")
+    let groupHEAD = try #require(await git.oid("HEAD", at: group))
     let original = try #require(await git.oid("HEAD", at: member))
     let remote = fixture.directory.appending(path: "repo.git")
+    let trackingRef = "refs/remotes/origin/dev"
+    let published = try await commit(at: member, git: git)
     if offline {
       try FileManager.default.moveItem(
         at: remote, to: fixture.directory.appending(path: "offline.git"))
     } else {
-      _ = try await git.run(["push", "origin", "HEAD:refs/heads/dev"], at: member)
+      _ = try await git.run(["push", "origin", "\(published):refs/heads/dev"], at: member)
       _ = try await git.run(["update-ref", "-d", "refs/heads/dev"], at: remote)
+      try #require(await git.oid(trackingRef, at: member) == published)
     }
     let result = await fixture.service.pullWorktrees(at: fixture.root)
-    let item = try #require(result.items.first { $0.resource.kind == .member })
     if offline {
-      #expect(item.status == .failed && item.reasonCode != "remote-branch-missing", "\(item)")
+      let item = try #require(result.items.first)
+      #expect(result.status == .failed && result.items.count == 1)
+      #expect(item.resource == .member(groupName: "dev", repositoryID: "repo"))
+      #expect(item.status == .failed && item.reasonCode == "git-failed", "\(item)")
     } else {
-      #expect(item.status == .skipped && item.reasonCode == "remote-branch-missing", "\(item)")
+      #expect(result.status == .success && result.items.isEmpty)
+      #expect(try await git.oid(trackingRef, at: member) == published)
     }
+    #expect(try await git.oid("HEAD", at: group) == groupHEAD)
     #expect(try await git.oid("HEAD", at: member) == original)
   }
 

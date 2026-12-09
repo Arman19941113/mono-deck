@@ -86,9 +86,11 @@ extension WorkspaceService {
       let (branch, head) = try state.checkedCheckout()
       let main = repository.mainWorktreeURL
       let origin = try await worktreeOrigin(in: repository)
-      let base = try await worktreeUpdateBase(
-        for: branch, mode: mode, at: main, origin: origin, context: context, cache: &cache,
-        item: &item)
+      guard
+        let base = try await worktreeUpdateBase(
+          for: branch, mode: mode, at: main, origin: origin, context: context, cache: &cache,
+          item: &item)
+      else { return nil }
       item.data?["base"] = base.name
       if try await isUpdateAncestor(base.oid, of: head, at: context.path) {
         guard !item.effects.isEmpty else { return nil }
@@ -138,7 +140,7 @@ extension WorkspaceService {
   private func worktreeUpdateBase(
     for branch: String, mode: WorktreeUpdateMode, at main: URL, origin: String,
     context: ResourceReadContext, cache: inout WorktreeFetchCache, item: inout ItemResult
-  ) async throws -> FetchedBranch {
+  ) async throws -> FetchedBranch? {
     let target = OriginBranch(branch: branch)
     let source: WorktreeFetchSource
     if mode == .followRemote {
@@ -147,12 +149,8 @@ extension WorkspaceService {
     } else {
       source = .remoteDefault(origin)
     }
-    if let snapshot = try await worktreeFetch(
+    return try await worktreeFetch(
       source, at: main, context: context, cache: &cache, item: &item)
-    {
-      return snapshot
-    }
-    throw WorktreeUpdateSkip("remote-branch-missing", .worktreeRemoteBranchMissing(target.name))
   }
 
   private func worktreeFetch(

@@ -26,7 +26,6 @@ public indirect enum UserMessage: Sendable, Equatable {
   case worktreeUpdateOperationInProgress
   case branchInUseAt(String, String)
   case localDefaultBranchMissing(String)
-  case worktreeRemoteBranchMissing(String)
   case worktreeRemoteUnavailable(String)
   case worktreeRebaseNeedsForcePush(String)
   case worktreeRebaseUnrelated
@@ -267,8 +266,6 @@ public indirect enum UserMessage: Sendable, Equatable {
       return "Branch '\(branch)' is in use at \(path)."
     case .localDefaultBranchMissing(let branch):
       return "Local default branch '\(branch)' does not exist."
-    case .worktreeRemoteBranchMissing(let branch):
-      return "Remote branch '\(branch)' does not exist."
     case .worktreeRemoteUnavailable(let remote):
       return "Remote '\(remote)' has no configured URL."
     case .worktreeRebaseNeedsForcePush(let branch):

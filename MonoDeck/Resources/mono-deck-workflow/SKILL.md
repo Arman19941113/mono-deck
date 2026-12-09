@@ -21,7 +21,9 @@ description: Inspect existing MonoDeck workspaces and manage their repositories,
 - Get `resource["repository-id"]` from `repository` items in `repo list --json` and `resource["group-name"]` from `group` items in `group list --json`, which also lists `member` items. `resource.path` is relative to the workspace. Repository IDs use the URL basename without trailing `.git`, are unique ignoring case, and are independent of `--display-name`.
 - The `repo add` plan action `maintain-workspace-ignore` can commit the entire workspace `.gitignore` when it differs from HEAD, including manual edits. Automatic commits require HEAD to resolve to a local branch.
 - Use the App to initialize or recover a workspace, scan local repositories, or import or export YAML. **Sync Default Branch** fetches each member repository's default branch from `origin` and fast-forwards its local counterpart.
-- For a checked-out task branch, **Follow Default Branch** uses the default branch on `origin`. **Follow Remote Branch** uses `origin/<checked-out-branch>` regardless of its upstream. Both fast-forward when possible. On divergence, the former can rebase if the same-name remote branch is absent or its tip is already in the fetched default branch. The latter rebases onto the fetched same-name branch and skips if that branch is absent. Both skip group roots when the workspace has no `origin`. A rebase conflict stays in the reported worktree for manual resolution.
+- **Follow Default Branch** fast-forwards to the default branch on `origin` when possible. On divergence, it rebases only if the same-name branch on `origin` is absent or the fetched default branch contains its tip, avoiding a force push.
+- **Follow Remote Branch** fetches the same-name branch on `origin` regardless of the configured upstream, then fast-forwards or rebases onto its tip. If the branch is absent on `origin`, the worktree is left unchanged and omitted from the results.
+- Both worktree actions skip group roots when the workspace has no `origin`. A rebase conflict stays in the reported worktree for manual resolution.
 
 ## Planning and execution
 

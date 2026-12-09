@@ -3863,23 +3863,6 @@
         }
       }
     },
-    "message.worktreeRemoteBranchMissing": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remote branch '%@' does not exist."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "远程分支 %@ 不存在。"
-          }
-        }
-      }
-    },
     "message.worktreeRemoteUnavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -7157,13 +7140,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fetch the same-name branch on origin regardless of the configured upstream, then fast-forward or rebase. Worktrees without a matching remote branch are skipped."
+            "value": "Fetch the same-name branch from origin regardless of the configured upstream, then fast-forward or rebase. If the branch is absent on origin, omit the worktree from the results."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "按工作树当前分支的名称，从 origin 获取同名分支，再快进或变基。此操作与上游配置无关，远程缺少同名分支时跳过。"
+            "value": "从 origin 获取同名分支后快进或变基，与上游设置无关。远端没有同名分支时忽略该工作树。"
           }
         }
       }
@@ -9737,13 +9720,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fetch the default branch from origin and fast-forward or rebase each task branch onto it. Group roots without an origin are skipped."
+            "value": "Fast-forward or rebase onto the default branch from origin. Skip a rebase that would prevent a fast-forward push to the same-name branch. Group roots without an origin are skipped."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "获取 origin 的默认分支，将各工作树当前分支快进或变基到该分支。没有 origin 的组根会跳过。"
+            "value": "获取 origin 的默认分支后快进或变基。如果变基会导致无法快进推送到远端同名分支，则跳过。没有 origin 的分组根也会跳过。"
           }
         }
       }
