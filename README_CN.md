@@ -4,6 +4,16 @@
 
 MonoDeck 是一款 macOS 原生应用，帮助开发者在同一工作区管理多个仓库、组织跨仓库任务，并打造业务专属 AI 工作流。
 
+## 下载安装
+
+MonoDeck 需要搭载 Apple Silicon 芯片且运行 macOS 26.5 或更高版本的 Mac。在 GitHub 仓库首页打开 [Releases](../../releases)，下载 DMG，将 `MonoDeck.app` 拖入“应用程序”。
+
+DMG 内的 `MonoDeck.app` 采用 ad hoc 签名，未经过 Apple 公证。若下载隔离标记阻止 App 打开，确认安装包来源可信后，可运行以下命令再打开 App。
+
+```bash
+xattr -dr com.apple.quarantine /Applications/MonoDeck.app
+```
+
 ## 主要功能
 
 - 批量添加和更新仓库，创建、编辑和清理工作树分组。
@@ -16,30 +26,22 @@ MonoDeck 是一款 macOS 原生应用，帮助开发者在同一工作区管理�
 
 ```text
 example-workspace/               # 工作区
+├── .agents/
+│   └── skills/                  # 共享技能
+├── docs/                        # 共享项目文档
 ├── repositories/
 │   ├── order-service/           # 成员仓库
 │   └── storefront-web/          # 成员仓库
-└── worktrees/
-    └── feature-checkout/        # 任务工作树分组
-        ├── order-service/       # 任务成员工作树
-        └── storefront-web/      # 任务成员工作树
+├── worktrees/
+│   └── feature-checkout/        # 任务工作树分组
+│       ├── order-service/       # 任务成员工作树
+│       └── storefront-web/      # 任务成员工作树
+└── AGENTS.md                    # 工作区 Agent 协作说明
 ```
 
 工作区根目录是工作区仓库的主工作树，用于存放共享的提示词、技能和项目文档。各分组的根目录是该仓库的链接工作树。每个成员仓库在 `repositories/` 下有自己的主工作树，它在各分组中的任务成员工作树则是同一个成员仓库的链接工作树。
 
 ![MonoDeck 工作区中的任务工作树分组、本地更改和独有提交](./.github/assets/1-workspace-overview.png)
-
-## 下载安装
-
-MonoDeck 需要搭载 Apple Silicon 芯片且运行 macOS 26.5 或更高版本的 Mac。在 GitHub 仓库首页打开 [Releases](../../releases)，下载 DMG，将 `MonoDeck.app` 拖入“应用程序”。
-
-构建时设置 `GITHUB_REPOSITORY=OWNER/REPO`，应用会从该仓库的 Releases 检查更新，并在“关于”窗口显示仓库链接。GitHub Actions 会自动设置这个变量。变量未设置或为空时，应用始终显示为最新版本，跳过联网检查，“关于”窗口也会隐藏仓库链接。
-
-DMG 内的 `MonoDeck.app` 采用 ad hoc 签名，未经过 Apple 公证。若下载隔离标记阻止 App 打开，确认安装包来源可信后，可运行以下命令再打开 App。
-
-```bash
-xattr -dr com.apple.quarantine /Applications/MonoDeck.app
-```
 
 ## 开始使用
 
@@ -55,15 +57,11 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
    | 操作 | 提交来源 | 更新目标 | 策略 |
    | --- | --- | --- | --- |
-   | `repositories` · **同步主分支** | 远程主分支 | 与主分支同名的本地分支 | 获取后同步 `origin/HEAD`，仅快进。目标分支缺失、已分叉或被其他工作树占用时跳过。 |
-   | `worktrees` · **跟进主分支** | 远程主分支 | 当前检出的分支 | 优先快进。分叉时，若远程同名分支不存在，或主分支已包含该分支的最新提交，则在主分支上变基，否则跳过以避免变基后无法快进推送到远端同名分支。 |
-   | `worktrees` · **跟进远程分支** | 远程同名分支 | 当前检出的分支 | 优先快进。分叉时在刚获取的远程同名分支上变基。远端没有该分支时忽略。 |
+   | `repositories` · **同步主分支** | 远程主分支 | 与主分支同名的本地分支 | 仅快进。 |
+   | `worktrees` · **跟进主分支** | 远程主分支 | 当前检出的分支 | 优先快进。分叉时，仅在变基后无需强制推送的情况下变基。 |
+   | `worktrees` · **跟进远程分支** | 远程同名分支 | 当前检出的分支 | 优先快进，分叉时变基。远端没有同名分支时跳过。 |
 
-   远程主分支是 `origin` 当前的默认分支。**同步主分支**时，若主工作树检出了目标分支，须在工作树干净且没有进行中的 Git 操作时快进。若检出了其他分支，MonoDeck 只移动目标分支，保留当前工作树的文件和暂存区。
-
-   工作区没有配置 `origin` 时，两个 `worktrees` 操作都跳过分组根，成员工作树仍使用各自仓库的 `origin`。
-
-   两个工作树操作都要求工作树干净、已检出本地分支且没有进行中的 Git 操作。任务分支已包含来源提交时无需更新。双方没有共同祖先或待重放的提交中包含合并提交时会跳过。遇到变基冲突时，结果弹窗会标出工作树。可在该目录解决冲突后继续变基，或中止变基。
+   两个跟进操作都要求工作树干净、已检出本地分支且没有进行中的 Git 操作。遇到变基冲突时，可在结果中标出的工作树内解决冲突并继续变基，或中止变基。更多细节见[分支更新规则](GLOSSARY.md#operations-and-boundaries)。
 
    ![按分组显示已更新和已跳过项目的工作树更新结果](./.github/assets/3-worktree-update-results.png)
 
@@ -91,7 +89,7 @@ MonoDeck 维护以下工作区文件，并按需自动提交到工作区仓库�
 
 ## 使用须知
 
-- **分享配置**可在设置中将工作区配置导出为 YAML 文件，再在目标工作区导入。导入会追加缺失的仓库与分组，跳过 ID 和远端 URL 均匹配的仓库以及同名分组。若仓库 ID 匹配而远端 URL 不同，导入会报告冲突。
+- **分享配置**可在设置中将工作区配置导出为 YAML 文件，再在目标工作区导入。导入会添加缺失的仓库和分组。匹配与冲突规则见[工作区配置导入说明](GLOSSARY.md#operations-and-boundaries)。
 - **在 `worktrees` 区域删除工作树或分组**会永久移除对应工作树及其当前本地分支。未提交改动随工作树移除，未合并提交可能丢失。删除仓库会先移除该仓库在各分组中的受管工作树及其当前本地分支，再将其本地克隆目录移至废纸篓。已锁定的工作树需先用 Git 解锁。确认前请核对范围和需要保留的内容。
 
   ![工作树删除预览，显示工作树路径和有未提交改动的状态](./.github/assets/4-delete-member-worktree.png)
@@ -101,7 +99,4 @@ MonoDeck 维护以下工作区文件，并按需自动提交到工作区仓库�
 
 ## 开发与发布
 
-- **开发者：** Fork 仓库，创建特性或修复分支，向仓库提交 PR。CI 自动检查，由维护者审核并合并。
-- **维护者**可调用 [`$release-mono-deck`](.agents/skills/release-mono-deck/SKILL.md) 并确认版本号。技能会更新版本号、构建号和变更日志，创建并核验本地发布提交。维护者自行决定是否推送分支、是否提 PR。若 PR 合入 `main`，Release 工作流会构建并测试合入的提交，通过后创建标签并发布 GitHub Release。
-
-产品版本号未提升的变更不会发版，版本变化见[更新日志](CHANGELOG.md)，构建与测试见[开发细则](DEVELOPMENT.md)。
+构建、测试和发布流程见[开发指南](DEVELOPMENT.md)，版本变更见[更新日志](CHANGELOG.md)。

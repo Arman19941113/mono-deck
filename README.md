@@ -4,6 +4,16 @@
 
 MonoDeck is a native macOS app for managing multiple repositories in one workspace, coordinating tasks across them, and building AI workflows tailored to your projects.
 
+## Download and install
+
+MonoDeck requires an Apple Silicon Mac running macOS 26.5 or later. On the GitHub repository home page, open [Releases](../../releases), download the DMG, and drag `MonoDeck.app` into Applications.
+
+The app in the DMG has an ad hoc signature and ships without Apple notarization. If macOS blocks the app because of its quarantine attribute, make sure you trust the download source. You can then run the following command and try opening MonoDeck again.
+
+```bash
+xattr -dr com.apple.quarantine /Applications/MonoDeck.app
+```
+
 ## Features
 
 - Add and update repositories in batches. Create, edit, and clean up worktree groups.
@@ -16,30 +26,22 @@ A workspace contains shared files, member repositories, and task worktree groups
 
 ```text
 example-workspace/               # Workspace
+├── .agents/
+│   └── skills/                  # Shared skills
+├── docs/                        # Shared project documentation
 ├── repositories/
 │   ├── order-service/           # Member repository
 │   └── storefront-web/          # Member repository
-└── worktrees/
-    └── feature-checkout/        # Task worktree group
-        ├── order-service/       # Task member worktree
-        └── storefront-web/      # Task member worktree
+├── worktrees/
+│   └── feature-checkout/        # Task worktree group
+│       ├── order-service/       # Task member worktree
+│       └── storefront-web/      # Task member worktree
+└── AGENTS.md                    # Workspace instructions for agents
 ```
 
 Shared prompts, skills, and project documentation live at the workspace root, which is the workspace repository's main worktree. Each group root is a linked worktree of that repository. Each member repository has its own main worktree under `repositories/`. The worktrees inside each task group are linked worktrees of their respective member repositories.
 
 ![MonoDeck workspace with a task worktree group, local changes, and unique commits](./.github/assets/1-workspace-overview.png)
-
-## Download and install
-
-MonoDeck requires an Apple Silicon Mac running macOS 26.5 or later. On the GitHub repository home page, open [Releases](../../releases), download the DMG, and drag `MonoDeck.app` into Applications.
-
-Set `GITHUB_REPOSITORY=OWNER/REPO` when building to check that repository's Releases for updates and show its GitHub link in the About window. GitHub Actions sets this automatically. When the variable is unset or empty, the app shows “up to date,” skips online update checks, and omits the GitHub link.
-
-The app in the DMG has an ad hoc signature and ships without Apple notarization. If macOS blocks the app because of its quarantine attribute, make sure you trust the download source. You can then run the following command and try opening MonoDeck again.
-
-```bash
-xattr -dr com.apple.quarantine /Applications/MonoDeck.app
-```
 
 ## Getting started
 
@@ -55,15 +57,11 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
    | Action | Commit source | Update target | Strategy |
    | --- | --- | --- | --- |
-   | `repositories` · **Sync Default Branch** | Remote default branch | Local branch with the same name as the default branch | Refresh `origin/HEAD` after fetching. Fast-forward only. Skip a target that is missing, has diverged, or is checked out in another worktree. |
-   | `worktrees` · **Follow Default Branch** | Remote default branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase if the same-name remote branch is absent or the default branch contains its tip. Otherwise, skip the rebase to keep a fast-forward push to the same-name remote branch possible. |
-   | `worktrees` · **Follow Remote Branch** | Same-name remote branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase onto the freshly fetched tip. Silently ignore a worktree if its branch is absent from the remote. |
+   | `repositories` · **Sync Default Branch** | Remote default branch | Local branch with the same name as the default branch | Fast-forward only. |
+   | `worktrees` · **Follow Default Branch** | Remote default branch | Currently checked-out branch | Fast-forward when possible. On divergence, rebase only if you can still push without force afterward. |
+   | `worktrees` · **Follow Remote Branch** | Same-name remote branch | Currently checked-out branch | Fast-forward when possible and rebase on divergence. Skip branches with no remote counterpart. |
 
-   The remote default branch is the branch currently advertised as the default by `origin`. **Sync Default Branch** requires a clean main worktree with no Git operation in progress when the target branch is checked out there. When another branch is checked out, MonoDeck advances only the target branch and preserves the current checkout's files and index.
-
-   When the workspace has no `origin`, both worktree actions skip group roots. Member worktrees still use their own repository's `origin`.
-
-   Both worktree actions require a clean worktree with a local branch checked out and no Git operation in progress. A task branch that already contains the source commit needs no update. MonoDeck skips unrelated histories and any rebase that would replay a merge commit. If a rebase encounters conflicts, the results identify the worktree. Resolve the conflicts there and continue the rebase, or abort it.
+   Both follow actions require a clean worktree with a local branch checked out and no Git operation in progress. If a rebase hits conflicts, open the worktree listed in the results to resolve the conflicts and continue the rebase, or abort it. See the [branch update rules](GLOSSARY.md#operations-and-boundaries) for details.
 
    ![Worktree update results with updated and skipped items organized by group](./.github/assets/3-worktree-update-results.png)
 
@@ -91,7 +89,7 @@ MonoDeck maintains the following files and commits them to the workspace reposit
 
 ## Usage notes
 
-- **Share a workspace configuration.** Export it as YAML from Settings, then import it into the target workspace. MonoDeck adds missing repositories and groups. It skips repositories that match on both ID and remote URL, as well as groups with matching names. If an existing repository has the same ID but a different remote URL, MonoDeck reports a conflict.
+- **Share a workspace configuration.** Export it as YAML from Settings, then import it into the target workspace. MonoDeck adds missing repositories and groups. See the [workspace configuration import rules](GLOSSARY.md#operations-and-boundaries) for matching and conflicts.
 - **Deleting a worktree or group in `worktrees`** permanently removes the affected worktrees and their current local branches. Deleting the worktrees discards uncommitted changes, and you may lose unmerged commits. When you delete a repository, MonoDeck removes its managed worktrees across groups and their current local branches before moving the local clone to the Trash. Unlock any locked worktrees with Git before deleting. Before confirming, check what will be deleted and whether it contains work you need to keep.
 
   ![Worktree deletion preview showing its path and Dirty status](./.github/assets/4-delete-member-worktree.png)
@@ -101,7 +99,4 @@ MonoDeck maintains the following files and commits them to the workspace reposit
 
 ## Development and releases
 
-- **Contributors:** Fork the repository, create a feature or fix branch, and open a PR to the repository. CI runs automatically; maintainers review and merge the changes.
-- **Maintainers** can invoke [`$release-mono-deck`](.agents/skills/release-mono-deck/SKILL.md) and confirm the version. The skill updates the version, build number, and changelog, then creates and verifies a local release commit. Maintainers decide whether to push the branch and whether to open a PR. If the PR is merged into `main`, the Release workflow builds and tests the merged commit before tagging it and publishing the GitHub Release.
-
-Changes without a product version increase do not publish a release. See the [changelog](CHANGELOG.md) for release changes and the [development guide](DEVELOPMENT.md) for build and test instructions.
+See the [development guide](DEVELOPMENT.md) for build, test, and release instructions and the [changelog](CHANGELOG.md) for changes in each release.
