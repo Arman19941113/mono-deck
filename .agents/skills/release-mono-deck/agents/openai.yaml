@@ -1,7 +1,7 @@
 interface:
   display_name: "Release MonoDeck"
   short_description: "Prepare and verify a local MonoDeck release commit"
-  default_prompt: "Use $release-mono-deck to update the version and changelog and verify the local release commit, using my current branch by default."
+  default_prompt: "Use $release-mono-deck to prepare and verify a local release commit."
 
 policy:
   allow_implicit_invocation: false
