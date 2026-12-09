@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.1] - 2026-12-09
+
+### Changed
+
+- The release skill creates local release commits on the starting branch.
+
+### Fixed
+
+- **Follow Remote Branch** silently skips worktrees when the matching branch is absent from `origin`.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added
