@@ -47,6 +47,7 @@ Run these commands from the repository root with a full Xcode installation, incl
 - Startup verification only checks that the app process launches. Before launching, review [Key risks](AGENTS.md#key-risks). After verification, follow [Cleaning up temporary instances](#cleaning-up-temporary-instances).
 - Append `-- --mock linked-worktree-selected` to `task debug`, `task logs`, or `task telemetry` to use the mock scenario. Enter `run` in LLDB to launch. Logs are scoped to the current instance's PID. Once collection starts, Ctrl-C stops only the log stream. For full build output, pass `--verbose` after the Task argument separator, as in `task debug -- --mock linked-worktree-selected --verbose`.
 - Mock launches reuse development build artifacts by default. Set `MONO_DECK_DERIVED_DATA_PATH` to a dedicated path when you need separate artifacts. Use `task --dry --verbose <task>` to inspect the command. See [Taskfile.yml](Taskfile.yml) and [build_and_run.sh](script/build_and_run.sh) for tasks and arguments.
+- The Task build, test, and package commands approve [the pinned SwiftTerm build plugin](script/swiftpm_plugins.json) in a temporary Xcode profile. For a build started directly in Xcode, approve `SwiftTermBuildInfoPlugin` when prompted. When updating SwiftTerm, review its build plugin and update the fingerprint alongside `Package.resolved`.
 
 ## Formatting Swift code
 

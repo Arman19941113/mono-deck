@@ -4,9 +4,11 @@ import SwiftUI
 struct SettingsView: View {
   @Bindable var model: AppModel
   var closeWindow: () -> Void
+  var terminalConfirmationAnchor: () -> AuxiliaryWindowPlacement.Anchor? = { nil }
   @Environment(\.openWindow) private var openWindow
   @State private var choosingWorkspace = false
   @State private var openingWorkspaceURL: URL?
+  @State private var confirmedTerminalPaths: Set<String> = []
   @State private var closingAfterWorkspaceChange = false
   @State private var choosingAgain = false
   @State private var pendingLanguage: AppLanguage?
@@ -184,11 +186,23 @@ struct SettingsView: View {
           at: model.workspace.record?.rootURL.deletingLastPathComponent(),
           prompt: model.text.string(.uiOpen)), model.canChangeWorkspace
       else { return }
-      openingWorkspaceURL = PathSafety.canonical(url)
+      let root = PathSafety.canonical(url)
+      let terminalPaths = model.terminalPathsForWorkspaceChange(to: root)
+      guard
+        terminalPaths.isEmpty
+          || confirmEndingTerminalSessions(
+            model.text, paths: terminalPaths, action: .terminalEndSessionsAndSwitchWorkspace,
+            anchor: terminalConfirmationAnchor())
+      else { return }
+      confirmedTerminalPaths = Set(terminalPaths)
+      openingWorkspaceURL = root
     }
   }
   private func openWorkspace(_ url: URL) async {
-    guard model.changeWorkspace(url, cancellable: false) else {
+    let terminalPaths = confirmedTerminalPaths
+    confirmedTerminalPaths = []
+    guard model.changeWorkspace(url, cancellable: false, confirmedTerminalPaths: terminalPaths)
+    else {
       openingWorkspaceURL = nil
       return
     }
@@ -196,6 +210,7 @@ struct SettingsView: View {
     guard !Task.isCancelled, openingWorkspaceURL == url else { return }
     closingAfterWorkspaceChange =
       model.presentation.result == nil && !model.presentation.quitPending
+      && (model.presentation.message == nil || model.presentation.messageHost != .settings)
       && model.workspace.record?.root == url.path
     openingWorkspaceURL = nil
   }

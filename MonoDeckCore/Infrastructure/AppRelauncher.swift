@@ -24,7 +24,7 @@ public struct AppRelauncher: Sendable {
 
   public func launch(
     application: URL, helper: URL, arguments: [String] = [], environment: [String: String] = [:],
-    parentPID: Int32 = ProcessInfo.processInfo.processIdentifier
+    parentPID: Int32 = ProcessInfo.processInfo.processIdentifier, waitsForExitApproval: Bool = false
   ) async throws -> AppRelaunch {
     let relaunch = AppRelaunch(
       directory: FileManager.default.temporaryDirectory.appending(
@@ -33,6 +33,7 @@ public struct AppRelauncher: Sendable {
       at: relaunch.directory, withIntermediateDirectories: false,
       attributes: [.posixPermissions: 0o700])
     do {
+      if waitsForExitApproval { try ProcessExitMonitor.requireExitApproval(in: relaunch.directory) }
       var runner = runner
       runner.environment.merge(environment) { _, new in new }
       let output = try await runner.run(
@@ -61,6 +62,10 @@ public struct AppRelauncher: Sendable {
     }
   }
 
+  public func approveExit(_ relaunch: AppRelaunch) throws {
+    try ProcessExitMonitor.approveExit(in: relaunch.directory)
+  }
+
   public func run(application: URL, directory: URL, parentPID: Int32, arguments: [String])
     async throws
   {
@@ -78,19 +83,10 @@ public struct AppRelauncher: Sendable {
     do {
       let process = try ProcessExitMonitor(parentPID)
       try Data(String(getpid()).utf8).write(to: relaunch.ready, options: .atomic)
-      let deadline = ContinuousClock.now.advanced(by: .seconds(exitTimeout))
-      while true {
-        try Task.checkCancellation()
-        guard FileManager.default.fileExists(atPath: directory.path),
-          !FileManager.default.fileExists(atPath: relaunch.cancelled.path)
-        else { throw CancellationError() }
-        if try process.exited() { break }
-        guard ContinuousClock.now < deadline else {
-          throw MonoDeckError(
-            "relaunch-failed", "MonoDeck did not exit in time. Please restart it manually.")
-        }
-        try await Task.sleep(for: .milliseconds(100))
-      }
+      try await process.waitForExit(
+        in: directory, untilCancelledAt: relaunch.cancelled, timeout: exitTimeout,
+        timeoutError: MonoDeckError(
+          "relaunch-failed", "MonoDeck did not exit in time. Please restart it manually."))
       var openArguments = ["-n"]
       #if DEBUG
         for key in [

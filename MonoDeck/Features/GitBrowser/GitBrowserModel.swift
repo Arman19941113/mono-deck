@@ -2,6 +2,10 @@ import Foundation
 import MonoDeckCore
 import Observation
 
+enum GitBrowserTab: String, CaseIterable {
+  case changes, commits, terminal
+}
+
 @MainActor @Observable
 final class GitBrowserModel {
   private let service: WorkspaceService
@@ -15,6 +19,7 @@ final class GitBrowserModel {
   let presentationCache: GitBrowserPresentation
   private var workspace: WorkspaceRecord?
   private var selection: Resource?
+  private(set) var selectedTab: GitBrowserTab = .changes
   var collapsedPaths = Set<String>() {
     didSet {
       guard let key = collapsedPathsPreferenceKey else { return }
@@ -66,6 +71,10 @@ final class GitBrowserModel {
     [RepositoryCacheRepositoryIdentity: RepositoryHistoryCacheState] = [:]
   private var pendingSessionInvalidations = Set<Resource>()
   @ObservationIgnored var onIdle: (() -> Void)?
+  private var selectedTabPreferenceKey: String? {
+    workspace.map { "detail.\($0.root).selectedTab" }
+  }
+
   private var collapsedPathsPreferenceKey: String? {
     guard let workspace, let selection else { return nil }
     return "detail.\(workspace.root).\(selection.id).collapsedPaths"
@@ -157,10 +166,21 @@ final class GitBrowserModel {
     }
     self.workspace = workspace
     if rootChanged {
+      selectedTab =
+        selectedTabPreferenceKey.flatMap { defaults.string(forKey: $0) }
+        .flatMap(GitBrowserTab.init(rawValue:)) ?? .changes
       collapsedPaths = Set(
         collapsedPathsPreferenceKey.flatMap { defaults.stringArray(forKey: $0) } ?? [])
     }
     return contextChanged
+  }
+
+  func selectTab(_ tab: GitBrowserTab) {
+    guard let key = selectedTabPreferenceKey, tab != selectedTab else { return }
+    let leftTerminal = selectedTab == .terminal
+    selectedTab = tab
+    defaults.set(tab.rawValue, forKey: key)
+    if leftTerminal { refresh(selection, in: workspace) }
   }
 
   func refresh(_ selection: Resource?, in workspace: WorkspaceRecord?, userInitiated: Bool = false)

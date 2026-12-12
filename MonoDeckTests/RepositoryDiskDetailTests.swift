@@ -364,8 +364,10 @@ import Testing
     #expect(details.pendingFailure == nil)
     details.dismissFailure()
 
-    details.refresh(resource, in: record)
+    details.selectTab(.terminal)
+    details.selectTab(.commits)
     await details.detailTask?.value
+    #expect(details.detail.uniqueCommitsError?.code == "history-failed")
     #expect(details.pendingFailure == nil)
     details.refresh(resource, in: record, userInitiated: true)
     await details.detailTask?.value

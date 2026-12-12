@@ -55,9 +55,10 @@ def run_tests(test_filter, extra, verbose=False):
   try:
     environment = test_environment(directory, suite)
     results, explicit_results = result_path(extra, directory)
-    command = ["xcodebuild", "-project", str(ROOT / "MonoDeck.xcodeproj"), "-scheme", "MonoDeck",
+    command = [sys.executable, str(ROOT / "script/xcode_build.py"),
+               "-project", str(ROOT / "MonoDeck.xcodeproj"), "-scheme", "MonoDeck",
                "-configuration", "Debug", "-destination", "platform=macOS,arch=arm64",
-               "-derivedDataPath", str(derived), "-onlyUsePackageVersionsFromResolvedFile",
+               "-derivedDataPath", str(derived),
                f"-only-testing:{test_filter}", "-parallel-testing-enabled", "NO",
                f"GITHUB_REPOSITORY={environment.get('GITHUB_REPOSITORY', '')}",
                "CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY=-", "DEVELOPMENT_TEAM=", "ENABLE_CODE_COVERAGE=NO", "test"]

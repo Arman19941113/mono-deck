@@ -68,12 +68,14 @@ import Testing
     #expect(!PathSafety.exists(cached.deletingLastPathComponent()))
     #expect(PathSafety.exists(dmg))
     try parent.run()
-    try await installer.launch(prepared, parentPID: parent.processIdentifier)
+    try await installer.launch(
+      prepared, parentPID: parent.processIdentifier, waitsForExitApproval: true)
 
     #expect(PathSafety.exists(prepared.ready))
     let helperPID = try #require(Int32(try String(contentsOf: prepared.ready, encoding: .utf8)))
     #expect(
       !PathSafety.exists(fixture.application.appending(path: "Contents/Resources/update-marker")))
+    try installer.approveExit(prepared)
     parent.terminate()
     parent.waitUntilExit()
     let deadline = ContinuousClock.now.advanced(by: .seconds(30))

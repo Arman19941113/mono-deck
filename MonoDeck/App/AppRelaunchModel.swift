@@ -44,7 +44,8 @@ final class AppRelaunchModel {
           "The bundled relaunch helper is missing. Please restart MonoDeck manually.")
       }
       let handoff = try await relauncher.launch(
-        application: application, helper: helper, arguments: arguments, environment: environment)
+        application: application, helper: helper, arguments: arguments, environment: environment,
+        waitsForExitApproval: true)
       self.handoff = handoff
       let relauncher = relauncher
       handoffTask = Task { [weak self] in
@@ -64,7 +65,18 @@ final class AppRelaunchModel {
     }
   }
 
-  private func fail(_ error: Error) {
+  func approveExit() -> Bool {
+    guard let handoff else { return !restartPending }
+    do {
+      try relauncher.approveExit(handoff)
+      return true
+    } catch {
+      fail(error)
+      return false
+    }
+  }
+
+  func cancelRestart() {
     if let handoff {
       relauncher.cancel(handoff)
       relauncher.discard(handoff)
@@ -73,6 +85,10 @@ final class AppRelaunchModel {
     handoffTask = nil
     handoff = nil
     restartPending = false
+  }
+
+  private func fail(_ error: Error) {
+    cancelRestart()
     onFailure?(error)
   }
 }

@@ -102,8 +102,10 @@ public struct AppUpdateInstaller: Sendable {
   }
 
   public func launch(
-    _ update: PreparedAppUpdate, parentPID: Int32 = ProcessInfo.processInfo.processIdentifier
+    _ update: PreparedAppUpdate, parentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+    waitsForExitApproval: Bool = false
   ) async throws {
+    if waitsForExitApproval { try ProcessExitMonitor.requireExitApproval(in: update.directory) }
     let log = update.directory.appending(path: "installer.log")
     let result = try await runner.run(
       "/bin/sh",
@@ -128,6 +130,10 @@ public struct AppUpdateInstaller: Sendable {
       try? Data().write(to: update.cancelled)
       throw error
     }
+  }
+
+  public func approveExit(_ update: PreparedAppUpdate) throws {
+    try ProcessExitMonitor.approveExit(in: update.directory)
   }
 
   public func discard(_ update: PreparedAppUpdate) {
@@ -311,18 +317,9 @@ public struct AppUpdateInstaller: Sendable {
     try await withTaskCancellationHandler {
       let process = try ProcessExitMonitor(pid)
       try Data(String(getpid()).utf8).write(to: update.ready, options: .atomic)
-      let deadline = ContinuousClock.now.advanced(by: .seconds(exitTimeout))
-      while ContinuousClock.now < deadline {
-        try Task.checkCancellation()
-        guard !FileManager.default.fileExists(atPath: update.cancelled.path),
-          FileManager.default.fileExists(atPath: update.directory.path)
-        else {
-          throw CancellationError()
-        }
-        if try process.exited() { return }
-        try await Task.sleep(for: .milliseconds(100))
-      }
-      throw MonoDeckError("update-exit-timeout", .monoDeckDidNotExitInTimeUpdateWas)
+      try await process.waitForExit(
+        in: update.directory, untilCancelledAt: update.cancelled, timeout: exitTimeout,
+        timeoutError: MonoDeckError("update-exit-timeout", .monoDeckDidNotExitInTimeUpdateWas))
     } onCancel: {
       try? Data().write(to: update.cancelled)
     }

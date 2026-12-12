@@ -127,8 +127,16 @@ final class SetupModel {
     selectedWorkspace = url.standardizedFileURL
     clearWorkspaceError()
   }
-  func continueSetup(onReady: @escaping @MainActor () -> Void) {
+  func continueSetup(
+    confirmedTerminalPaths: Set<String> = [], onReady: @escaping @MainActor () -> Void
+  ) {
     guard canContinueSetup, let root = selectedWorkspace else { return }
+    do {
+      try model.authorizeWorkspaceSwitch(to: root, confirmedTerminalPaths: confirmedTerminalPaths)
+    } catch {
+      presentError(error)
+      return
+    }
     working = true
     settingUp = true
     error = nil
@@ -175,7 +183,8 @@ final class SetupModel {
       }
       guard !model.presentation.quitPending else { return outcome }
       do {
-        try await model.completeSetup(root, loaded: opened.record)
+        try await model.completeSetup(
+          root, loaded: opened.record, confirmedTerminalPaths: confirmedTerminalPaths)
         onReady()
       } catch {
         presentError(error)

@@ -5,6 +5,59 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct SetupModelTests {
+  @Test func switchingWorkspacesReportsOnlyUnfinishedTerminalSessionsInMainWindow() async throws {
+    let current = try await Fixture(template: .emptyWorkspace)
+    defer { current.remove() }
+    let next = try await Fixture(template: .emptyWorkspace)
+    defer { next.remove() }
+    try await current.prepareEmptyGroup("retained")
+    try await current.prepareEmptyGroup("closed")
+    let suite = current.directory.lastPathComponent
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let currentRecord = try current.service.store.load(current.root)
+    let nextRoot = PathSafety.canonical(next.root)
+    defaults.set(currentRecord.root, forKey: "workspace")
+
+    let stopError = MonoDeckError("fixture-terminal-stop", "Test terminal cleanup failed.")
+    let unfinished = TerminalProcessStub(stopError: stopError)
+    let finished = TerminalProcessStub()
+    var processes = [unfinished, finished]
+    let model = AppModel(
+      defaults: defaults, service: current.service, installer: try current.makeCLIInstaller(),
+      terminal: TerminalModel(makeProcess: { processes.removeFirst() }))
+    model.workspace.record = currentRecord
+    let oldRoot = currentRecord.rootURL
+    let retainedResource = Resource.group("retained")
+    let closedResource = Resource.group("closed")
+    let retainedPath = oldRoot.appending(path: retainedResource.path)
+    let closedPath = oldRoot.appending(path: closedResource.path)
+    try await model.terminal.open(in: retainedPath, workspace: oldRoot, resource: retainedResource)
+    try await model.terminal.open(in: closedPath, workspace: oldRoot, resource: closedResource)
+
+    let setup = SetupModel(model: model)
+    await setup.check()
+    setup.selectWorkspace(nextRoot)
+    let paths = model.terminalPathsForWorkspaceChange(to: nextRoot)
+    var ready = false
+    setup.continueSetup(confirmedTerminalPaths: Set(paths)) { ready = true }
+    await (try #require(model.operation)).value
+
+    #expect(ready && setup.error == nil && model.workspace.record?.root == nextRoot.path)
+    #expect(defaults.string(forKey: "workspace") == nextRoot.path)
+    #expect(finished.stopCount == 1 && unfinished.stopCount == 1)
+    #expect(model.terminal.activePaths(in: oldRoot) == [retainedResource.path])
+    #expect(model.presentation.messageHost == .main && model.presentation.result == nil)
+    #expect(model.presentation.messageTitle == model.text.string(.terminalWorkspaceSwitched))
+    let message = try #require(model.presentation.message)
+    #expect(message.contains(model.text.string(.terminalCannotEndSessions)))
+    #expect(message.contains(retainedPath.path) && !message.contains(closedPath.path))
+    #expect(message.contains(stopError.localizedDescription))
+    model.dismissMessage()
+    #expect(model.presentation.message == nil)
+    await model.workspace.stopReads()
+  }
+
   @Test func selectionDoesNotAccessWorkspaceUntilContinue() async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }

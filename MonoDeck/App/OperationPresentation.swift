@@ -7,9 +7,15 @@ final class OperationPresentation {
   private let preferences: AppPreferences
   private let operations: OperationLifecycle
   private let terminate: () -> Void
-  var result: OperationResult? { didSet { isMaintenanceFailure = false } }
+  var result: OperationResult? {
+    didSet {
+      isMaintenanceFailure = false
+      deletionInterruption = nil
+    }
+  }
   var resultHost = ResultHost.main
   private(set) var isMaintenanceFailure = false
+  private(set) var deletionInterruption: DeletionInterruption?
   var mainSheetVisible = false
   var message: String? { didSet { if message == nil { presentedActionMessage = nil } } }
   var messageTitle: String?
@@ -68,6 +74,12 @@ final class OperationPresentation {
     self.result = result
     resultHost = .main
     isMaintenanceFailure = true
+  }
+
+  func presentInterruptedDeletion(_ result: OperationResult, interruption: DeletionInterruption) {
+    self.result = result
+    resultHost = .main
+    deletionInterruption = interruption
   }
 
   func presentMessage(_ message: String, title: String, host: ResultHost = .main) {
@@ -166,6 +178,11 @@ final class OperationPresentation {
     return "\(title) · \(progress.completed)/\(progress.total)"
   }
 
+}
+
+struct DeletionInterruption {
+  let endedTerminalPaths: [String]
+  let remainingWorktreePaths: [String]
 }
 
 struct ActionMessage: Equatable {

@@ -39,6 +39,56 @@ import Testing
     #expect(delegate.terminationTask == nil && !model.updates.needsTerminationPreparation)
   }
 
+  @Test func quittingRechecksNewTasksAfterUpdateCleanupAndRestoresInputOnCancel() async throws {
+    let fixture = try AppUpdateFixture()
+    defer { fixture.remove() }
+    let busy = TerminalProcessStub(hasRunningTasks: true)
+    let idle = TerminalProcessStub(hasRunningTasks: false)
+    var processes = [busy, idle]
+    let terminal = TerminalModel(makeProcess: { processes.removeFirst() })
+    let model = try makeModel(fixture, terminal: terminal)
+    for resource in [Resource.group("busy"), .group("idle")] {
+      let path = fixture.directory.appending(path: resource.path)
+      try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+      try await terminal.open(in: path, workspace: fixture.directory, resource: resource)
+    }
+
+    let cleanup = CleanupGate()
+    var started = false
+    defer {
+      cleanup.release()
+      model.updates.cancel()
+    }
+    model.updates.runInstallation { _ in
+      started = true
+      do { try await Task.sleep(for: .seconds(30)) } catch { await cleanup.wait() }
+    }
+    try await waitUntil { started }
+    var prompts: [[String]] = []
+    let delegate = AppDelegate(
+      confirmTerminalTermination: { _, paths, _ in
+        #expect(busy.inputSuspended && idle.inputSuspended)
+        prompts.append(paths)
+        return paths == ["worktrees/busy"]
+      },
+      terminate: { _ in Issue.record("Cancelling the second confirmation must keep MonoDeck open.")
+      })
+    delegate.model = model
+
+    #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+    let preparation = try #require(delegate.terminationTask)
+    try await waitUntil { cleanup.waiting }
+    #expect(prompts == [["worktrees/busy"]])
+    #expect(busy.inputSuspended && idle.inputSuspended)
+    idle.hasRunningTasks = true
+    cleanup.release()
+    await preparation.value
+
+    #expect(prompts == [["worktrees/busy"], ["worktrees/idle"]])
+    #expect(!busy.inputSuspended && !idle.inputSuspended && !model.presentation.quitPending)
+    #expect(busy.stopCount == 0 && idle.stopCount == 0)
+  }
+
   @Test func updateInstallerIsReadyBeforeTheFinalQuitAndFailureAllowsAnotherHandoff() async throws {
     let fixture = try AppUpdateFixture()
     defer { fixture.remove() }
@@ -54,6 +104,7 @@ import Testing
     let quit = QuitProbe()
     let delegate = AppDelegate { sender in
       #expect(PathSafety.exists(prepared.ready))
+      #expect(PathSafety.exists(prepared.directory.appending(path: "exit-approved")))
       quit.request(sender)
     }
     quit.delegate = delegate
@@ -128,12 +179,14 @@ import Testing
   }
 
   private func makeModel(
-    _ fixture: AppUpdateFixture, updates: AppUpdateModel? = nil, service: WorkspaceService = .init()
+    _ fixture: AppUpdateFixture, updates: AppUpdateModel? = nil,
+    service: WorkspaceService = .init(),
+    terminal: TerminalModel? = nil
   ) throws -> AppModel {
     AppModel(
       defaults: try fixture.preferences().defaults, service: service,
       toolService: ExternalTools(applicationURL: { _ in nil }, openURL: { _, _ in }),
-      updates: updates)
+      updates: updates, terminal: terminal)
   }
 
   private func waitUntil(_ condition: () -> Bool) async throws {

@@ -20,6 +20,41 @@ final class ProcessExitMonitor {
 
   deinit { close(queue) }
 
+  static func requireExitApproval(in directory: URL) throws {
+    try Data().write(to: directory.appending(path: "exit-approval-required"), options: .atomic)
+  }
+
+  static func approveExit(in directory: URL) throws {
+    try Data().write(to: directory.appending(path: "exit-approved"), options: .atomic)
+  }
+
+  func waitForExit(
+    in directory: URL, untilCancelledAt cancellation: URL, timeout: TimeInterval,
+    timeoutError: MonoDeckError
+  ) async throws {
+    let clock = ContinuousClock()
+    let approval = directory.appending(path: "exit-approved")
+    var deadline: ContinuousClock.Instant? =
+      PathSafety.exists(directory.appending(path: "exit-approval-required"))
+      ? nil : clock.now + .seconds(timeout)
+    while true {
+      try Task.checkCancellation()
+      guard PathSafety.exists(directory), !PathSafety.exists(cancellation) else {
+        throw CancellationError()
+      }
+      if deadline == nil, PathSafety.exists(approval) { deadline = clock.now + .seconds(timeout) }
+      if try exited() {
+        // Approval can arrive between the first marker read and the process exit event.
+        guard PathSafety.exists(directory), !PathSafety.exists(cancellation),
+          deadline != nil || PathSafety.exists(approval)
+        else { throw CancellationError() }
+        return
+      }
+      if let deadline, clock.now >= deadline { throw timeoutError }
+      try await clock.sleep(for: .milliseconds(100))
+    }
+  }
+
   func exited() throws -> Bool {
     var event = kevent()
     var timeout = timespec(tv_sec: 0, tv_nsec: 0)

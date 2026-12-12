@@ -6,6 +6,9 @@ extension InterfaceText {
     switch value {
     case .workspaceChangesWereRestored: return string(.messageWorkspaceChangesWereRestored)
     case .workspaceChangeCancelled: return string(.uiWorkspaceChangeCancelled)
+    case .workspaceTerminalConfirmationRequired:
+      return string(.terminalWorkspaceConfirmationRequired)
+    case .terminalCannotEndSessions: return string(.terminalCannotEndSessions)
     case .branchReuseBehind(let branch, let count, let base, let isWorkspace):
       return string(
         .uiReusedBranchIsCommitsBehindCommitsWereKept(

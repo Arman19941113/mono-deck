@@ -80,3 +80,54 @@ import MonoDeckCore
     return commitPresentation
   }
 }
+
+extension GitBrowserState {
+  func changesPanel(loading: Bool) -> GitBrowserChangesPanel {
+    if let changesError { return .unavailable(changesError) }
+    guard let changes else { return loading ? .loading : .unavailable(nil) }
+    return changes.isEmpty ? .empty : .rows(changes)
+  }
+
+  func commitsPanel(loading: Bool) -> GitBrowserCommitsPanel {
+    guard let summary else {
+      if let error = summaryError ?? uniqueCommitsError { return .unavailable(error) }
+      return loading ? .loading : .unavailable(nil)
+    }
+    // Without a base, an empty array does not mean a comparison succeeded.
+    guard summary.baseOID != nil else { return .baseUnavailable(summary) }
+    if let uniqueCommitsError { return .unavailable(uniqueCommitsError) }
+    guard let uniqueCommits else { return loading ? .loading : .unavailable(nil) }
+    return uniqueCommits.isEmpty ? .empty(base: summary.base) : .rows(uniqueCommits)
+  }
+}
+
+enum GitBrowserChangesPanel {
+  case loading
+  case unavailable(MonoDeckError?)
+  case empty
+  case rows([FileChange])
+
+  var count: Int? {
+    switch self {
+    case .rows(let changes): changes.count
+    case .empty: 0
+    case .loading, .unavailable: nil
+    }
+  }
+}
+
+enum GitBrowserCommitsPanel {
+  case loading
+  case unavailable(MonoDeckError?)
+  case baseUnavailable(GitSummary)
+  case empty(base: String?)
+  case rows([GitCommit])
+
+  var count: Int? {
+    switch self {
+    case .rows(let commits): commits.count
+    case .empty: 0
+    case .loading, .unavailable, .baseUnavailable: nil
+    }
+  }
+}

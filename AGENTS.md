@@ -3,7 +3,7 @@
 ## Product boundaries
 
 - A workspace manages member repositories and task worktree groups. Each group contains a task member worktree for each selected repository. The workspace root is the workspace repository's main worktree, and group roots are its linked worktrees. Each member repository has a main worktree under `repositories/`, and its task member worktrees are linked worktrees of that repository.
-- Git Browser shows local changes, unique commits, and behind commits. Use external tools for development, commits, and merges in member repositories. MonoDeck automatically commits the workspace's `.gitignore` and bundled workflow files when needed.
+- Git Browser shows local changes, unique commits, and behind commits. Use the built-in terminal or external tools for development, commits, and merges in member repositories. MonoDeck automatically commits the workspace's `.gitignore` and bundled workflow files when needed.
 - Cancellation or partial failure can leave completed changes in place. Distinguish completed work, unfinished work, and retained data in feedback. Avoid promising a full rollback.
 
 ## Repository layout
@@ -20,7 +20,7 @@
 
 - Before implementing business logic, consult [GLOSSARY.md](GLOSSARY.md) for domain terminology and semantics. If a new business concept is introduced, propose an update to the glossary.
 - Read the relevant implementation and tests before making changes. Treat the code as the source of truth for business rules, data formats, and command arguments.
-- `MonoDeck` and `MonoDeckCLI` share `MonoDeckCore`. Keep Core independent of the UI, put business logic and side effects in Core, and limit views to rendering state and forwarding user intent. Preserve the existing target boundaries without adding frameworks or packages.
+- `MonoDeck` and `MonoDeckCLI` share `MonoDeckCore`. Keep Core independent of the UI, put business logic and side effects in Core, and limit views to rendering state and forwarding user intent. Preserve the existing target boundaries.
 - `AppModel` assembles dependencies and coordinates startup, workspace switching, external tools, and shutdown. Keep feature state in the models under `Features/`.
 - Keep UI state on `@MainActor`, make asynchronous tasks cancellable, and check lifecycle identifiers and the current feature context before publishing results.
 - Use [CommandRunner.swift](MonoDeckCore/Infrastructure/Process/CommandRunner.swift) for Git and external commands.
@@ -30,6 +30,7 @@
 ## Verification and delivery
 
 - Review the final diff for business correctness, edge cases, error and cancellation handling, asynchronous context, and any related code or documentation that needs updating.
+- Keep verification screenshots outside the repository. Add, update, or remove repository screenshots (including those in `.github/assets/`) or their README links and alt text only at the user's explicit request.
 - Focus tests on core workflows, user data, critical failure and cancellation paths, public contracts, and concurrency that is hard to verify by review. Add cases only when there is a specific regression risk that existing tests do not cover.
 - Ordinary feature changes do not automatically require new tests or the full suite. Reuse or adjust existing cases and run the narrowest relevant checks first. Broaden verification when changes span workflows, checks fail, or risks remain unresolved.
 - Skip tests for copy or styling, simple mappings, implementation details, or coverage alone. Consolidate or remove redundant, outdated, or low-value cases where appropriate.

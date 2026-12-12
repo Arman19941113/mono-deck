@@ -6,6 +6,17 @@ struct AuxiliaryWindowPlacement: NSViewControllerRepresentable {
     var frame: CGRect
     var visibleFrame: CGRect
 
+    init(frame: CGRect, visibleFrame: CGRect) {
+      self.frame = frame
+      self.visibleFrame = visibleFrame
+    }
+
+    init?(window: NSWindow?) {
+      guard let window, window.isVisible, !window.isMiniaturized, let screen = window.screen
+      else { return nil }
+      self.init(frame: window.frame, visibleFrame: screen.visibleFrame)
+    }
+
     func center(_ window: NSWindow) {
       let size = window.frame.size
       let x = frame.midX - size.width / 2

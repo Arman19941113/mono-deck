@@ -4458,6 +4458,57 @@
         }
       }
     },
+    "result.deletionEndedTerminalSessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal sessions already ended"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已结束的终端会话"
+          }
+        }
+      }
+    },
+    "result.deletionNoWorktreesRemain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None of the targeted worktrees remain at their original paths."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除目标中的工作树均已离开原路径。"
+          }
+        }
+      }
+    },
+    "result.deletionRemainingWorktrees": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktrees still present"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍保留在原路径的工作树"
+          }
+        }
+      }
+    },
     "result.operationCancelled": {
       "extractionState": "manual",
       "localizations": {
@@ -5308,6 +5359,244 @@
         }
       }
     },
+    "terminal.cannotEndSessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t end terminal sessions"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法结束终端会话"
+          }
+        }
+      }
+    },
+    "terminal.cannotStart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open terminal"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开终端"
+          }
+        }
+      }
+    },
+    "terminal.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to terminal…"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接终端…"
+          }
+        }
+      }
+    },
+    "terminal.directoryUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal directory is unavailable."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端的工作目录不可用。"
+          }
+        }
+      }
+    },
+    "terminal.endSessionsAndQuit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Sessions and Quit"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束会话并退出"
+          }
+        }
+      }
+    },
+    "terminal.endSessionsAndRestart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Sessions and Restart"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束会话并重启"
+          }
+        }
+      }
+    },
+    "terminal.endSessionsAndSwitchWorkspace": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Sessions and Switch Workspace"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束会话并切换工作区"
+          }
+        }
+      }
+    },
+    "terminal.endingPreviousSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous session is ending. Please try again shortly."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一个终端会话正在结束，请稍后重试。"
+          }
+        }
+      }
+    },
+    "terminal.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Terminal"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开终端"
+          }
+        }
+      }
+    },
+    "terminal.sessionEnded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal session ended"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端会话已结束"
+          }
+        }
+      }
+    },
+    "terminal.sessionsWillEnd": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These terminal sessions will end."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下终端会话将结束。"
+          }
+        }
+      }
+    },
+    "terminal.unfinishedTasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These worktrees have unfinished terminal tasks."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下工作树有尚未结束的终端任务。"
+          }
+        }
+      }
+    },
+    "terminal.workspaceConfirmationRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm ending the current terminal sessions before switching workspaces."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先确认结束当前终端会话，再切换工作区。"
+          }
+        }
+      }
+    },
+    "terminal.workspaceSwitched": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace switched"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已切换工作区"
+          }
+        }
+      }
+    },
     "ui.aboutMonoDeck": {
       "extractionState": "manual",
       "localizations": {
@@ -5576,6 +5865,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "基准分支"
+          }
+        }
+      }
+    },
+    "ui.baseBranchUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base branch unavailable"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基准分支不可用"
+          }
+        }
+      }
+    },
+    "ui.baseBranchUnavailableDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A base branch is needed to compare commits."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要基准分支才能比较提交。"
           }
         }
       }
@@ -5860,6 +6183,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新启动以更改语言？"
+          }
+        }
+      }
+    },
+    "ui.changes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改"
+          }
+        }
+      }
+    },
+    "ui.changesUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes unavailable"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取更改"
           }
         }
       }
@@ -6170,6 +6527,23 @@
         }
       }
     },
+    "ui.commits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commits"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交"
+          }
+        }
+      }
+    },
     "ui.commitsBehind": {
       "extractionState": "manual",
       "localizations": {
@@ -6195,6 +6569,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "落后 %1$lld 个提交"
+          }
+        }
+      }
+    },
+    "ui.commitsUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commits unavailable"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取提交"
           }
         }
       }
@@ -7695,23 +8086,6 @@
         }
       }
     },
-    "ui.localChanges": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "local changes"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地更改"
-          }
-        }
-      }
-    },
     "ui.localRepositories": {
       "extractionState": "manual",
       "localizations": {
@@ -7882,6 +8256,40 @@
         }
       }
     },
+    "ui.noCommitsAheadOf": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No commits ahead of %@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有领先于 %@ 的提交"
+          }
+        }
+      }
+    },
+    "ui.noLocalChanges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local changes"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有本地更改"
+          }
+        }
+      }
+    },
     "ui.noMatchingRepositories": {
       "extractionState": "manual",
       "localizations": {
@@ -7946,6 +8354,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未找到可从远端克隆的仓库，请检查远端地址、默认分支、网络连接和访问权限。"
+          }
+        }
+      }
+    },
+    "ui.noUniqueCommits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No unique commits"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有独有提交"
           }
         }
       }
@@ -9285,23 +9710,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法确认"
-          }
-        }
-      }
-    },
-    "ui.uniqueCommits": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "unique commits"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "独有提交"
           }
         }
       }

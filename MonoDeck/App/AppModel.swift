@@ -15,11 +15,13 @@ final class AppModel {
   let presentation: OperationPresentation
   let workspace: WorkspaceModel
   let management: ManagementModel
+  let terminal: TerminalModel
   var tools: [ExternalTool] = []
   private(set) var preferredToolIDs: [String: String] = [:]
   private var toolLaunches: [ToolLaunchKey: ToolLaunch] = [:]
   private(set) var started = false
   private(set) var startupCLIInstallation: CLIInstallation?
+  @ObservationIgnored private var languageBeforeRestart: AppLanguage?
   #if DEBUG
     @ObservationIgnored var mockWorkspace: MockWorkspace?
   #endif
@@ -88,7 +90,7 @@ final class AppModel {
     recordMonitor: any WorkspaceRecordChangeMonitoring = WorkspaceRecordChangeMonitor(),
     now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
     waitForRecordDebounce: (@MainActor (ContinuousClock.Instant) async throws -> Void)? = nil,
-    diagnostics: RepositoryReadDiagnostics? = nil
+    diagnostics: RepositoryReadDiagnostics? = nil, terminal: TerminalModel? = nil
   ) {
     let service = diagnostics.map { service.withDiagnostics($0) } ?? service
     self.service = service
@@ -110,12 +112,15 @@ final class AppModel {
       presentation: presentation, cache: cache, recordMonitor: recordMonitor, now: now,
       waitForRecordDebounce: waitForRecordDebounce, diagnostics: diagnostics)
     self.workspace = workspace
+    let terminal = terminal ?? TerminalModel()
+    self.terminal = terminal
     operations.onBusyChange = { [weak workspace, weak presentation] busy in
       if busy { presentation?.clearUpdateCompletion() }
       workspace?.operationsChanged(busy)
     }
     let management = ManagementModel(
-      service: service, session: workspace, operations: operations, presentation: presentation)
+      service: service, session: workspace, operations: operations, presentation: presentation,
+      terminal: terminal)
     self.management = management
     workspace.onContextChange = { [weak self] rootChanged in
       guard let self else { return }
@@ -126,10 +131,16 @@ final class AppModel {
         self.presentation.discardActionMessages(outside: self.workspace.contextID)
       }
     }
+    workspace.onRecordApplied = { [weak self] record, previous in
+      if let snapshot = record ?? previous {
+        self?.reconcileTerminals(with: snapshot, expecting: record)
+      }
+    }
     workspace.onMaintenanceFailure = { [weak self] in self?.presentMaintenanceFailureIfPossible() }
     self.updates.onRestartFailure = { [weak self] in self?.resumeAfterFailedQuit() }
     self.relaunch.onFailure = { [weak self] error in
       guard let self else { return }
+      languageBeforeRestart = nil
       resumeAfterFailedQuit()
       let text = self.text
       self.presentation.presentMessage(
@@ -205,13 +216,19 @@ final class AppModel {
   }
 
   @discardableResult func changeWorkspace(
-    _ url: URL, requireExistingRecord: Bool = false, cancellable: Bool = true
+    _ url: URL, requireExistingRecord: Bool = false, cancellable: Bool = true,
+    confirmedTerminalPaths: Set<String> = []
   ) -> Bool {
     guard canChangeWorkspace else { return false }
     let root = PathSafety.canonical(url)
     if let record = workspace.record,
       PathSafety.identity(root) == PathSafety.identity(record.rootURL)
     {
+      return false
+    }
+    do {
+      try authorizeWorkspaceSwitch(to: root, confirmedTerminalPaths: confirmedTerminalPaths)
+    } catch {
       return false
     }
     let previousEdit = management.editPreviewTask
@@ -234,7 +251,7 @@ final class AppModel {
       var outcome = opened.result
       if let record = opened.record, outcome.status == .success, !presentation.quitPending {
         do {
-          try await switchTo(root, loaded: record)
+          try await switchTo(root, loaded: record, confirmedTerminalPaths: confirmedTerminalPaths)
           if let error = opened.skillError
             ?? (skill == nil ? MonoDeckError("skill-unavailable", .bundledSkillIsUnavailable) : nil)
           {
@@ -271,36 +288,117 @@ final class AppModel {
     return true
   }
 
-  func completeSetup(_ root: URL, loaded: WorkspaceRecord? = nil) async throws {
+  func terminalPathsForWorkspaceChange(to root: URL) -> [String] {
+    guard let currentRoot = currentWorkspaceRoot,
+      PathSafety.identity(currentRoot) != PathSafety.identity(root)
+    else { return [] }
+    return terminal.activePaths(in: currentRoot)
+  }
+
+  func authorizeWorkspaceSwitch(to root: URL, confirmedTerminalPaths: Set<String>) throws {
+    guard Set(terminalPathsForWorkspaceChange(to: root)).isSubset(of: confirmedTerminalPaths)
+    else {
+      throw MonoDeckError("terminal-confirmation-required", .workspaceTerminalConfirmationRequired)
+    }
+  }
+
+  func completeSetup(
+    _ root: URL, loaded: WorkspaceRecord? = nil, confirmedTerminalPaths: Set<String> = []
+  ) async throws {
     try Task.checkCancellation()
     let available = await toolService.available()
     try Task.checkCancellation()
     guard !presentation.quitPending else { throw CancellationError() }
-    try await switchTo(root, loaded: loaded)
+    try await switchTo(root, loaded: loaded, confirmedTerminalPaths: confirmedTerminalPaths)
     tools = available
   }
 
-  func switchTo(_ root: URL, loaded: WorkspaceRecord? = nil) async throws {
+  func switchTo(
+    _ root: URL, loaded: WorkspaceRecord? = nil, confirmedTerminalPaths: Set<String> = []
+  ) async throws {
     try service.store.checkBoundary(root)
     if let loaded { try service.store.checkBoundary(loaded.rootURL) }
+    let contextID = workspace.contextID
+    try authorizeWorkspaceSwitch(
+      to: loaded?.rootURL ?? root, confirmedTerminalPaths: confirmedTerminalPaths)
     cancelPendingActions()
     await waitForPendingActions()
     try Task.checkCancellation()
+    guard workspace.contextID == contextID else { throw CancellationError() }
     let previousEdit = management.editPreviewTask
     management.cancelEditPreview()
-    try await workspace.switchTo(root, loaded: loaded, waitingFor: previousEdit)
+    let previousRoot = currentWorkspaceRoot
+    try await workspace.switchTo(root, loaded: loaded, waitingFor: previousEdit) { record in
+      guard workspace.contextID == contextID else { throw CancellationError() }
+      try authorizeWorkspaceSwitch(
+        to: record.rootURL, confirmedTerminalPaths: confirmedTerminalPaths)
+    }
+    if let previousRoot, let currentRoot = workspace.record?.rootURL,
+      PathSafety.identity(previousRoot) != PathSafety.identity(currentRoot)
+    {
+      let switchedContextID = workspace.contextID
+      do {
+        try await terminal.endSessions(in: previousRoot)
+      } catch {
+        guard workspace.contextID == switchedContextID else { return }
+        let paths = terminal.activePaths(in: previousRoot)
+        guard !paths.isEmpty else { return }
+        let details = Git.sanitize(error.localizedDescription)
+        let remaining = paths.map { previousRoot.appending(path: $0).path }.joined(separator: "\n")
+        // Setup and Settings finish the switch by opening the main window.
+        presentation.presentMessage(
+          text.string(.terminalCannotEndSessions) + "\n" + remaining + "\n\n"
+            + text.string(.uiDetails) + "\n" + details,
+          title: text.string(.terminalWorkspaceSwitched), host: .main)
+      }
+    }
+  }
+
+  private var currentWorkspaceRoot: URL? {
+    workspace.record?.rootURL
+      ?? defaults.string(forKey: "workspace").map {
+        URL(fileURLWithPath: $0, isDirectory: true)
+      }
+  }
+
+  private func reconcileTerminals(
+    with record: WorkspaceRecord, expecting expected: WorkspaceRecord?
+  ) {
+    let contextID = workspace.contextID
+    Task { [weak self] in
+      guard let self, workspace.record == expected, workspace.contextID == contextID,
+        !presentation.quitPending
+      else { return }
+      do {
+        try await terminal.reconcile(record, resources: service.resources(record))
+      } catch {
+        guard workspace.contextID == contextID, !presentation.quitPending else { return }
+        presentation.enqueueActionError(
+          error, title: text.string(.terminalCannotEndSessions), contextID: contextID)
+        presentActionFailureIfPossible()
+      }
+    }
   }
 
   func changeLanguageAndRestart(_ language: AppLanguage) {
     guard !presentation.quitPending, !relaunch.restartPending, !updates.installing,
       !updates.restartPending
     else { return }
+    languageBeforeRestart = preferences.appLanguage
     preferences.appLanguage = language
     var environment: [String: String] = [:]
     #if DEBUG
       if let mockWorkspace { environment["MONO_DECK_TEST_DEFAULTS"] = mockWorkspace.suite }
     #endif
     relaunch.restart(environment: environment)
+  }
+
+  func cancelRelaunch(restoringLanguage: Bool) {
+    relaunch.cancelRestart()
+    if restoringLanguage, let languageBeforeRestart {
+      preferences.appLanguage = languageBeforeRestart
+    }
+    languageBeforeRestart = nil
   }
 
   func cancel() { operations.cancel() }

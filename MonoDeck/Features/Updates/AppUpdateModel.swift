@@ -221,7 +221,7 @@ final class AppUpdateModel {
     if let prepared {
       if handoffTask != nil { return true }
       do {
-        try await installer.launch(prepared)
+        try await installer.launch(prepared, waitsForExitApproval: true)
         monitorHandoff(prepared)
         return true
       } catch {
@@ -235,11 +235,32 @@ final class AppUpdateModel {
     return true
   }
 
+  func approveExit() -> Bool {
+    guard let prepared else { return !restartPending }
+    do {
+      try installer.approveExit(prepared)
+      return true
+    } catch {
+      finishFailedRestart(error, identifier: prepared.identifier)
+      return false
+    }
+  }
+
   func restart(afterPreparing prepared: PreparedAppUpdate) {
     guard !restartPending else { return }
     self.prepared = prepared
     restartPending = true
     requestRestart()
+  }
+
+  func cancelRestart() {
+    guard let prepared else { return }
+    if handoffTask == nil {
+      installer.discard(prepared)
+    } else {
+      installer.cancelHandoff(prepared)
+    }
+    clearRestart()
   }
 
   private func check(automatically: Bool, now: Date) {
@@ -296,13 +317,17 @@ final class AppUpdateModel {
   private func finishFailedRestart(_ error: Error, identifier: UUID) {
     guard let prepared, prepared.identifier == identifier else { return }
     installer.cancelHandoff(prepared)
-    handoffTask?.cancel()
-    handoffTask = nil
-    self.prepared = nil
-    restartPending = false
+    clearRestart()
     self.error = errorText(error)
     errorDetails = Git.sanitize(error.localizedDescription)
     onRestartFailure?()
+  }
+
+  private func clearRestart() {
+    handoffTask?.cancel()
+    handoffTask = nil
+    prepared = nil
+    restartPending = false
   }
 
   private func discardInstaller() {

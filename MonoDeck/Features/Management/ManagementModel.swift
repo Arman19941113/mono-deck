@@ -8,6 +8,7 @@ final class ManagementModel {
   private let session: WorkspaceModel
   private let operations: OperationLifecycle
   private let presentation: OperationPresentation
+  private let terminal: TerminalModel
   // SwiftUI can still render the closed sheet; reset its progress when the next sheet opens.
   private(set) var progressPresentation: ManagementProgressPresentation?
   var repositoryImport: RepositoryImportSelection?
@@ -60,12 +61,13 @@ final class ManagementModel {
 
   init(
     service: WorkspaceService, session: WorkspaceModel, operations: OperationLifecycle,
-    presentation: OperationPresentation
+    presentation: OperationPresentation, terminal: TerminalModel
   ) {
     self.service = service
     self.session = session
     self.operations = operations
     self.presentation = presentation
+    self.terminal = terminal
   }
 
   func contextChanged(rootChanged: Bool) {
@@ -166,7 +168,8 @@ final class ManagementModel {
   func run(
     _ body: @escaping @Sendable (WorkspaceService, URL, ProgressHandler) async -> OperationResult,
     select: Resource? = nil,
-    members: [String]? = nil, initialPhase: OperationPhase? = nil
+    members: [String]? = nil, initialPhase: OperationPhase? = nil,
+    deletionTargets: [DeletionTarget] = []
   ) {
     let form = sheet == .add || sheet == .create || sheet == .importRepositories ? formSession : nil
     if let form {
@@ -190,6 +193,7 @@ final class ManagementModel {
     operationGeneration += 1
     let operationToken = operationGeneration
     let contextID = session.contextID
+    let deleting = Set(deletionTargets.map(\.resource))
     let report: ProgressHandler = { [self] progress in
       Task { @MainActor in
         guard self.operations.isCurrent(operationID), self.operations.kind != .workspace,
@@ -238,6 +242,41 @@ final class ManagementModel {
           return
         }
       }
+      var endedTerminalPaths: [String] = []
+      if !deleting.isEmpty {
+        let activePaths = terminal.activePaths(in: root, resources: deleting)
+        let cleanup = await Result {
+          try await endTerminalsForDeletion(deleting, root: root, contextID: contextID)
+        }
+        let remaining = Set(terminal.activePaths(in: root, resources: deleting))
+        endedTerminalPaths = activePaths.filter { !remaining.contains($0) }
+        if case .failure(let error) = cleanup {
+          guard operations.isCurrent(operationID) else { return }
+          progressPresentation = nil
+          let cancelled = error is CancellationError
+          if let interruption = deletionInterruption(
+            ending: endedTerminalPaths, targets: deletionTargets, root: root)
+          {
+            let failure = MonoDeckError(
+              "terminal-cleanup-failed", Git.sanitize(error.localizedDescription),
+              userMessage: .terminalCannotEndSessions)
+            let outcome = OperationResult(
+              command: "terminal.cleanup", workspace: root.path,
+              status: cancelled ? .cancelled : .failed, error: cancelled ? nil : failure)
+            presentation.presentInterruptedDeletion(outcome, interruption: interruption)
+            sheet = nil
+          } else if cancelled {
+            sheet = nil
+          } else {
+            formError = text.string(.terminalCannotEndSessions)
+            formErrorDetails = Git.sanitize(error.localizedDescription)
+          }
+          operations.finish(operationID)
+          session.startDetailPreload()
+          if presentation.quitPending { presentation.finishQuitIfPossible() }
+          return
+        }
+      }
       let outcome = await body(service, root, report)
       guard operations.isCurrent(operationID) else { return }
       let noChangesMessage: LocalizedStringResource? =
@@ -252,7 +291,8 @@ final class ManagementModel {
         return
       }
       let noEffects = outcome.items.allSatisfy { $0.effects.isEmpty }
-      if outcome.status == .failed, noEffects, sheet != nil, sheet != .delete,
+      if outcome.status == .failed, noEffects, endedTerminalPaths.isEmpty, sheet != nil,
+        sheet != .delete,
         !presentation.quitPending
       {
         formError =
@@ -271,7 +311,12 @@ final class ManagementModel {
       session.invalidateResources(after: outcome)
       pendingEdit = nil
       deletion = []
-      if let noChangesMessage {
+      if outcome.status != .success,
+        let interruption = deletionInterruption(
+          ending: endedTerminalPaths, targets: deletionTargets, root: root)
+      {
+        presentation.presentInterruptedDeletion(outcome, interruption: interruption)
+      } else if let noChangesMessage {
         presentation.presentUpdateResult(outcome, noChangesMessage: noChangesMessage)
       } else if outcome.status == .success && !presentation.quitPending {
         presentation.result =
@@ -424,23 +469,56 @@ final class ManagementModel {
     dismissedDeletion
       ?? .init(
         request: deleteRequest, editingGroup: pendingEdit != nil, targets: deletion,
-        resources: deletionResources)
+        resources: deletionResources, terminalPaths: deletionTerminalPaths)
+  }
+  private var deletionTerminalPaths: [String] {
+    guard let root = session.record?.rootURL else { return [] }
+    return terminal.activePaths(in: root, resources: Set(deletion.map(\.resource)))
   }
   var canConfirmDelete: Bool { sheet == .delete && !busy && !deletionLoading && !deletion.isEmpty }
   func confirmDelete() {
     guard canConfirmDelete else { return }
     let authorization = deletion
     if let edit = pendingEdit {
-      run({ service, root, progress in
-        await service.editGroup(
-          edit.0, repositoryIDs: edit.1, at: root, authorization: authorization, progress: progress)
-      })
+      run(
+        { service, root, progress in
+          await service.editGroup(
+            edit.0, repositoryIDs: edit.1, at: root, authorization: authorization,
+            progress: progress)
+        }, deletionTargets: authorization)
     } else if let request = deleteRequest {
-      run({ service, root, progress in
-        await service.delete(request, at: root, authorization: authorization, progress: progress)
-      })
+      run(
+        { service, root, progress in
+          await service.delete(request, at: root, authorization: authorization, progress: progress)
+        }, deletionTargets: authorization)
     }
   }
+
+  private func deletionInterruption(
+    ending paths: [String], targets: [DeletionTarget], root: URL
+  ) -> DeletionInterruption? {
+    guard !paths.isEmpty else { return nil }
+    let remainingWorktreePaths = targets.map(\.resource.path).filter {
+      (try? PathSafety.child($0, of: root, allowMissing: false)) != nil
+    }.sorted()
+    return DeletionInterruption(
+      endedTerminalPaths: paths, remainingWorktreePaths: remainingWorktreePaths)
+  }
+
+  private func endTerminalsForDeletion(
+    _ resources: Set<Resource>, root: URL, contextID: UUID
+  ) async throws {
+    try Task.checkCancellation()
+    guard session.contextID == contextID, sheet == .delete, !presentation.quitPending else {
+      throw CancellationError()
+    }
+    try await terminal.endSessions(in: root, resources: resources)
+    try Task.checkCancellation()
+    guard session.contextID == contextID, sheet == .delete, !presentation.quitPending else {
+      throw CancellationError()
+    }
+  }
+
   func prepareRepositoryImport(_ text: String, filename: String) {
     guard let root = session.record?.rootURL, sheet == .add, session.canManage else { return }
     formError = nil
@@ -639,6 +717,7 @@ struct DeletionPresentation {
   let editingGroup: Bool
   let targets: [DeletionTarget]
   let resources: [Resource]
+  let terminalPaths: [String]
 
   var rows: [Row] {
     let ordered = resources.filter { $0.kind != .member } + resources.filter { $0.kind == .member }

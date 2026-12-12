@@ -133,7 +133,8 @@ struct MonoDeckApp: App {
         closeWindow: {
           // SwiftUI can call onDismiss before AppKit re-enables the close button.
           delegate.settingsWindow?.close()
-        }
+        },
+        terminalConfirmationAnchor: { delegate.settingsWindowAnchor }
       )
       .frame(width: 640, height: 480 - settingsChromeHeight)
       .background(

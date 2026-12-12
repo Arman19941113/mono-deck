@@ -17,6 +17,7 @@
 		B10000000000000000000000 /* Yams in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000000B /* Yams */; };
 		B10000000000000000000001 /* Yams in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000000B /* Yams */; };
 		B10000000000000000000002 /* Yams in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000000B /* Yams */; };
+		B10000000000000000000003 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = B00000000000000000000019 /* SwiftTerm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -133,6 +134,7 @@
 			files = (
 				B10000000000000000000000 /* Yams in Frameworks */,
 				B0000000000000000000000F /* libMonoDeckCore.a in Frameworks */,
+				B10000000000000000000003 /* SwiftTerm in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -229,6 +231,7 @@
 			name = MonoDeck;
 			packageProductDependencies = (
 				B0000000000000000000000B /* Yams */,
+				B00000000000000000000019 /* SwiftTerm */,
 			);
 			productName = MonoDeck;
 			productReference = C1A044E5303D25F500CF777D /* MonoDeck.app */;
@@ -319,6 +322,7 @@
 			packageReferences = (
 				B00000000000000000000009 /* XCRemoteSwiftPackageReference "Yams" */,
 				B0000000000000000000000A /* XCRemoteSwiftPackageReference "swift-argument-parser" */,
+				B00000000000000000000018 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = C1A044E6303D25F500CF777D /* Products */;
@@ -771,6 +775,14 @@
 				version = 1.6.1;
 			};
 		};
+		B00000000000000000000018 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.99.6;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -783,6 +795,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B0000000000000000000000A /* XCRemoteSwiftPackageReference "swift-argument-parser" */;
 			productName = ArgumentParser;
+		};
+		B00000000000000000000019 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B00000000000000000000018 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

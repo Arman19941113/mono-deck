@@ -84,7 +84,8 @@ struct ContentView: View {
             context: model.presentation.isMaintenanceFailure && model.workspace.record != nil
               ? model.text.string(.uiWorkspaceReadOnly) : nil,
             dismissTitle: model.presentation.isMaintenanceFailure
-              ? model.text.string(.uiClose) : nil
+              ? model.text.string(.uiClose) : nil,
+            deletionInterruption: model.presentation.deletionInterruption
           ) { model.presentation.dismissResult() }
         } else if let sheet = model.management.sheet {
           ManagementView(
@@ -207,7 +208,15 @@ struct ContentView: View {
     } else {
       GitBrowserView(
         workspace: model.workspace, preferences: model.preferences, tools: model.tools,
-        preferredToolIDs: model.preferredToolIDs, openTool: { model.openTool($0) })
+        preferredToolIDs: model.preferredToolIDs, openTool: { model.openTool($0) },
+        terminalContent: {
+          TerminalPane(
+            terminal: model.terminal, workspace: model.workspace,
+            canStart: {
+              !model.busy && !model.presentation.quitPending && model.management.sheet == nil
+            }
+          )
+        })
     }
   }
 }

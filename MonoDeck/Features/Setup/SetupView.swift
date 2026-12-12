@@ -102,10 +102,7 @@ struct SetupView: View {
         }.disabled(setup.working && setup.cliActivity != .checking).keyboardShortcut(.cancelAction)
         Spacer()
         Button {
-          setup.continueSetup {
-            openWindow(id: "main")
-            dismiss()
-          }
+          continueSetup()
         } label: {
           continueButtonLabel
         }
@@ -213,6 +210,21 @@ struct SetupView: View {
           at: setup.selectedWorkspace ?? model.workspace.record?.rootURL)
       else { return }
       setup.selectWorkspace(url)
+    }
+  }
+
+  private func continueSetup() {
+    guard setup.canContinueSetup, let root = setup.selectedWorkspace else { return }
+    let terminalPaths = model.terminalPathsForWorkspaceChange(to: root)
+    guard
+      terminalPaths.isEmpty
+        || confirmEndingTerminalSessions(
+          model.text, paths: terminalPaths, action: .terminalEndSessionsAndSwitchWorkspace,
+          anchor: AuxiliaryWindowPlacement.Anchor(window: NSApp.keyWindow))
+    else { return }
+    setup.continueSetup(confirmedTerminalPaths: Set(terminalPaths)) {
+      openWindow(id: "main")
+      dismiss()
     }
   }
 }

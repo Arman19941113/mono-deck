@@ -8,6 +8,8 @@ public indirect enum UserMessage: Sendable, Equatable {
   case unmanagedWorktrees([String])
   case workspaceChangesWereRestored
   case workspaceChangeCancelled
+  case workspaceTerminalConfirmationRequired
+  case terminalCannotEndSessions
   case diagnostic(String)
   case joined([UserMessage], separator: String)
   case workspaceRepositoryIsUnavailable(UserMessage)
@@ -219,6 +221,9 @@ public indirect enum UserMessage: Sendable, Equatable {
     switch self {
     case .workspaceChangesWereRestored: return "Workspace changes were restored."
     case .workspaceChangeCancelled: return "Workspace change cancelled."
+    case .workspaceTerminalConfirmationRequired:
+      return "Confirm ending the current terminal sessions before switching workspaces."
+    case .terminalCannotEndSessions: return "Couldn’t end terminal sessions."
     case .branchReuseBehind(let branch, let count, let base, _):
       return
         "Reused branch '\(branch)' is \(count) \(count == 1 ? "commit" : "commits") behind '\(base)'. Its commits were kept."

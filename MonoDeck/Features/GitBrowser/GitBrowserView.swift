@@ -2,12 +2,14 @@ import AppKit
 import MonoDeckCore
 import SwiftUI
 
-struct GitBrowserView: View {
-  @Bindable var workspace: WorkspaceModel
+struct GitBrowserView<TerminalContent: View>: View {
+  let workspace: WorkspaceModel
   var preferences: AppPreferences
   var tools: [ExternalTool]
   var preferredToolIDs: [String: String]
   var openTool: (ExternalTool) -> Void
+  @ViewBuilder var terminalContent: () -> TerminalContent
+  private var selectedTab: GitBrowserTab { workspace.details.selectedTab }
 
   var body: some View {
     GeometryReader { geometry in
@@ -18,26 +20,81 @@ struct GitBrowserView: View {
         )
         .textSelection(.disabled)
         VStack(spacing: 12) {
-          summary(compact: geometry.size.width < 760)
-          GitBrowserSections(workspace: workspace, preferences: preferences)
+          summary(compact: geometry.size.width < 760).textSelection(.enabled)
+          detailPanel
         }
       }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }.overlay(alignment: .bottomLeading) {
-      VStack(spacing: 0) {
-        if workspace.detailLoading, workspace.detail.changes == nil,
-          workspace.detail.changesError == nil
-        {
-          Color.clear.frame(width: 1, height: 1).accessibilityElement()
-            .accessibilityLabel(preferences.text.string(.uiLoadingLocalChanges))
+    }
+  }
+
+  private var detailPanel: some View {
+    VStack(spacing: 0) {
+      tabBar
+      GitBrowserPanelContent(
+        workspace: workspace, preferences: preferences, terminalContent: terminalContent
+      )
+      .id(workspace.contextID).id(workspace.selection)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 10))
+    .detailCard()
+  }
+
+  private var tabBar: some View {
+    HStack(spacing: 8) {
+      ForEach(GitBrowserTab.allCases, id: \.self) { tab in
+        let selected = selectedTab == tab
+        let title = preferences.text.string(tab.title)
+        let count = tabCount(tab)
+        Button {
+          workspace.details.selectTab(tab)
+        } label: {
+          HStack(spacing: 6) {
+            Text(title).font(.system(size: 13, weight: .medium))
+            if tab != .terminal { countBadge(count) }
+          }
+          .padding(.horizontal, 12)
+          .frame(height: 28)
+          .contentShape(Rectangle())
+          .overlay(alignment: .bottom) {
+            if selected {
+              Capsule().fill(Color.primary.opacity(0.7))
+                .frame(height: 2)
+                .padding(.horizontal, 10)
+            }
+          }
         }
-        if workspace.detailLoading, workspace.detail.uniqueCommits == nil,
-          workspace.detail.uniqueCommitsError == nil
-        {
-          Color.clear.frame(width: 1, height: 1).accessibilityElement()
-            .accessibilityLabel(preferences.text.string(.uiLoadingUniqueCommits))
-        }
-      }.allowsHitTesting(false)
-    }.textSelection(.enabled)
+        .buttonStyle(GitBrowserTabButtonStyle(isSelected: selected))
+        .accessibilityLabel(title)
+        .accessibilityValue(count.map(preferences.text.number) ?? "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(alignment: .bottom) {
+      Rectangle().fill(DesignStyle.border).frame(height: 1)
+    }
+  }
+
+  private func tabCount(_ tab: GitBrowserTab) -> Int? {
+    switch tab {
+    case .changes: workspace.detail.changesPanel(loading: workspace.detailLoading).count
+    case .commits: workspace.detail.commitsPanel(loading: workspace.detailLoading).count
+    case .terminal: nil
+    }
+  }
+
+  private func countBadge(_ count: Int?) -> some View {
+    ZStack {
+      if let count {
+        Text(verbatim: count > 99 ? "99+" : String(count))
+          .font(.system(size: 11, weight: .medium)).monospacedDigit()
+          .foregroundStyle(DesignStyle.secondary)
+          .help(preferences.text.number(count))
+      }
+    }
+    .frame(width: 24, height: 16)
+    .background(count == nil ? Color.clear : DesignStyle.field, in: Capsule())
   }
 
   private func summary(compact: Bool) -> some View {
@@ -51,13 +108,11 @@ struct GitBrowserView: View {
           .middle
         )
         .help(path).accessibilityValue(path)
-        ZStack {
-          if workspace.detailLoading {
-            ProgressView().controlSize(.mini)
-              .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
-          }
-        }.frame(width: 14, height: 14)
         Spacer(minLength: 0)
+        if workspace.detailLoading, selectedTab == .terminal || workspace.detail.summary != nil {
+          ProgressView().controlSize(.mini)
+            .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
+        }
       }.frame(height: 22)
       if let summary = workspace.detail.summary {
         HStack(spacing: compact ? 8 : 12) {
@@ -108,60 +163,148 @@ struct GitBrowserView: View {
   }
 }
 
-private struct GitBrowserSections: View {
-  @Bindable var workspace: WorkspaceModel
-  var preferences: AppPreferences
+private struct GitBrowserTabButtonStyle: ButtonStyle {
+  let isSelected: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.modifier(TabForeground(isSelected: isSelected))
+  }
+
+  private struct TabForeground: ViewModifier {
+    let isSelected: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+      content.foregroundStyle(isSelected || hovered ? Color.primary : Color.secondary)
+        .onHover { hovered = $0 }
+    }
+  }
+}
+
+extension GitBrowserTab {
+  fileprivate var title: LocalizedStringResource {
+    switch self {
+    case .changes: .uiChanges
+    case .commits: .uiCommits
+    case .terminal: .uiTerminal
+    }
+  }
+}
+
+private struct GitBrowserPanelContent<TerminalContent: View>: View {
+  let workspace: WorkspaceModel
+  let preferences: AppPreferences
+  @ViewBuilder var terminalContent: () -> TerminalContent
+  private let rowHeight: CGFloat = 22
+  @State private var topChangePath: String?
+  @State private var topCommitID: String?
+  private var text: InterfaceText { preferences.text }
   private var presentation: GitBrowserPresentation { workspace.details.presentationCache }
-  private static let rowHeight: CGFloat = 22
-  private static let verticalPadding: CGFloat = 8
 
   var body: some View {
-    let rows =
-      workspace.detail.changes.map {
-        presentation.changeRows($0, collapsed: workspace.details.collapsedPaths)
-      } ?? []
-    let showsLocalChanges =
-      workspace.detail.changes?.isEmpty == false || workspace.detail.changesError != nil
-    let showsUniqueCommits =
-      workspace.detail.summary?.baseOID != nil && workspace.detail.uniqueCommits?.isEmpty == false
-    if showsLocalChanges && showsUniqueCommits {
-      GitSplitView(
-        upper: localChangesSection(rows), lower: uniqueCommitsSection,
-        upperHeight: workspace.detail.changesError == nil
-          ? sectionHeight(rowCount: rows.count) : nil,
-        lowerHeight: sectionHeight(rowCount: workspace.detail.uniqueCommits?.count ?? 0),
-        defaults: preferences.defaults)
-    } else if showsLocalChanges {
-      localChangesSection(rows)
-    } else if showsUniqueCommits {
-      uniqueCommitsSection
-    } else {
-      Spacer()
+    switch workspace.details.selectedTab {
+    case .changes: changes.textSelection(.enabled)
+    case .commits: commits.textSelection(.enabled)
+    case .terminal: terminalContent()
     }
   }
 
-  private func localChangesSection(_ rows: [ChangeNode.Row]) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(preferences.text.string(.uiLocalChanges)).font(.system(size: 13)).frame(
-        height: Self.rowHeight)
-      if let error = workspace.detail.changesError {
-        GitChangesUnavailable(error: error, text: preferences.text)
-      } else if workspace.detail.changes != nil {
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(rows) { row in
-              changeRow(row.node, depth: row.depth)
-            }
-          }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(
-          idealHeight: CGFloat(rows.count) * Self.rowHeight,
-          maxHeight: CGFloat(rows.count) * Self.rowHeight
-        )
-        .padding(.leading, -6)
+  @ViewBuilder private var changes: some View {
+    switch workspace.detail.changesPanel(loading: workspace.detailLoading) {
+    case .loading:
+      ProgressView().controlSize(.small).accessibilityLabel(text.string(.uiLoadingLocalChanges))
+    case .unavailable(let error):
+      readFailure(title: .uiChangesUnavailable, error: error)
+    case .empty:
+      GitBrowserStatus(title: text.string(.uiNoLocalChanges), symbol: "checkmark.square")
+    case .rows(let changes):
+      changeList(changes)
+    }
+  }
+
+  @ViewBuilder private var commits: some View {
+    switch workspace.detail.commitsPanel(loading: workspace.detailLoading) {
+    case .loading:
+      ProgressView().controlSize(.small).accessibilityLabel(text.string(.uiLoadingUniqueCommits))
+    case .unavailable(let error):
+      readFailure(title: .uiCommitsUnavailable, error: error)
+    case .baseUnavailable(let summary):
+      GitBrowserStatus(
+        title: text.string(.uiBaseBranchUnavailable), symbol: "arrow.triangle.branch",
+        description: text.string(.uiBaseBranchUnavailableDescription)
+      ).help(text.baseBranchHelp(summary))
+    case .empty(let base):
+      GitBrowserStatus(
+        title: text.string(base.map { .uiNoCommitsAheadOf($0) } ?? .uiNoUniqueCommits),
+        symbol: "arrow.triangle.branch")
+    case .rows(let commits):
+      commitList(commits)
+    }
+  }
+
+  private func readFailure(title: LocalizedStringResource, error: MonoDeckError?) -> some View {
+    GitBrowserReadFailure(
+      title: text.string(title), error: error, text: text, retryDisabled: workspace.detailLoading,
+      retry: { workspace.refreshDetail(userInitiated: true) })
+  }
+
+  private func changeList(_ changes: [FileChange]) -> some View {
+    let rows = presentation.changeRows(changes, collapsed: workspace.details.collapsedPaths)
+    return ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(rows) { row in
+          changeRow(row.node, depth: row.depth)
+        }
       }
-    }.padding(.horizontal, 12).padding(.vertical, Self.verticalPadding).frame(
-      maxWidth: .infinity, alignment: .topLeading
-    ).detailCard()
+      .scrollTargetLayout()
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.leading, 6)
+      .padding(.trailing, 12)
+      .padding(.vertical, 8)
+    }
+    .scrollPosition(id: $topChangePath, anchor: .top)
+  }
+
+  private func commitList(_ commits: [GitCommit]) -> some View {
+    let content = presentation.commitRows(commits, locale: preferences.activeLocale)
+    return GeometryReader { geometry in
+      let columnSpacing = min(36, max(12, 12 + (geometry.size.width - 640) / 20))
+      let authorWidth = min(content.authorWidth, geometry.size.width * 0.18)
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(content.rows) { row in
+            let commit = row.commit
+            HStack(spacing: 2) {
+              CommitLaneView(index: row.index, count: commits.count, rowHeight: rowHeight)
+                .offset(x: 1)
+              HStack(spacing: columnSpacing) {
+                Text(commit.subject).truncationMode(.tail)
+                  .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).layoutPriority(
+                    -1
+                  ).help(commit.subject)
+                Text(commit.author).font(.system(size: 12)).foregroundStyle(
+                  DesignStyle.secondary
+                )
+                .frame(width: authorWidth, alignment: .leading).help(commit.author)
+                Text(row.date).font(.system(size: 12)).foregroundStyle(DesignStyle.secondary)
+                  .fixedSize(horizontal: true, vertical: false)
+                  .frame(width: content.dateWidth, alignment: .leading).help(commit.date)
+                Text(String(commit.id.prefix(7))).font(.system(size: 12, design: .monospaced))
+                  .foregroundStyle(DesignStyle.secondary)
+                  .fixedSize(horizontal: true, vertical: false)
+                  .frame(width: content.hashWidth, alignment: .trailing).help(commit.id)
+              }.lineLimit(1)
+            }.font(.system(size: 13)).frame(height: rowHeight)
+              .accessibilityElement(children: .combine)
+          }
+        }
+        .scrollTargetLayout()
+        .padding(.leading, 3)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
+      }
+      .scrollPosition(id: $topCommitID, anchor: .top)
+    }
   }
 
   private func changeRow(_ node: ChangeNode, depth: Int) -> some View {
@@ -191,7 +334,7 @@ private struct GitBrowserSections: View {
           .help(node.change?.originalPath.map { "\($0) → \(node.id)" } ?? node.id)
         Spacer(minLength: 0)
       }
-    }.padding(.leading, CGFloat(depth) * 14).frame(height: Self.rowHeight)
+    }.padding(.leading, CGFloat(depth) * 14).frame(height: rowHeight)
       .accessibilityElement(children: .contain)
       .accessibilityLabel(
         node.change.map {
@@ -205,56 +348,6 @@ private struct GitBrowserSections: View {
           }
         }.textSelection(.disabled).disabled(safeChangedPath(node.id) == nil)
       }
-  }
-
-  private var uniqueCommitsSection: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(preferences.text.string(.uiUniqueCommits)).font(.system(size: 13)).frame(
-        height: Self.rowHeight)
-      if let commits = workspace.detail.uniqueCommits {
-        let contentHeight = CGFloat(commits.count) * Self.rowHeight
-        let content = presentation.commitRows(commits, locale: preferences.activeLocale)
-        GeometryReader { geometry in
-          let columnSpacing = min(36, max(12, 12 + (geometry.size.width - 640) / 20))
-          ScrollView {
-            LazyVStack(spacing: 0) {
-              ForEach(content.rows) { row in
-                let commit = row.commit
-                HStack(spacing: 2) {
-                  CommitLaneView(index: row.index, count: commits.count, rowHeight: Self.rowHeight)
-                    .offset(x: 1)
-                  HStack(spacing: columnSpacing) {
-                    Text(commit.subject).truncationMode(.tail)
-                      .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).layoutPriority(
-                        -1
-                      ).help(commit.subject)
-                    Text(commit.author).font(.system(size: 12)).foregroundStyle(
-                      DesignStyle.secondary
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(width: content.authorWidth, alignment: .leading).help(commit.author)
-                    Text(row.date).font(.system(size: 12)).foregroundStyle(DesignStyle.secondary)
-                      .fixedSize(horizontal: true, vertical: false)
-                      .frame(width: content.dateWidth, alignment: .leading).help(commit.date)
-                    Text(String(commit.id.prefix(7))).font(.system(size: 12, design: .monospaced))
-                      .foregroundStyle(DesignStyle.secondary)
-                      .fixedSize(horizontal: true, vertical: false)
-                      .frame(width: content.hashWidth, alignment: .trailing).help(commit.id)
-                  }.lineLimit(1)
-                }.font(.system(size: 13)).frame(height: Self.rowHeight)
-                  .accessibilityElement(children: .combine)
-              }
-            }
-          }.padding(.leading, -9)
-        }.frame(idealHeight: contentHeight, maxHeight: contentHeight)
-      }
-    }.padding(.horizontal, 12).padding(.vertical, Self.verticalPadding).frame(
-      maxWidth: .infinity, alignment: .topLeading
-    ).detailCard()
-  }
-
-  private func sectionHeight(rowCount: Int) -> CGFloat {
-    CGFloat(rowCount + 1) * Self.rowHeight + Self.verticalPadding * 2
   }
 
   @ViewBuilder private func status(_ value: String, conflict: Bool, staged: Bool) -> some View {
@@ -292,39 +385,63 @@ private struct GitBrowserSections: View {
   }
 }
 
-private struct GitChangesUnavailable: View {
-  let error: MonoDeckError
+private struct GitBrowserStatus: View {
+  let title: String
+  let symbol: String
+  var description: String?
+
+  var body: some View {
+    VStack(spacing: 8) {
+      Image(systemName: symbol)
+        .font(.system(size: 26, weight: .regular))
+        .foregroundStyle(.secondary)
+        .padding(.bottom, 4)
+        .accessibilityHidden(true)
+      Text(title).font(.system(size: 17, weight: .semibold))
+      if let description, !description.isEmpty {
+        Text(description).font(.system(size: 13)).foregroundStyle(.secondary)
+      }
+    }
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 24)
+  }
+}
+
+private struct GitBrowserReadFailure: View {
+  let title: String
+  let error: MonoDeckError?
   let text: InterfaceText
+  let retryDisabled: Bool
+  let retry: () -> Void
   @State private var showingDetails = false
 
   var body: some View {
     let summary = message.split(whereSeparator: \.isNewline).joined(separator: " ")
-    let title = text.string(.uiUnavailable)
-    let details = Git.sanitize(error.message)
-    HStack(spacing: 8) {
-      InlineStatusLabel(
-        title: summary.isEmpty ? title : title + " · " + summary,
-        symbol: "exclamationmark.triangle", iconColor: .orange, font: DialogTypography.body
-      )
-      .help(message.isEmpty ? title : message)
-      if !details.isEmpty, details != message {
-        Button(text.string(.uiDetails)) { showingDetails.toggle() }
-          .buttonStyle(.link).fixedSize()
-          .textSelection(.disabled)
-          .accessibilityValue(text.string(showingDetails ? .uiExpanded : .uiCollapsed))
-          .detailsPopover(isPresented: $showingDetails) {
-            ScrollView {
-              Text(details).font(DialogTypography.path)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+    let details = error.map { Git.sanitize($0.message) } ?? ""
+    VStack(spacing: 14) {
+      GitBrowserStatus(title: title, symbol: "exclamationmark.triangle", description: summary)
+      HStack(spacing: 8) {
+        Button(text.string(.uiRetry), action: retry).disabled(retryDisabled)
+        if !details.isEmpty, details != message {
+          Button(text.string(.uiDetails)) { showingDetails.toggle() }
+            .buttonStyle(.link).fixedSize()
+            .accessibilityValue(text.string(showingDetails ? .uiExpanded : .uiCollapsed))
+            .detailsPopover(isPresented: $showingDetails) {
+              ScrollView {
+                Text(details).font(DialogTypography.path)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .textSelection(.enabled)
+              }
+              .frame(maxHeight: 240).frame(width: 380).padding(16)
             }
-            .frame(maxHeight: 240).frame(width: 380).padding(16)
-          }
+        }
       }
+      .textSelection(.disabled)
     }
   }
 
   private var message: String {
+    guard let error else { return "" }
     switch error.userMessage {
     case .diagnostic, .git(_, .diagnostic(_)), .gitFailed(_, _, .diagnostic(_)):
       return ""

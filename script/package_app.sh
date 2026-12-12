@@ -6,14 +6,13 @@ DERIVED_DATA_PATH="${MONO_DECK_DERIVED_DATA_PATH:-${TMPDIR%/}/mono-deck-derived-
 PACKAGE_DIR="${MONO_DECK_PACKAGE_DIR:-$ROOT_DIR/build/package}"
 APP_BUNDLE="$DERIVED_DATA_PATH/Build/Products/Release/MonoDeck.app"
 
-xcodebuild \
+/usr/bin/python3 "$ROOT_DIR/script/xcode_build.py" \
   -quiet \
   -project "$ROOT_DIR/MonoDeck.xcodeproj" \
   -scheme MonoDeck \
   -configuration Release \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$DERIVED_DATA_PATH" \
-  -onlyUsePackageVersionsFromResolvedFile \
   GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-}" \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
@@ -24,6 +23,7 @@ test -x "$APP_BUNDLE/Contents/MacOS/MonoDeck"
 test -x "$APP_BUNDLE/Contents/Resources/mono-deck"
 test -s "$APP_BUNDLE/Contents/Resources/mono-deck-workflow/SKILL.md"
 test -s "$APP_BUNDLE/Contents/Resources/mono-deck-workflow/agents/openai.yaml"
+test -s "$APP_BUNDLE/Contents/Resources/SwiftTerm-LICENSE.txt"
 test "$(lipo -archs "$APP_BUNDLE/Contents/MacOS/MonoDeck")" = arm64
 test "$(lipo -archs "$APP_BUNDLE/Contents/Resources/mono-deck")" = arm64
 codesign --verify --deep --strict "$APP_BUNDLE"

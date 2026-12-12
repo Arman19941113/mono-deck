@@ -1647,6 +1647,8 @@ import Testing
     model.workspace.toggleGroup("closed")
     model.workspace.selection = .member(groupName: "feature", repositoryID: "repo")
     model.workspace.details.collapsedPaths = ["Sources"]
+    #expect(model.workspace.details.selectedTab == .changes)
+    model.workspace.details.selectTab(.terminal)
     model.defaults.set(false, forKey: model.workspace.sidebarPreferenceKey("repositoriesExpanded"))
     model.defaults.set(false, forKey: model.workspace.sidebarPreferenceKey("groupsExpanded"))
     model.defaults.set("zh_CN", forKey: "appLanguage")
@@ -1657,8 +1659,15 @@ import Testing
     let reopened = AppModel(
       defaults: model.defaults, service: fixture.service, installer: try fixture.makeCLIInstaller())
     var readySelection: Resource?
-    #expect(await reopened.start { readySelection = reopened.workspace.selection } == false)
+    var readyTab: GitBrowserTab?
+    #expect(
+      await reopened.start {
+        readySelection = reopened.workspace.selection
+        readyTab = reopened.workspace.details.selectedTab
+      } == false)
     #expect(readySelection == .member(groupName: "feature", repositoryID: "repo"))
+    #expect(readyTab == .terminal)
+    #expect(reopened.terminal.activePaths().isEmpty)
     #expect(reopened.workspace.details.collapsedPaths == ["Sources"])
     #expect(reopened.workspace.blocked == nil && !reopened.busy)
     #expect(reopened.workspace.expandedGroups == ["feature"])
@@ -1681,6 +1690,7 @@ import Testing
       reopened.workspace.record?.rootURL.path == PathSafety.canonical(nextRoot).path
         && reopened.presentation.result == nil)
     #expect(reopened.workspace.expandedGroups.isEmpty)
+    #expect(reopened.workspace.details.selectedTab == .changes)
     #expect(
       reopened.workspace.selection == nil && reopened.workspace.details.collapsedPaths.isEmpty)
     let homeSelection = try #require(
@@ -1708,6 +1718,7 @@ import Testing
       reopened.workspace.expandedGroups == ["feature"]
         && reopened.workspace.selection == .member(groupName: "feature", repositoryID: "repo"))
     #expect(reopened.workspace.details.collapsedPaths == ["Sources"])
+    #expect(reopened.workspace.details.selectedTab == .terminal)
     #expect(reopened.workspace.record == saved)
     #expect(try Data(contentsOf: fixture.service.store.recordURL(fixture.root)) == original)
     #expect(PathSafety.exists(fixture.service.store.recordURL(nextRoot)))

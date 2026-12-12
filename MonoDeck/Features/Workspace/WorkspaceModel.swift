@@ -136,6 +136,7 @@ final class WorkspaceModel {
   private var switchingGeneration: Int?
   private var cancelledReload: Task<Void, Never>?
   @ObservationIgnored var onContextChange: ((Bool) -> Void)?
+  @ObservationIgnored var onRecordApplied: ((WorkspaceRecord?, WorkspaceRecord?) -> Void)?
   var record: WorkspaceRecord? {
     didSet { applyRecord(previous: oldValue) }
   }
@@ -586,7 +587,8 @@ final class WorkspaceModel {
     return record
   }
   func switchTo(
-    _ root: URL, loaded: WorkspaceRecord? = nil, waitingFor previousEdit: Task<Void, Never>? = nil
+    _ root: URL, loaded: WorkspaceRecord? = nil, waitingFor previousEdit: Task<Void, Never>? = nil,
+    authorize: @MainActor (WorkspaceRecord) throws -> Void = { _ in }
   ) async throws {
     cancelDetailPreload()
     let previous = reloadTask?.task
@@ -615,6 +617,7 @@ final class WorkspaceModel {
     }
     try Task.checkCancellation()
     guard token == refreshGeneration, !presentation.quitPending else { throw CancellationError() }
+    try authorize(record)
     pendingReload?.finish()
     pendingReload = nil
     defaults.set(record.root, forKey: "workspace")
@@ -811,6 +814,7 @@ final class WorkspaceModel {
   func cancelDetailPreload() { details.cancelPreload() }
 
   private func applyRecord(previous: WorkspaceRecord?) {
+    defer { onRecordApplied?(record, previous) }
     refreshSidebarStructure()
     let rootChanged = previous?.root != record?.root
     recordContextChanged = details.applyWorkspace(record)

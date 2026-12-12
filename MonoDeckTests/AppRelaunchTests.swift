@@ -31,7 +31,7 @@ import Testing
     try parent.run()
     let prepared = try await relauncher.launch(
       application: fixture.application, helper: helper, arguments: ["--relaunch-test"],
-      parentPID: parent.processIdentifier)
+      parentPID: parent.processIdentifier, waitsForExitApproval: true)
     handoff = prepared
     let pid = try helperPID(prepared)
     handoffPID = pid
@@ -39,6 +39,7 @@ import Testing
       !NSWorkspace.shared.runningApplications.contains {
         $0.bundleURL.map { PathSafety.canonical($0).path } == applicationPath
       })
+    try relauncher.approveExit(prepared)
     parent.terminate()
     parent.waitUntilExit()
     try await waitUntil {
@@ -57,6 +58,53 @@ import Testing
         PathSafety.exists(
           URL(fileURLWithPath: session).appending(
             path: "hosts/\(application.processIdentifier).json")))
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func waitingForExitApprovalDefersTheDeadline(_ approve: Bool) async throws {
+    let fixture = try AppUpdateFixture()
+    defer { fixture.remove() }
+    let parent = Process()
+    parent.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    parent.arguments = ["30"]
+    try parent.run()
+    defer {
+      if parent.isRunning {
+        parent.terminate()
+        parent.waitUntilExit()
+      }
+    }
+    let handoff = AppRelaunch(
+      directory: fixture.directory.appending(path: "mono-deck-relaunch-\(UUID().uuidString)"))
+    try FileManager.default.createDirectory(
+      at: handoff.directory, withIntermediateDirectories: false)
+    try ProcessExitMonitor.requireExitApproval(in: handoff.directory)
+    let relauncher = AppRelauncher(exitTimeout: 0.05)
+    let task = Task {
+      try await relauncher.run(
+        application: fixture.application, directory: handoff.directory,
+        parentPID: parent.processIdentifier, arguments: [])
+    }
+    do {
+      try await waitUntil { PathSafety.exists(handoff.ready) }
+      try await Task.sleep(for: .milliseconds(250))
+      #expect(!PathSafety.exists(handoff.failure))
+      if approve {
+        try relauncher.approveExit(handoff)
+        try await waitUntil { PathSafety.exists(handoff.failure) }
+        await #expect(throws: MonoDeckError.self) { try await task.value }
+        #expect(try String(contentsOf: handoff.failure, encoding: .utf8).contains("did not exit"))
+      } else {
+        parent.terminate()
+        parent.waitUntilExit()
+        try await waitUntil { !PathSafety.exists(handoff.directory) }
+        await #expect(throws: CancellationError.self) { try await task.value }
+      }
+    } catch {
+      task.cancel()
+      _ = await task.result
+      throw error
     }
   }
 
@@ -145,6 +193,38 @@ import Testing
     #expect(model.presentation.message != nil && model.presentation.messageHost == .settings)
     #expect(defaults.string(forKey: "appLanguage") == "zh_CN")
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
+  }
+
+  @Test func cancellingTerminalConfirmationRestoresTheLanguagePreference() async throws {
+    let fixture = try AppUpdateFixture()
+    defer { fixture.remove() }
+    let defaults = try fixture.preferences().defaults
+    defaults.set(AppLanguage.english.rawValue, forKey: "appLanguage")
+    let relaunch = AppRelaunchModel(helper: nil, requestRestart: {})
+    let terminal = TerminalModel(makeProcess: { TerminalProcessStub(hasRunningTasks: true) })
+    let model = AppModel(defaults: defaults, relaunch: relaunch, terminal: terminal)
+    let resource = Resource.group("feature")
+    let directory = fixture.directory.appending(path: resource.path)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try await terminal.open(in: directory, workspace: fixture.directory, resource: resource)
+    var promptedPaths: [String] = []
+    let delegate = AppDelegate(
+      confirmTerminalTermination: { _, paths, _ in
+        promptedPaths = paths
+        return false
+      }, terminate: { _ in Issue.record("Cancelling the confirmation must keep the app open.") })
+    delegate.model = model
+
+    model.changeLanguageAndRestart(.simplifiedChinese)
+    #expect(model.appLanguage == .simplifiedChinese && relaunch.restartPending)
+    #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+    await (try #require(delegate.terminationTask)).value
+
+    #expect(promptedPaths == [resource.path])
+    #expect(terminal.activePaths() == [resource.path])
+    #expect(!relaunch.restartPending && !model.presentation.quitPending)
+    #expect(model.appLanguage == .english && model.preferences.activeLocale == .english)
+    #expect(defaults.string(forKey: "appLanguage") == AppLanguage.english.rawValue)
   }
 
   @Test func finalQuitWaitsForHelperReadinessAndHandoffFailureAllowsRetry() async throws {

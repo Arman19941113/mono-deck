@@ -251,6 +251,20 @@ struct ManagementView: View {
         }
       }.textSelection(.enabled)
     }
+    if !deletion.terminalPaths.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(presentation.text.string(.terminalSessionsWillEnd))
+          .font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
+        ScrollView {
+          VStack(alignment: .leading, spacing: 2) {
+            ForEach(deletion.terminalPaths, id: \.self) { path in
+              Text(path).font(DialogTypography.path).lineLimit(1).truncationMode(.middle)
+                .help(path)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(height: CGFloat(min(deletion.terminalPaths.count, 5)) * 16)
+      }.textSelection(.enabled)
+    }
   }
 
   private func deletionTargetLabel(_ resource: Resource, target: DeletionTarget?) -> some View {

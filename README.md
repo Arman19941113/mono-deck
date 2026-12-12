@@ -17,7 +17,7 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 ## Features
 
 - Add and update repositories in batches. Create, edit, and clean up worktree groups.
-- Review local changes and see which commits are unique to a worktree or missing from it. Open a group or member directory in an external tool.
+- Review local changes and compare commits in the selected checkout. The Terminal tab automatically opens a shell, and the toolbar opens external tools.
 - AI agents can manage repositories and groups using the `mono-deck` CLI and the `mono-deck-workflow` skill.
 
 ## Workspace structure
@@ -51,8 +51,15 @@ Shared prompts, skills, and project documentation live at the workspace root, wh
 
    ![Worktree group creation dialog with a group name, an initial branch, and two selected repositories](./.github/assets/2-create-worktree-group.png)
 
-4. Select a group or member and use the toolbar to open its directory in an installed agent, editor, terminal, or Git tool. Make changes, commit, and merge in your external tools.
-5. Use Git Browser to review local changes and see which commits are unique to the selected checkout and which commits it is missing. The commit lists compare the checkout with the locally recorded remote default branch.
+4. Select a group or member. Use the toolbar to open its directory in an installed agent, editor, terminal, or Git tool.
+5. Review changed files in **Changes** and commits unique to the checkout in **Commits**. Each tab shows its count. The branch summary shows how many commits the checkout is behind. Both commit counts use the locally recorded remote default branch as the base.
+
+   Switching tabs keeps your place in each list until you select another checkout. Press `⌘R` to refresh Git details from any tab.
+
+   Select **Terminal** to start or resume a shell in the selected checkout. Sessions keep running when you switch tabs or select another checkout in the same workspace. Run `exit` to end a session. Choose **Open Terminal** or return to the tab to start a new shell.
+
+   Switching workspaces or deleting a checkout can end affected sessions after confirmation. On quit, MonoDeck closes idle shells automatically and asks for confirmation if a task is running or paused. Reopening the app restores the last tab for the workspace. If it was **Terminal**, MonoDeck starts a new shell.
+
 6. Choose an update action in the sidebar.
 
    | Action | Commit source | Update target | Strategy |

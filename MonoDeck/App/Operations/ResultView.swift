@@ -8,6 +8,7 @@ struct ResultView: View {
   var retryTitle: String? = nil
   var context: String? = nil
   var dismissTitle: String? = nil
+  var deletionInterruption: DeletionInterruption? = nil
   var dismiss: () -> Void
   @State private var showingUpdateError = false
   private var isWorktreeUpdate: Bool {
@@ -51,6 +52,9 @@ struct ResultView: View {
                   message: text.message(result), details: Git.sanitize(raw), text: text)
               }
             }
+            if let deletionInterruption {
+              deletionSummary(deletionInterruption)
+            }
             if isUpdate, !items.isEmpty {
               UpdateResultsView(
                 text: text, items: items, workspace: result.workspace,
@@ -77,6 +81,26 @@ struct ResultView: View {
       }.frame(maxWidth: .infinity, alignment: .trailing)
     }.font(DialogTypography.body).padding(24).frame(width: DesignStyle.sheetWidth).background(
       DesignStyle.background)
+  }
+
+  private func deletionSummary(_ interruption: DeletionInterruption) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      deletionPaths(.resultDeletionEndedTerminalSessions, paths: interruption.endedTerminalPaths)
+      if interruption.remainingWorktreePaths.isEmpty {
+        Text(text.string(.resultDeletionNoWorktreesRemain))
+      } else {
+        deletionPaths(.resultDeletionRemainingWorktrees, paths: interruption.remainingWorktreePaths)
+      }
+    }
+  }
+
+  private func deletionPaths(_ title: LocalizedStringResource, paths: [String]) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text(text.string(title)).fontWeight(.semibold)
+      ForEach(paths, id: \.self) { path in
+        Text(path).font(DialogTypography.path)
+      }
+    }
   }
 
   private var resultHeader: some View {

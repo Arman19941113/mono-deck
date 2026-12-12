@@ -105,7 +105,8 @@ reset_saved_workspace() {
 build_app() {
   local architecture
   architecture="$(/usr/bin/uname -m)"
-  local command=(xcodebuild -project "$PROJECT_PATH" -scheme "$SCHEME" -configuration "$CONFIGURATION"
+  local command=(/usr/bin/python3 "$ROOT_DIR/script/xcode_build.py"
+    -project "$PROJECT_PATH" -scheme "$SCHEME" -configuration "$CONFIGURATION"
     -destination "platform=macOS,arch=$architecture" -derivedDataPath "$DERIVED_DATA_PATH" -hideShellScriptEnvironment)
   if $BUILD_VERBOSE; then command+=(-showBuildTimingSummary); else command+=(-quiet); fi
   command+=(GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-}" ENABLE_CODE_COVERAGE=NO build)
