@@ -26,10 +26,10 @@ struct MonoDeckApp: App {
         .background(WindowChromeHeight(height: $chromeHeight, onWindow: configureMainWindow))
         .environment(\.locale, model.preferences.activeLocale.locale)
     }
-    .defaultSize(width: 1200, height: 800)
+    .defaultSize(width: 1024, height: 768)
     .defaultWindowPlacement { _, context in
       #if DEBUG
-        if model.mockWorkspace != nil { return WindowPlacement(width: 940, height: 640) }
+        if model.mockWorkspace != nil { return WindowPlacement(width: 860, height: 600) }
       #endif
       return MainWindowPlacement.initial(
         defaults: model.defaults, defaultVisibleRect: context.defaultDisplay.visibleRect)

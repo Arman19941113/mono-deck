@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor enum MainWindowPlacement {
-  static let minimumSize = CGSize(width: 900, height: 600)
+  static let minimumSize = CGSize(width: 800, height: 600)
 
   static func initial(defaults: UserDefaults, defaultVisibleRect: CGRect) -> WindowPlacement {
     guard let frame = savedFrame(defaults: defaults) else { return WindowPlacement() }
