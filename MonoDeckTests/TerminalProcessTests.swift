@@ -74,6 +74,42 @@ struct TerminalProcessTests {
     #expect(after.cursor.col == before.cursor.col)
   }
 
+  @Test func clearingForegroundOutputMovesOnlyATrailingBlankLineToTheTop() async throws {
+    let process = SwiftTermProcess(
+      shell: "/bin/zsh", arguments: ["-f", "-i", "-c", "/bin/sleep 15; read -r input"])
+    let terminal = try #require(process.view as? LocalProcessTerminalView)
+    try await withRunningProcess(process) { _ in
+      try await waitForForegroundState(process, active: true)
+
+      // Move back to an empty line above a status line drawn by the foreground job.
+      terminal.feed(text: "starting\r\n\r\nstatus\r\u{1B}[A")
+      process.clearOutput()
+      terminal.feed(text: "input")
+      #expect(terminal.visibleRowsText(1..<3) == ["input", "status"])
+
+      terminal.feed(text: "\r\n\r\n")
+      process.clearOutput()
+      terminal.feed(text: "next log")
+      #expect(terminal.visibleRowsText(0..<3) == ["next log", "", ""])
+
+      // A status bar can consist entirely of cells erased with a background color.
+      terminal.feed(text: "\r\n\r\n\u{1B}[44m\u{1B}[2K\u{1B}[0m\u{1B}[A")
+      process.clearOutput()
+      let screen = try #require(terminal.terminalContentSnapshot(region: .viewport))
+      #expect(screen.cursorRow == screen.liveTopRow + 1)
+      #expect(screen.rows[2].cells.allSatisfy { $0.attribute.bg == .ansi256(code: 4) })
+
+      // Restrict scrolling to rows 2–5, leaving the header outside the region.
+      terminal.feed(text: "\u{1B}[2J\u{1B}[2;5rheader\r\nready\r\n")
+      process.clearOutput()
+      terminal.feed(text: "log")
+      #expect(terminal.visibleRowsText(0..<3) == ["log", "", ""])
+      terminal.feed(text: "\u{1B}[5;1H\n")
+      #expect(terminal.terminalStateSnapshot().cursor.row == 4)
+      try await process.stop()
+    }
+  }
+
   @Test func clearingOutputPreservesTheAlternateScreen() throws {
     let process = SwiftTermProcess()
     let terminal = try #require(process.view as? LocalProcessTerminalView)

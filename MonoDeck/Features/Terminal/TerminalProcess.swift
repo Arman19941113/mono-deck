@@ -117,13 +117,20 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
       screen.bufferKind == .normal, !screen.inputState.isAlternateBuffer
     else { return }
 
-    var firstInputRow = screen.cursorRow - screen.liveTopRow
-    guard screen.rows.indices.contains(firstInputRow) else { return }
+    let cursorRow = screen.cursorRow - screen.liveTopRow
+    guard screen.rows.indices.contains(cursorRow) else { return }
+    var firstInputRow = cursorRow
     while firstInputRow > 0, screen.rows[firstInputRow].isWrapped { firstInputRow -= 1 }
     guard firstInputRow > 0 else { return }
 
-    if screen.cursorColumn == screen.dimensions.cols - 1 || foregroundGroup() != nil {
-      // Erase rows in place to preserve a pending wrap or a foreground job's cursor position.
+    let hasForegroundJob = foregroundGroup() != nil
+    if hasForegroundJob, screen.cursorColumn == 0, !screen.rows[cursorRow].isWrapped,
+      screen.rows[cursorRow...].allSatisfy(\.isVisuallyBlank)
+    {
+      // Erase above and home the cursor without scrolling inside the job's scroll region.
+      terminal.feed(text: "\u{1B}[1J\u{1B}[H")
+    } else if hasForegroundJob || screen.cursorColumn == screen.dimensions.cols - 1 {
+      // Preserve a pending wrap or a foreground job's position within its interface.
       terminal.feed(text: "\u{1B}[1;1;\(firstInputRow);\(screen.dimensions.cols)$z")
     } else {
       // Scroll the old rows out of view, then move the cursor with the retained line.
@@ -374,6 +381,17 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
       else { return nil }
       let url = URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }, as: UTF8.self))
       return PathSafety.canonical(url).path
+    }
+  }
+}
+
+extension TerminalContentRowSnapshot {
+  fileprivate var isVisuallyBlank: Bool {
+    // SwiftTerm's isBlank only checks text. Backgrounds and decorations can still be visible.
+    cells.allSatisfy { cell in
+      cell.isBlank
+        && (cell.attribute.bg == .defaultColor || cell.attribute.bg == .defaultInvertedColor)
+        && cell.attribute.style.isDisjoint(with: [.inverse, .underline, .crossedOut])
     }
   }
 }
