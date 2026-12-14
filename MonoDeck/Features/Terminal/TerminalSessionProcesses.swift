@@ -23,14 +23,9 @@ nonisolated final class TerminalSessionProcesses: Sendable {
   private let sessionTag = UUID().uuidString
   private let startedAt = time(nil)
   private let descendants = Mutex(Descendants())
-  private let scans: any DispatchSourceUserDataAdd
+  private let scans = DispatchSource.makeUserDataAddSource(queue: processEvents)
 
-  init() {
-    // Coalesce bursts of fork and exit events into a single process snapshot.
-    scans = DispatchSource.makeUserDataAddSource(queue: Self.processEvents)
-    scans.setEventHandler { [weak self] in _ = self?.processSnapshot() }
-    scans.activate()
-  }
+  init() { scans.activate() }
 
   deinit {
     scans.cancel()
@@ -43,9 +38,18 @@ nonisolated final class TerminalSessionProcesses: Sendable {
     environment[Self.environmentKey] = sessionTag
   }
 
-  func trackDescendants(of leader: Identity) {
+  func trackDescendants(
+    of leader: Identity,
+    onChange: @escaping @MainActor @Sendable (_ hasAttachedChildren: Bool) -> Void
+  ) {
     guard let lineage = Self.lineage(of: leader.pid), Self.currentIdentity(of: leader.pid) == leader
     else { return }
+    // Detached services cannot take the foreground of this terminal.
+    scans.setEventHandler { [weak self] in
+      guard let self else { return }
+      let attached = self.processSnapshot().children.contains { getsid($0.pid) == leader.pid }
+      DispatchQueue.main.async { onChange(attached) }
+    }
     descendants.withLock { state in
       state.root = lineage.uniqueID
       state.observers[lineage.uniqueID] = observeProcess(lineage.pid)
@@ -77,7 +81,7 @@ nonisolated final class TerminalSessionProcesses: Sendable {
   private func processSnapshot() -> (pids: ArraySlice<pid_t>, children: Set<Identity>) {
     // Darwin's original parent ID survives reparenting, and exec preserves the process ID.
     return descendants.withLock { state in
-      let pids = Self.userProcessIDs()
+      let pids = Self.processIDs(kind: UInt32(PROC_UID_ONLY), matching: geteuid())
       guard let root = state.root else { return (pids, []) }
       let lineages = pids.compactMap { Self.lineage(of: $0) }
       let byParent = Dictionary(grouping: lineages, by: \.parentUniqueID)
@@ -114,21 +118,31 @@ nonisolated final class TerminalSessionProcesses: Sendable {
 
   private func observeProcess(_ pid: pid_t) -> any DispatchSourceProcess {
     let observer = DispatchSource.makeProcessSource(
-      identifier: pid, eventMask: [.fork, .exit], queue: Self.processEvents)
+      identifier: pid, eventMask: [.fork, .exec, .exit], queue: Self.processEvents)
     observer.setRegistrationHandler { [scans] in scans.add(data: 1) }
     observer.setEventHandler { [scans] in scans.add(data: 1) }
     observer.activate()
     return observer
   }
 
-  func isTask(_ process: Identity, shellPID: pid_t) -> Bool {
-    guard let info = Self.processInfo(process.pid),
-      Identity(info) == process, info.pbi_pgid > 1
-    else { return false }
-    // A shell can fork its own helpers. An exec in the shell's group can also be a user command
-    // when job control is off, so treat it as a task.
-    return info.pbi_pgid != UInt32(exactly: shellPID)
-      || info.pbi_flags & UInt32(PROC_FLAG_EXEC) != 0
+  static func hasOtherProcesses(on device: UInt32, besides shell: pid_t) -> Bool {
+    guard device != UInt32.max else { return false }
+    return processIDs(kind: UInt32(PROC_TTY_ONLY), matching: device).contains {
+      $0 > 1 && $0 != shell
+    }
+  }
+
+  static func hasRunningMember(in group: pid_t, session: pid_t) -> Bool {
+    guard group > 1, group != session else { return false }
+    func member(_ pid: pid_t) -> Bool {
+      guard let info = processInfo(pid) else { return false }
+      return info.pbi_pgid == UInt32(group) && info.pbi_status != UInt32(SSTOP)
+        && getsid(pid) == session
+    }
+    if member(group) { return true }
+    // The first stage of a pipeline can exit while a later stage owns the terminal.
+    let pids = processIDs(kind: UInt32(PROC_PGRP_ONLY), matching: UInt32(group))
+    return pids.contains(where: member)
   }
 
   func isRunning(_ process: Identity) -> Bool {
@@ -156,17 +170,15 @@ nonisolated final class TerminalSessionProcesses: Sendable {
     return values
   }
 
-  private static func userProcessIDs() -> ArraySlice<pid_t> {
-    let kind = UInt32(PROC_UID_ONLY)
-    let user = geteuid()
+  private static func processIDs(kind: UInt32, matching value: UInt32) -> ArraySlice<pid_t> {
     let pidSize = MemoryLayout<pid_t>.stride
     var snapshot: ArraySlice<pid_t> = []
     for _ in 0..<2 {
-      let capacity = Int(proc_listpids(kind, user, nil, 0))
+      let capacity = Int(proc_listpids(kind, value, nil, 0))
       guard capacity >= pidSize else { return snapshot }
       var pids = [pid_t](repeating: 0, count: capacity / pidSize)
       let written = pids.withUnsafeMutableBytes {
-        proc_listpids(kind, user, $0.baseAddress, Int32($0.count))
+        proc_listpids(kind, value, $0.baseAddress, Int32($0.count))
       }
       guard written > 0 else { return snapshot }
       let count = Int(written) / pidSize

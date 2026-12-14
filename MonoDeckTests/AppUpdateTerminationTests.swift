@@ -42,8 +42,8 @@ import Testing
   @Test func quittingRechecksNewTasksAfterUpdateCleanupAndRestoresInputOnCancel() async throws {
     let fixture = try AppUpdateFixture()
     defer { fixture.remove() }
-    let busy = TerminalProcessStub(hasRunningTasks: true)
-    let idle = TerminalProcessStub(hasRunningTasks: false)
+    let busy = TerminalProcessStub(hasForegroundTask: true)
+    let idle = TerminalProcessStub(hasForegroundTask: false)
     var processes = [busy, idle]
     let terminal = TerminalModel(makeProcess: { processes.removeFirst() })
     let model = try makeModel(fixture, terminal: terminal)
@@ -80,7 +80,7 @@ import Testing
     try await waitUntil { cleanup.waiting }
     #expect(prompts == [["worktrees/busy"]])
     #expect(busy.inputSuspended && idle.inputSuspended)
-    idle.hasRunningTasks = true
+    idle.hasForegroundTask = true
     cleanup.release()
     await preparation.value
 

@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
+import Observation
 import SwiftTerm
 import Testing
 
@@ -142,6 +143,31 @@ struct TerminalProcessTests {
     }
   }
 
+  @Test func successiveShortCommandsNeverShowSidebarActivity() async throws {
+    // The sequence outlasts the display delay, but each foreground group is short-lived.
+    let command = """
+      repeat 5 do
+        /bin/ls >/dev/null
+        /bin/sleep 0.04
+      done
+      print -r -- $$ > done.pid
+      read -r input
+      """
+    let process = SwiftTermProcess(shell: "/bin/zsh", arguments: ["-f", "-i", "-c", command])
+    withObservationTracking {
+      _ = process.showsSidebarActivity
+    } onChange: {
+      Issue.record("A short foreground command changed the sidebar")
+    }
+    try await withRunningProcess(process) { directory in
+      _ = try await readPID(directory.appending(path: "done.pid"))
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(!process.hasForegroundTask)
+      #expect(!process.showsSidebarActivity)
+      try await process.stop()
+    }
+  }
+
   @Test func detachedViewKeepsTheForegroundJobUntilTheSessionStops() async throws {
     let directory = TestEnvironment.temporaryDirectory.appending(path: "终端 \(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -150,38 +176,53 @@ struct TerminalProcessTests {
       """
       trap '' HUP
       printf '%s\\n' "$$" > foreground.pid
+      read -r input
       exec /bin/sleep 15
       """.utf8
     ).write(to: directory.appending(path: "foreground.sh"))
-    let process = SwiftTermProcess(
-      shell: "/bin/zsh",
-      arguments: [
-        "-f", "-i", "-c", "print -r -- $$ > shell.pid; /bin/sh ./foreground.sh; exit 0",
-      ])
+    let command = """
+      print -r -- $$ > shell.pid
+      /bin/sh -c 'trap "" HUP; exec /bin/sleep 15' </dev/null >/dev/null 2>&1 &
+      print -r -- $! > background.pid
+      /bin/sh ./foreground.sh
+      read -r input
+      """
+    let process = SwiftTermProcess(shell: "/bin/zsh", arguments: ["-f", "-i", "-c", command])
     var exit: TerminalProcessExit?
     process.start(in: directory) { exit = $0 }
 
     do {
       let shell = try await readPID(directory.appending(path: "shell.pid"))
+      let pid = try await readPID(directory.appending(path: "background.pid"))
+      let background = try await waitForJob(pid, executable: "/bin/sleep", session: shell)
+      defer { if background.isRunning { kill(background.pid, SIGKILL) } }
       let job = try await readPID(directory.appending(path: "foreground.pid"))
       #expect(getsid(job) == shell)
       #expect(getpgid(job) == job)
-      #expect(process.hasRunningTasks)
+      #expect(process.hasForegroundTask)
       let size = CGRect(x: 0, y: 0, width: 640, height: 320)
       let first = TerminalProcessView.HostView(frame: size)
       let second = TerminalProcessView.HostView(frame: size)
       let view = process.view
       first.attach(process)
       first.detach()
+      try await waitForForegroundState(process, active: true)
       #expect(kill(job, 0) == 0 && exit == nil)
       second.attach(process)
       #expect(process.view === view && view.superview === second)
 
-      try await process.stop()
+      let terminal = try #require(view as? LocalProcessTerminalView)
+      terminal.send(txt: "\r")
+      _ = try await waitForJob(job, executable: "/bin/sleep", session: shell)
+      #expect(process.showsSidebarActivity)
+
+      try await process.stop(scope: .foregroundOnly)
       #expect(exit != nil)
       #expect(getsid(job) != shell)
       #expect(getsid(shell) != shell)
-      #expect(!process.hasRunningTasks)
+      #expect(background.isRunning)
+      #expect(!process.hasForegroundTask)
+      #expect(!process.showsSidebarActivity)
     } catch {
       try? await process.stop()
       throw error
@@ -211,7 +252,8 @@ struct TerminalProcessTests {
     do {
       let shell = try await readPID(directory.appending(path: "shell.pid"))
       try #require(shell == terminal.process.shellPid)
-      #expect(!process.hasRunningTasks)
+      #expect(!process.hasForegroundTask)
+      #expect(!process.showsSidebarActivity)
 
       terminal.send(txt: "\r")
       let deadline = ContinuousClock.now + .seconds(4)
@@ -223,9 +265,13 @@ struct TerminalProcessTests {
       }
       try #require(TerminalSessionProcesses.arguments(in: shell)?.starts(with: expected) == true)
       #expect(getsid(shell) == shell && getpgid(shell) == shell)
-      #expect(process.hasRunningTasks == isTask)
+      if !isTask {
+        terminal.send(txt: "print -r -- $$ > done.pid\r")
+        #expect(try await readPID(directory.appending(path: "done.pid")) == shell)
+      }
+      try await waitForForegroundState(process, active: isTask)
       try await process.stop()
-      #expect(!process.hasRunningTasks)
+      #expect(!process.hasForegroundTask)
     } catch {
       try? await process.stop()
       throw error
@@ -233,7 +279,7 @@ struct TerminalProcessTests {
   }
 
   @Test(arguments: BackgroundProcess.allCases)
-  func detectsBackgroundJobsWithoutCountingShellHelpers(_ background: BackgroundProcess)
+  func ignoresBackgroundJobsAndShellHelpers(_ background: BackgroundProcess)
     async throws
   {
     let directory = TestEnvironment.temporaryDirectory.appending(path: UUID().uuidString)
@@ -260,11 +306,72 @@ struct TerminalProcessTests {
         _ = try await waitForJob(job, executable: "/bin/sleep", session: shell)
       }
       if background == .stopped { try await waitForStoppedProcess(job) }
-      #expect(process.hasRunningTasks == (background != .helper))
+      #expect(!process.hasForegroundTask)
+      #expect(!process.showsSidebarActivity)
       try await process.stop()
     } catch {
       try? await process.stop()
       throw error
+    }
+  }
+
+  @Test func foregroundPipelineRemainsVisibleAfterItsLeaderExits() async throws {
+    let command = """
+      /usr/bin/true | /bin/sh -c 'echo $$ > stage.pid; exec /bin/sleep 15'
+      read -r input
+      """
+    let process = SwiftTermProcess(shell: "/bin/zsh", arguments: ["-f", "-i", "-c", command])
+    let terminal = try #require(process.view as? LocalProcessTerminalView)
+    try await withRunningProcess(process) { directory in
+      let shell = terminal.process.shellPid
+      let pid = try await readPID(directory.appending(path: "stage.pid"))
+      let job = try await waitForJob(pid, executable: "/bin/sleep", session: shell)
+      defer { if job.isRunning { kill(job.pid, SIGKILL) } }
+      let group = getpgid(pid)
+      try #require(group > 1 && group != pid && group != shell)
+      try await waitForForegroundState(process, active: true)
+      try await process.stop(scope: .foregroundOnly)
+      #expect(!job.isRunning)
+    }
+  }
+
+  @Test func foregroundStateFollowsJobControlWithoutStartingAnotherProcess() async throws {
+    let process = SwiftTermProcess(shell: "/bin/zsh", arguments: ["-f", "-i"])
+    let terminal = try #require(process.view as? LocalProcessTerminalView)
+    try await withRunningProcess(process) { directory in
+      let shell = terminal.process.shellPid
+      terminal.send(txt: "/bin/sleep 15 &\rprint -r -- $! > job.pid\r")
+      let pid = try await readPID(directory.appending(path: "job.pid"))
+      let job = try await waitForJob(pid, executable: "/bin/sleep", session: shell)
+      defer { if job.isRunning { kill(job.pid, SIGKILL) } }
+      try await waitForForegroundState(process, active: false)
+
+      terminal.send(txt: "fg\r")
+      try await waitForForegroundState(process, active: true)
+      // An elevated job may be absent from the child snapshot and never send an exit event.
+      let activity = TerminalActivity()
+      defer { activity.clear() }
+      let info = try #require(TerminalSessionProcesses.processInfo(shell))
+      let started = ContinuousClock.now
+      activity.refresh(shell: .init(info), hasAttachedChildren: false) {
+        process.hasForegroundTask ? pid : nil
+      }
+      #expect(!activity.isVisible)
+      try await waitForActivity(activity, visible: true)
+      #expect(ContinuousClock.now >= started + .milliseconds(150))
+      terminal.send(txt: "\u{1A}")
+      try await waitForStoppedProcess(pid)
+      try await waitForForegroundState(process, active: false)
+      try await waitForActivity(activity, visible: false)
+
+      terminal.send(txt: "fg\r")
+      try await waitForForegroundState(process, active: true)
+      try await waitForActivity(activity, visible: true)
+      try #require(job.isRunning && kill(pid, SIGTERM) == 0)
+      try await waitForForegroundState(process, active: false)
+      try await waitForActivity(activity, visible: false)
+      #expect(process.shellIsRunning)
+      try await process.stop()
     }
   }
 
@@ -331,8 +438,8 @@ struct TerminalProcessTests {
       job = detached
       let otherJob = try await otherFixture.waitForJob()
       #expect(getsid(detached.pid) == detached.pid)
-      #expect(process.hasRunningTasks)
-      #expect(otherProcess.hasRunningTasks)
+      #expect(!process.hasForegroundTask)
+      #expect(!process.showsSidebarActivity)
 
       if shellExitsNaturally {
         try Data().write(to: fixture.directory.appending(path: "exit-shell"))
@@ -349,11 +456,11 @@ struct TerminalProcessTests {
 
       #expect(jobWasRunningAtExit == false)
       #expect(!detached.isRunning)
-      #expect(!process.hasRunningTasks)
+      #expect(!process.hasForegroundTask)
       #expect(otherJob.isRunning)
-      #expect(otherProcess.hasRunningTasks)
-      try await otherProcess.stop()
-      #expect(!otherJob.isRunning)
+      #expect(!otherProcess.hasForegroundTask)
+      try await otherProcess.stop(scope: .foregroundOnly)
+      #expect(otherJob.isRunning)
     } catch {
       try? await process.stop()
       try? await otherProcess.stop()
@@ -420,6 +527,40 @@ struct TerminalProcessTests {
       try await clock.sleep(for: .milliseconds(20))
     }
     return try #require(nil as pid_t?, "No process ID was written to \(url.lastPathComponent)")
+  }
+
+  private func withRunningProcess(
+    _ process: SwiftTermProcess, perform: (URL) async throws -> Void
+  ) async throws {
+    let directory = TestEnvironment.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    process.start(in: directory) { _ in }
+    do {
+      try await perform(directory)
+    } catch {
+      try? await process.stop()
+      throw error
+    }
+  }
+
+  private func waitForForegroundState(_ process: SwiftTermProcess, active: Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(4)
+    while process.showsSidebarActivity != active || process.hasForegroundTask != active,
+      ContinuousClock.now < deadline
+    {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(process.showsSidebarActivity == active)
+    #expect(process.hasForegroundTask == active)
+  }
+
+  private func waitForActivity(_ activity: TerminalActivity, visible: Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(4)
+    while activity.isVisible != visible, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(activity.isVisible == visible)
   }
 
   private func waitForStoppedProcess(_ pid: pid_t) async throws {

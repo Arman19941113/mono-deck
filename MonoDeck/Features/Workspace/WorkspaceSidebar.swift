@@ -8,6 +8,7 @@ struct WorkspaceSidebar: View {
   var management: ManagementModel
   var operations: OperationLifecycle
   var preferences: AppPreferences
+  let terminal: TerminalModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage private var repositoriesExpanded: Bool
   @AppStorage private var groupsExpanded: Bool
@@ -16,12 +17,13 @@ struct WorkspaceSidebar: View {
 
   init(
     workspace: WorkspaceModel, management: ManagementModel, operations: OperationLifecycle,
-    preferences: AppPreferences
+    preferences: AppPreferences, terminal: TerminalModel
   ) {
     self.workspace = workspace
     self.management = management
     self.operations = operations
     self.preferences = preferences
+    self.terminal = terminal
     _repositoriesExpanded = AppStorage(
       wrappedValue: true, workspace.sidebarPreferenceKey("repositoriesExpanded"),
       store: preferences.defaults)
@@ -85,16 +87,22 @@ struct WorkspaceSidebar: View {
 
   private var sections: some View {
     let structure = workspace.sidebarStructure
+    let sessions = terminal.sidebarSessions(
+      in: workspace.record?.rootURL, expandedGroups: workspace.expandedGroups)
+    func row(_ resource: Resource, title: String) -> some View {
+      WorkspaceSidebarRow(
+        workspace: workspace, management: management, operations: operations,
+        preferences: preferences, resource: resource, title: title,
+        sidebarFocused: $sidebarFocused, terminalSessions: sessions[resource] ?? [],
+        showTerminal: showTerminal)
+    }
     return VStack(spacing: 8) {
       VStack(spacing: 0) {
         sectionHeader("repositories", expanded: $repositoriesExpanded, add: .add)
         if repositoriesExpanded {
           VStack(spacing: 1) {
             ForEach(structure.repositories) { repo in
-              WorkspaceSidebarRow(
-                workspace: workspace, management: management, operations: operations,
-                preferences: preferences,
-                resource: .repository(repo.id), title: repo.title, sidebarFocused: $sidebarFocused)
+              row(.repository(repo.id), title: repo.title)
             }
           }.transition(.opacity)
         }
@@ -105,18 +113,11 @@ struct WorkspaceSidebar: View {
           VStack(spacing: 1) {
             ForEach(structure.groups) { group in
               VStack(spacing: 1) {
-                WorkspaceSidebarRow(
-                  workspace: workspace, management: management, operations: operations,
-                  preferences: preferences,
-                  resource: .group(group.name), title: group.name, sidebarFocused: $sidebarFocused)
+                row(.group(group.name), title: group.name)
                 if workspace.expandedGroups.contains(group.name) {
                   VStack(spacing: 1) {
                     ForEach(group.members) { repo in
-                      WorkspaceSidebarRow(
-                        workspace: workspace, management: management, operations: operations,
-                        preferences: preferences,
-                        resource: .member(groupName: group.name, repositoryID: repo.id),
-                        title: repo.title, sidebarFocused: $sidebarFocused)
+                      row(.member(groupName: group.name, repositoryID: repo.id), title: repo.title)
                     }
                   }.transition(.opacity)
                 }
@@ -130,6 +131,14 @@ struct WorkspaceSidebar: View {
     .animation(expansionAnimation, value: groupsExpanded)
     .animation(expansionAnimation, value: workspace.expandedGroups)
     .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
+  }
+
+  private func showTerminal(_ session: TerminalModel.Session) {
+    guard let root = workspace.record?.rootURL, session.isRunning,
+      terminal.session(in: root, for: session.resource) === session
+    else { return }
+    workspace.selectTerminal(session.resource)
+    session.process.focus()
   }
 
   private func sectionHeader(_ title: String, expanded: Binding<Bool>, add: ManagementSheet)

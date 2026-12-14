@@ -15,6 +15,7 @@ enum DesignStyle {
   static let field = adaptive(light: 0xf5f5f5, dark: 0x303030)
   static let selection = adaptive(light: 0xe0efff, dark: 0x294966)
   static let secondary = adaptive(light: 0x7c7c80, dark: 0xa5a5aa)
+  static let terminalActivity = adaptive(light: 0x329765, dark: 0x50b980)
   static let branchBehind = adaptive(light: 0x995400, dark: 0xffb340)
   static let buttonHover = LinearGradient(
     colors: [

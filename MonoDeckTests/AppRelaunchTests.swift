@@ -201,7 +201,7 @@ import Testing
     let defaults = try fixture.preferences().defaults
     defaults.set(AppLanguage.english.rawValue, forKey: "appLanguage")
     let relaunch = AppRelaunchModel(helper: nil, requestRestart: {})
-    let terminal = TerminalModel(makeProcess: { TerminalProcessStub(hasRunningTasks: true) })
+    let terminal = TerminalModel(makeProcess: { TerminalProcessStub(hasForegroundTask: true) })
     let model = AppModel(defaults: defaults, relaunch: relaunch, terminal: terminal)
     let resource = Resource.group("feature")
     let directory = fixture.directory.appending(path: resource.path)

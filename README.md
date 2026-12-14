@@ -17,7 +17,7 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 ## Features
 
 - Add and update repositories in batches. Create, edit, and clean up worktree groups.
-- Review local changes and compare commits in the selected checkout. The Terminal tab automatically opens a shell, and the toolbar opens external tools.
+- Review local changes, compare commits, and run commands in the built-in terminal. Open external tools from the toolbar.
 - AI agents can manage repositories and groups using the `mono-deck` CLI and the `mono-deck-workflow` skill.
 
 ## Workspace structure
@@ -56,9 +56,11 @@ Shared prompts, skills, and project documentation live at the workspace root, wh
 
    Switching tabs keeps your place in each list until you select another checkout. Press `⌘R` to refresh Git details from any tab.
 
-   Select **Terminal** to start or resume a shell in the selected checkout. Sessions keep running when you switch tabs or select another checkout in the same workspace. Run `exit` to end a session. Choose **Open Terminal** or return to the tab to start a new shell.
+   Select **Terminal** to run commands in the current checkout. Your session stays open when you switch tabs or checkouts in the same workspace.
 
-   Switching workspaces or deleting a checkout can end affected sessions after confirmation. On quit, MonoDeck closes idle shells automatically and asks for confirmation if a task is running or paused. Reopening the app restores the last tab for the workspace. If it was **Terminal**, MonoDeck starts a new shell.
+   A green pulse icon in the sidebar marks a running foreground task. Click it to open the terminal or expand the group.
+
+   When you quit, MonoDeck asks for confirmation only for foreground tasks. Background tasks may also stop. Switching workspaces or deleting a checkout ends affected sessions and their background tasks after confirmation.
 
 6. Choose an update action in the sidebar.
 

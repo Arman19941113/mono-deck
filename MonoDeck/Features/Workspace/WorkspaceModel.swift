@@ -251,6 +251,11 @@ final class WorkspaceModel {
       if wasSelected { toggleGroup(group) } else { expandedGroups.insert(group) }
     }
   }
+  func selectTerminal(_ resource: Resource) {
+    if case .member(let group, _) = resource { expandedGroups.insert(group) }
+    selection = resource
+    details.selectTab(.terminal)
+  }
   func toggleGroup(_ group: String) {
     if expandedGroups.remove(group) != nil {
       if selection?.groupName == group { selection = .group(group) }

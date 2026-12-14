@@ -4,18 +4,18 @@ import SwiftUI
 struct TerminalPane: View {
   let terminal: TerminalModel
   let workspace: WorkspaceModel
+  let resource: Resource
+  let context: UUID
   var canStart: @MainActor () -> Bool
   @State private var needsConnection = true
   @State private var connectionError: String?
 
   var body: some View {
-    let context = workspace.contextID
-    let resource = workspace.selection
     let startAllowed = canStart()
     Group {
       if let connectionError {
         failure(connectionError)
-      } else if let root = workspace.record?.rootURL, let resource,
+      } else if workspace.contextID == context, let root = workspace.record?.rootURL,
         let session = terminal.session(in: root, for: resource)
       {
         if case .failed(let message) = session.exit {
@@ -47,12 +47,12 @@ struct TerminalPane: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task(id: needsConnection && startAllowed) {
       guard needsConnection, !Task.isCancelled, workspace.contextID == context,
-        let resource, workspace.selection == resource, let root = workspace.record?.rootURL
+        workspace.selection == resource, let root = workspace.record?.rootURL
       else { return }
       if terminal.session(in: root, for: resource)?.isRunning == true {
         needsConnection = false
       } else if startAllowed {
-        await connect(in: root, resource: resource, context: context)
+        await connect(in: root)
       }
     }
   }
@@ -74,7 +74,7 @@ struct TerminalPane: View {
     needsConnection = true
   }
 
-  private func connect(in root: URL, resource: Resource, context: UUID) async {
+  private func connect(in root: URL) async {
     func openingIsCurrent() -> Bool {
       !Task.isCancelled && workspace.contextID == context
         && workspace.selection == resource && workspace.details.selectedTab == .terminal

@@ -1,11 +1,47 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import MonoDeck
 @testable import MonoDeckCore
 
 @MainActor struct TerminalLifecycleTests {
+  @Test func switchingBetweenOpenSessionsKeepsTheSelectedTerminalAttached() async throws {
+    try await withModel(groups: ["feature", "other"]) { model, fixture in
+      let first = try await startSession(in: fixture, model: model)
+      let second = try await startSession(in: fixture, model: model, group: "other")
+      first.showsSidebarActivity = true
+      model.workspace.selectTerminal(.group("feature"))
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1024, height: 720),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      window.contentView = NSHostingView(rootView: ContentView(model: model))
+      window.isReleasedWhenClosed = false
+      // An offscreen layout alone doesn't exercise SwiftUI's removal of the old panel.
+      window.alphaValue = 0
+      window.orderBack(nil)
+      defer { window.close() }
+
+      @MainActor func waitForAttachment(_ process: TerminalProcessStub) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while process.view.window !== window, ContinuousClock.now < deadline {
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(process.view.window === window)
+      }
+
+      try await waitForAttachment(first)
+      model.workspace.selectSidebarRow(.group("other"))
+      try await waitForAttachment(second)
+      #expect(first.view.window == nil)
+      model.workspace.selectTerminal(.group("feature"))
+      try await waitForAttachment(first)
+      #expect(second.view.window == nil)
+      try await model.terminal.endSessions()
+    }
+  }
+
   @Test func workspaceSwitchEndsOnlyTheOldWorkspacesSessions() async throws {
     try await withModel { model, fixture in
       let next = try await Fixture(template: .emptyWorkspace)
@@ -165,10 +201,10 @@ import Testing
     }
   }
 
-  @Test func quitOnlyPromptsForTerminalSessionsWithTasks() async throws {
+  @Test func quitOnlyPromptsForTerminalSessionsWithForegroundTasks() async throws {
     try await withModel(groups: ["feature", "idle"]) { model, fixture in
       let process = try await startSession(in: fixture, model: model)
-      process.hasRunningTasks = true
+      process.hasForegroundTask = true
       let idle = try await startSession(in: fixture, model: model, group: "idle")
       let quit = TerminalQuitProbe()
       let delegate = quit.attach(to: model)
@@ -194,6 +230,7 @@ import Testing
       #expect(quit.promptedPaths == [["worktrees/feature"], ["worktrees/feature"]])
       #expect(quit.replies == [.terminateNow])
       #expect(idle.stopCount == 1)
+      #expect(process.stopScope == .foregroundOnly && idle.stopScope == .foregroundOnly)
       #expect(model.terminal.activePaths().isEmpty)
     }
   }

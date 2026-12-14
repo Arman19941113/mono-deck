@@ -86,9 +86,22 @@ final class TerminalModel {
       .map(\.resource.path).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
   }
 
-  func sessionsWithRunningTasks(excluding confirmed: Set<UUID>) -> [Session] {
+  func sidebarSessions(in root: URL?, expandedGroups: Set<String>) -> [Resource: [Session]] {
+    guard let root, !sessions.isEmpty else { return [:] }
+    let active = scopedSessions(in: root, resources: nil).filter {
+      $0.exit == nil && !$0.isEnding && $0.process.showsSidebarActivity && matchesDirectory($0)
+    }
+    return Dictionary(grouping: active) { session in
+      if case .member(let group, _) = session.resource, !expandedGroups.contains(group) {
+        return .group(group)
+      }
+      return session.resource
+    }
+  }
+
+  func sessionsWithForegroundTasks(excluding confirmed: Set<UUID>) -> [Session] {
     sessions.values.filter {
-      !confirmed.contains($0.id) && !$0.isEnding && $0.process.hasRunningTasks
+      !confirmed.contains($0.id) && !$0.isEnding && $0.process.hasForegroundTask
     }.sorted { $0.resource.path.localizedStandardCompare($1.resource.path) == .orderedAscending }
   }
 
@@ -97,8 +110,10 @@ final class TerminalModel {
     for session in sessions.values { session.process.setInputSuspended(suspended) }
   }
 
-  func endSessions(in root: URL? = nil, resources: Set<Resource>? = nil) async throws {
-    try await end(scopedSessions(in: root, resources: resources))
+  func endSessions(
+    in root: URL? = nil, resources: Set<Resource>? = nil, scope: TerminalStopScope = .session
+  ) async throws {
+    try await end(scopedSessions(in: root, resources: resources), scope: scope)
   }
 
   func reconcile(_ record: WorkspaceRecord, resources: [Resource]) async throws {
@@ -106,11 +121,11 @@ final class TerminalModel {
     let removed = scopedSessions(in: record.rootURL, resources: nil).filter {
       !current.contains($0.resource) || !matchesDirectory($0)
     }
-    try await end(removed)
+    try await end(removed, scope: .session)
   }
 
-  private func end(_ targets: [Session]) async throws {
-    let requests = targets.compactMap { requestEnd($0) }
+  private func end(_ targets: [Session], scope: TerminalStopScope) async throws {
+    let requests = targets.compactMap { requestEnd($0, scope: scope) }
     var firstError: Error?
     for request in requests {
       do { try await request.value } catch { firstError = firstError ?? error }
@@ -118,7 +133,9 @@ final class TerminalModel {
     if let firstError { throw firstError }
   }
 
-  private func requestEnd(_ session: Session) -> Task<Void, Error>? {
+  private func requestEnd(_ session: Session, scope: TerminalStopScope = .session)
+    -> Task<Void, Error>?
+  {
     guard sessions[session.key] === session else { return nil }
     if let task = session.stopTask { return task }
     guard session.isActive else {
@@ -127,7 +144,7 @@ final class TerminalModel {
     }
     let task = Task {
       defer { session.stopTask = nil }
-      try await session.process.stop()
+      try await session.process.stop(scope: scope)
       sessions[session.key] = nil
     }
     session.stopTask = task

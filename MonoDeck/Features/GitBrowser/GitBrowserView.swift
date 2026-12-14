@@ -8,7 +8,7 @@ struct GitBrowserView<TerminalContent: View>: View {
   var tools: [ExternalTool]
   var preferredToolIDs: [String: String]
   var openTool: (ExternalTool) -> Void
-  @ViewBuilder var terminalContent: () -> TerminalContent
+  @ViewBuilder var terminalContent: (Resource, UUID) -> TerminalContent
   private var selectedTab: GitBrowserTab { workspace.details.selectedTab }
 
   var body: some View {
@@ -30,11 +30,15 @@ struct GitBrowserView<TerminalContent: View>: View {
   private var detailPanel: some View {
     VStack(spacing: 0) {
       tabBar
-      GitBrowserPanelContent(
-        workspace: workspace, preferences: preferences, terminalContent: terminalContent
-      )
-      .id(workspace.contextID).id(workspace.selection)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      if let resource = workspace.selection {
+        // A retiring panel must not attach the new selection's terminal view.
+        let context = workspace.contextID
+        GitBrowserPanelContent(workspace: workspace, preferences: preferences) {
+          terminalContent(resource, context)
+        }
+        .id(context).id(resource)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
     }
     .clipShape(RoundedRectangle(cornerRadius: 10))
     .detailCard()

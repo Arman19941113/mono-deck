@@ -125,7 +125,7 @@ import SwiftUI
       updateRequested || relaunchRequested
       ? .terminalEndSessionsAndRestart : .terminalEndSessionsAndQuit
     var confirmedTerminals: Set<UUID> = []
-    if let model, !confirmRunningTerminals(model, action: action, confirmed: &confirmedTerminals) {
+    if let model, !confirmForegroundTasks(model, action: action, confirmed: &confirmedTerminals) {
       return false
     }
     startupTask?.cancel()
@@ -140,8 +140,8 @@ import SwiftUI
       cancelTermination(model)
       return false
     }
-    // Tasks can start from earlier input or in the background while shutdown preparation waits.
-    guard confirmRunningTerminals(model, action: action, confirmed: &confirmedTerminals) else {
+    // A job can take the foreground while shutdown preparation waits.
+    guard confirmForegroundTasks(model, action: action, confirmed: &confirmedTerminals) else {
       return false
     }
     guard !updateRequested || model.updates.restartPending,
@@ -151,7 +151,7 @@ import SwiftUI
       return false
     }
     do {
-      try await model.terminal.endSessions()
+      try await model.terminal.endSessions(scope: .foregroundOnly)
     } catch {
       cancelTermination(model)
       model.presentation.presentMessage(
@@ -168,11 +168,11 @@ import SwiftUI
     return true
   }
 
-  private func confirmRunningTerminals(
+  private func confirmForegroundTasks(
     _ model: AppModel, action: LocalizedStringResource, confirmed: inout Set<UUID>
   ) -> Bool {
     while true {
-      let sessions = model.terminal.sessionsWithRunningTasks(excluding: confirmed)
+      let sessions = model.terminal.sessionsWithForegroundTasks(excluding: confirmed)
       guard !sessions.isEmpty else { return true }
       guard confirmTerminalExit(model.text, paths: sessions.map(\.resource.path), action: action)
       else {

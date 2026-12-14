@@ -13,17 +13,23 @@ enum TerminalProcessStopError: Error {
   case timedOut
 }
 
+enum TerminalStopScope {
+  case foregroundOnly
+  case session
+}
+
 @MainActor
 protocol TerminalProcess: AnyObject {
   var view: NSView { get }
+  var showsSidebarActivity: Bool { get }
   var shellIsRunning: Bool { get }
-  var hasRunningTasks: Bool { get }
+  var hasForegroundTask: Bool { get }
   var needsCleanup: Bool { get }
   func start(in directory: URL, onExit: @escaping (TerminalProcessExit) -> Void)
   func focus()
   func clearOutput()
   func setInputSuspended(_ suspended: Bool)
-  func stop() async throws
+  func stop(scope: TerminalStopScope) async throws
 }
 
 @MainActor
@@ -45,30 +51,13 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
   private var exitHandler: ((TerminalProcessExit) -> Void)?
   private var stopTask: Task<Void, Error>?
 
+  private let activity = TerminalActivity()
+  var showsSidebarActivity: Bool { activity.isVisible }
   var view: NSView { terminal }
   // SwiftTerm clears the PID before it finishes draining output and delivers the exit callback.
   var shellIsRunning: Bool { terminal.process.shellPid > 1 }
   var needsCleanup: Bool { sessionProcesses != nil }
-  var hasRunningTasks: Bool {
-    guard let sessionProcesses else { return false }
-    let shell = identity ?? ShellIdentity(terminal.process.shellPid)
-    if let shell, let attachment = controllingTerminal(for: shell) {
-      if attachment.foreground > 1, attachment.foreground != shell.pid,
-        killpg(attachment.foreground, 0) == 0 || errno == EPERM
-      {
-        return true
-      }
-      if attachment.foreground == shell.pid,
-        hasForegroundReplacement(of: shell, device: attachment.device)
-      {
-        return true
-      }
-    }
-    let shellPID = shell?.pid ?? terminal.process.shellPid
-    let children = sessionProcesses.children(
-      ledBy: shell?.process, shellPID: shellPID, exitObservedAt: shellExit?.observedAt)
-    return children.contains { sessionProcesses.isTask($0, shellPID: shellPID) }
-  }
+  var hasForegroundTask: Bool { foregroundTaskGroup() != nil }
 
   init(shell: String? = nil, arguments: [String] = []) {
     self.shell = shell ?? Self.loginShell()
@@ -102,7 +91,16 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
       args: Self.launcherArguments + [directory.path, shell] + arguments,
       environment: environment.map { "\($0.key)=\($0.value)" })
     identity = ShellIdentity(terminal.process.shellPid)
-    if let identity { sessionProcesses.trackDescendants(of: identity.process) }
+    guard let leader = identity?.process else { return }
+    sessionProcesses.trackDescendants(of: leader) {
+      [weak self, weak sessionProcesses] hasAttachedChildren in
+      guard let self, let sessionProcesses, self.sessionProcesses === sessionProcesses,
+        self.shellExit == nil
+      else { return }
+      self.activity.refresh(shell: leader, hasAttachedChildren: hasAttachedChildren) {
+        [weak self] in self?.foregroundTaskGroup()
+      }
+    }
   }
 
   func focus() {
@@ -133,11 +131,11 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
     }
   }
 
-  func stop() async throws {
-    try await requestStop()?.value
+  func stop(scope: TerminalStopScope = .session) async throws {
+    try await requestStop(scope: scope)?.value
   }
 
-  private func requestStop() -> Task<Void, Error>? {
+  private func requestStop(scope: TerminalStopScope = .session) -> Task<Void, Error>? {
     if let stopTask { return stopTask }
     guard let sessionProcesses else { return nil }
     let task = Task {
@@ -145,7 +143,7 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
         stopTask = nil
         reportShellExit()
       }
-      try await stopPTY(sessionProcesses)
+      try await stopPTY(sessionProcesses, scope: scope)
       self.sessionProcesses = nil
       identity = nil
     }
@@ -165,7 +163,8 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
   func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
   func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
-  private func stopPTY(_ processes: TerminalSessionProcesses) async throws {
+  private func stopPTY(_ processes: TerminalSessionProcesses, scope: TerminalStopScope) async throws
+  {
     let shell = identity ?? ShellIdentity(terminal.process.shellPid)
     let shellPID = shell?.pid ?? terminal.process.shellPid
     func childProcesses() async -> Set<TerminalSessionProcesses.Identity> {
@@ -176,8 +175,13 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
       }.value
     }
 
-    var children = await childProcesses()
     let clock = ContinuousClock()
+    var children = Set<TerminalSessionProcesses.Identity>()
+    if scope == .foregroundOnly {
+      await stopForegroundGroup()
+    } else {
+      children = await childProcesses()
+    }
     if !children.isEmpty {
       processes.signal(SIGTERM, to: children)
       let graceDeadline = clock.now + .milliseconds(300)
@@ -200,6 +204,7 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
       }
     }
 
+    guard scope == .session else { return }
     // A child may complete a fork or detach while its parent is shutting down.
     let cleanupDeadline = clock.now + .seconds(1)
     while true {
@@ -210,6 +215,38 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
       processes.signal(SIGKILL, to: children)
       try? await clock.sleep(for: .milliseconds(25))
     }
+  }
+
+  private func stopForegroundGroup() async {
+    // Never signal the shell's own group, which may include background jobs.
+    guard let identity, let group = foregroundGroup() else { return }
+    func canSignal() -> Bool {
+      shellExit == nil
+        && TerminalSessionProcesses.hasRunningMember(in: group, session: identity.pid)
+        && foregroundGroup() == group
+    }
+    guard canSignal(), killpg(group, SIGTERM) == 0 else { return }
+    let deadline = ContinuousClock.now + .milliseconds(300)
+    while canSignal() {
+      if ContinuousClock.now >= deadline {
+        killpg(group, SIGKILL)
+        return
+      }
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+  }
+
+  private func foregroundTaskGroup() -> pid_t? {
+    guard sessionProcesses != nil, shellExit == nil,
+      let shell = identity ?? ShellIdentity(terminal.process.shellPid),
+      let attachment = controllingTerminal(for: shell), attachment.foreground > 1
+    else { return nil }
+    let group = attachment.foreground
+    if group == shell.pid {
+      return hasForegroundReplacement(of: shell, device: attachment.device) ? group : nil
+    }
+    // An elevated job can own the foreground even when its process details are inaccessible.
+    return killpg(group, 0) == 0 || errno == EPERM ? group : nil
   }
 
   private func controllingTerminal(for shell: ShellIdentity) -> (device: UInt32, foreground: pid_t)?
@@ -226,13 +263,21 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
     guard let executable = shell.currentExecutable() else { return false }
     let isExpectedShell = expectedShellExecutables.contains(executable)
     if isExpectedShell || executable == Self.launcher {
-      let options = TerminalSessionProcesses.arguments(in: shell.pid)?.dropFirst()
+      let invocation = TerminalSessionProcesses.arguments(in: shell.pid)
+      let options = invocation?.dropFirst()
       if executable == Self.launcher, options?.starts(with: Self.launcherArguments) == true {
         return false
       }
-      if isExpectedShell, !shell.hasRedirectedInput(from: device) {
-        guard let options, !options.elementsEqual(arguments) else { return false }
-        if isInteractiveInvocation(options) { return false }
+      if isExpectedShell {
+        // The original login shell may temporarily redirect stdin while running a builtin.
+        guard let options else { return false }
+        let sameArguments = options.elementsEqual(arguments)
+        if sameArguments, invocation?.first?.hasPrefix("-") == true { return false }
+        if !shell.hasRedirectedInput(from: device),
+          sameArguments || isInteractiveInvocation(options)
+        {
+          return false
+        }
       }
     }
     return shell.currentProcessInfo() != nil
@@ -268,6 +313,7 @@ final class SwiftTermProcess: TerminalProcess, LocalProcessTerminalViewDelegate 
 
   private func shellFinished(_ exit: TerminalProcessExit) {
     shellExit = (exit, mach_absolute_time())
+    activity.clear()
     _ = requestStop()
   }
 

@@ -5,6 +5,45 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct TerminalModelTests {
+  @Test func collapsedGroupsCombineOnlyTheirOwnUnfinishedSessions() async throws {
+    let fixture = try TerminalWorkspace()
+    defer { fixture.remove() }
+    let other = try TerminalWorkspace()
+    defer { other.remove() }
+    let group = Resource.group("feature")
+    let member = Resource.member(groupName: "feature", repositoryID: "service")
+    let repository = Resource.repository("service")
+    let model = TerminalModel(makeProcess: { TerminalProcessStub() })
+    func start(_ resource: Resource, in workspace: TerminalWorkspace) async throws
+      -> TerminalProcessStub
+    {
+      let directory = try workspace.createDirectory(for: resource)
+      let session = try await model.open(
+        in: directory, workspace: workspace.root, resource: resource)
+      let process = try #require(session.process as? TerminalProcessStub)
+      process.showsSidebarActivity = true
+      return process
+    }
+
+    let root = try await start(group, in: fixture)
+    let service = try await start(member, in: fixture)
+    let idle = try await start(repository, in: fixture)
+    idle.showsSidebarActivity = false
+    _ = try await start(member, in: other)
+
+    let collapsed = model.sidebarSessions(in: fixture.root, expandedGroups: [])
+    #expect(collapsed.count == 1)
+    #expect(Set(collapsed[group]?.map(\.resource) ?? []) == [group, member])
+    let expanded = model.sidebarSessions(in: fixture.root, expandedGroups: ["feature"])
+    #expect(expanded[group]?.first?.process === root)
+    #expect(expanded[member]?.first?.process === service)
+
+    root.reportExit(.exited(0))
+    service.showsSidebarActivity = false
+    #expect(model.sidebarSessions(in: fixture.root, expandedGroups: []).isEmpty)
+    try await model.endSessions()
+  }
+
   @Test func sessionsAreReusedWithinEachResourceAndEndOnlyInScope() async throws {
     let fixture = try TerminalWorkspace()
     defer { fixture.remove() }
@@ -36,6 +75,7 @@ import Testing
     #expect(model.session(in: fixture.root, for: first) == nil)
     #expect(model.session(in: fixture.root, for: second) === secondSession)
     #expect(backend.stopCount == 1 && frontend.stopCount == 0)
+    #expect(backend.stopScope == .session)
     try await model.endSessions()
   }
 
@@ -171,19 +211,21 @@ import Testing
 
 @MainActor final class TerminalProcessStub: TerminalProcess {
   let view = NSView()
+  var showsSidebarActivity = false
   var shellIsRunning: Bool { onExit != nil }
-  var hasRunningTasks: Bool
+  var hasForegroundTask: Bool
   var needsCleanup = false
   var holdStop = false
   var stopError: Error?
   private(set) var startDirectories: [URL] = []
   private(set) var inputSuspended = false
   private(set) var stopCount = 0
+  private(set) var stopScope: TerminalStopScope?
   private var stopContinuation: CheckedContinuation<Void, Never>?
   private var onExit: ((TerminalProcessExit) -> Void)?
 
-  init(hasRunningTasks: Bool = false, stopError: Error? = nil) {
-    self.hasRunningTasks = hasRunningTasks
+  init(hasForegroundTask: Bool = false, stopError: Error? = nil) {
+    self.hasForegroundTask = hasForegroundTask
     self.stopError = stopError
   }
 
@@ -201,7 +243,8 @@ import Testing
     onExit = nil
   }
 
-  func stop() async throws {
+  func stop(scope: TerminalStopScope) async throws {
+    stopScope = scope
     stopCount += 1
     if holdStop { await withCheckedContinuation { stopContinuation = $0 } }
     if let stopError { throw stopError }

@@ -11,7 +11,7 @@ struct ContentView: View {
     WorkspaceSplitView(
       sidebar: WorkspaceSidebar(
         workspace: model.workspace, management: model.management, operations: model.operations,
-        preferences: model.preferences
+        preferences: model.preferences, terminal: model.terminal
       ).id(model.workspace.record?.root),
       detail: detail.frame(maxWidth: .infinity, maxHeight: .infinity),
       defaults: model.preferences.defaults
@@ -209,9 +209,10 @@ struct ContentView: View {
       GitBrowserView(
         workspace: model.workspace, preferences: model.preferences, tools: model.tools,
         preferredToolIDs: model.preferredToolIDs, openTool: { model.openTool($0) },
-        terminalContent: {
+        terminalContent: { resource, context in
           TerminalPane(
             terminal: model.terminal, workspace: model.workspace,
+            resource: resource, context: context,
             canStart: {
               !model.busy && !model.presentation.quitPending && model.management.sheet == nil
             }

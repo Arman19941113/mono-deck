@@ -5495,6 +5495,23 @@
         }
       }
     },
+    "terminal.expandGroup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand group to see terminal tasks"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开分组查看终端任务"
+          }
+        }
+      }
+    },
     "terminal.open": {
       "extractionState": "manual",
       "localizations": {
@@ -5552,13 +5569,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "These worktrees have unfinished terminal tasks."
+            "value": "These worktrees have terminal tasks running in the foreground."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "以下工作树有尚未结束的终端任务。"
+            "value": "以下工作树的终端有正在运行的前台任务。"
           }
         }
       }
