@@ -51,7 +51,7 @@ Shared prompts, skills, and project documentation live at the workspace root, wh
 
    ![Worktree group creation dialog with a group name, an initial branch, and two selected repositories](./.github/assets/2-create-worktree-group.png)
 
-4. Select a group or member. Use the toolbar to open its directory in an installed agent, editor, terminal, or Git tool.
+4. Select a repository, group, or member. Use the toolbar to open its directory in an installed agent, editor, terminal, or Git tool.
 5. Review changed files in **Changes** and commits unique to the checkout in **Commits**. Each tab shows its count. The branch summary shows how many commits the checkout is behind. Both commit counts use the locally recorded remote default branch as the base.
 
    Switching tabs keeps your place in each list until you select another checkout. Press `⌘R` to refresh Git details from any tab.

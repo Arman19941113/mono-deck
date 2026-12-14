@@ -244,6 +244,22 @@ final class WorkspaceModel {
   func refreshSidebarStructure() {
     if let updated = sidebarStructure.updated(for: record) { sidebarStructure = updated }
   }
+
+  var canCycleSidebarSelection: Bool { selectedSectionResources.count > 1 }
+
+  func cycleSidebarSelection(by offset: Int) {
+    let rows = selectedSectionResources
+    guard rows.count > 1, let selection, let index = rows.firstIndex(of: selection) else { return }
+    self.selection = rows[(index + offset + rows.count) % rows.count]
+  }
+
+  private var selectedSectionResources: [Resource] {
+    guard let selection, sidebarResources.contains(selection) else { return [] }
+    return sidebarStructure.resources(
+      expandedGroups: expandedGroups, repositoriesExpanded: selection.kind == .repository,
+      groupsExpanded: selection.groupName != nil)
+  }
+
   func selectSidebarRow(_ resource: Resource) {
     let wasSelected = selection == resource
     selection = resource

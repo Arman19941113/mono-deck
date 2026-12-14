@@ -17,6 +17,7 @@ struct ContentView: View {
       defaults: model.preferences.defaults
     )
     .background(DesignStyle.background)
+    .focusedSceneValue(model.presentation.mainSheetVisible ? nil : model.workspace)
     .overlay(alignment: .top) {
       Rectangle()
         .fill(DesignStyle.cardBorder)

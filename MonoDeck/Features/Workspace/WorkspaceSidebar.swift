@@ -70,17 +70,17 @@ struct WorkspaceSidebar: View {
     }
     .onKeyPress(.downArrow) { moveSelection(1) }
     .onKeyPress(.upArrow) { moveSelection(-1) }
-    .onKeyPress(.rightArrow) {
-      guard let selection = workspace.selection, selection.kind == .group,
+    .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+      guard !press.modifiers.contains([.command, .option]), let selection = workspace.selection,
         let group = selection.groupName
       else { return .ignored }
-      workspace.expandedGroups.insert(group)
-      return .handled
-    }
-    .onKeyPress(.leftArrow) {
-      guard let group = workspace.selection?.groupName else { return .ignored }
-      workspace.expandedGroups.remove(group)
-      workspace.selection = .group(group)
+      if press.key == .rightArrow {
+        guard selection.kind == .group else { return .ignored }
+        workspace.expandedGroups.insert(group)
+      } else {
+        workspace.expandedGroups.remove(group)
+        workspace.selection = .group(group)
+      }
       return .handled
     }
   }

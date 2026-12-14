@@ -9374,6 +9374,23 @@
         }
       }
     },
+    "ui.selectNextSidebarItem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Next Sidebar Item"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择下一个侧栏项目"
+          }
+        }
+      }
+    },
     "ui.selectOneOrMoreFoldersFindGitRepositories": {
       "extractionState": "manual",
       "localizations": {
@@ -9387,6 +9404,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择一个或多个文件夹以查找 Git 仓库，随后可选择要从远端克隆到此工作区的仓库。"
+          }
+        }
+      }
+    },
+    "ui.selectPreviousSidebarItem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Previous Sidebar Item"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择上一个侧栏项目"
           }
         }
       }

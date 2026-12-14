@@ -25,6 +25,43 @@ import Testing
     #expect(structure.resources(expandedGroups: expanded, groupsExpanded: false) == repositories)
   }
 
+  @Test func cyclingSelectionWrapsWithinTheCurrentVisibleSection() async throws {
+    let fixture = try await Fixture(createRemote: false)
+    defer { fixture.remove() }
+    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let model = AppModel(defaults: defaults, service: fixture.service)
+    let workspace = model.workspace
+    let record = record(root: fixture.root.path)
+    workspace.record = record
+    await workspace.stopReads()
+    workspace.expandedGroups = ["task2"]
+    workspace.setVisibleResources(Set(workspace.visibleResources), in: record.root)
+    #expect(!workspace.canCycleSidebarSelection)
+
+    workspace.selection = .repository("repo2")
+    #expect(workspace.canCycleSidebarSelection)
+    workspace.cycleSidebarSelection(by: -1)
+    #expect(workspace.selection == .repository("tie-a"))
+    workspace.cycleSidebarSelection(by: 1)
+    #expect(workspace.selection == .repository("repo2"))
+
+    workspace.selectTerminal(.member(groupName: "task2", repositoryID: "tie-a"))
+    workspace.cycleSidebarSelection(by: 1)
+    #expect(workspace.selection == .group("task10"))
+    workspace.cycleSidebarSelection(by: 1)
+    #expect(workspace.selection == .group("empty"))
+    workspace.cycleSidebarSelection(by: -1)
+    #expect(workspace.selection == .group("task10"))
+    #expect(workspace.expandedGroups == ["task2"])
+    #expect(workspace.details.selectedTab == .terminal)
+
+    workspace.setVisibleResources([], in: record.root)
+    #expect(!workspace.canCycleSidebarSelection)
+    workspace.cycleSidebarSelection(by: 1)
+    #expect(workspace.selection == .group("task10"))
+  }
+
   @Test func workspaceReusesDisplayStructureWhileBusinessDataStaysCurrent() async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }

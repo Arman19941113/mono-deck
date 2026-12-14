@@ -5,6 +5,7 @@ struct AppCommands: Commands {
   var startupWindowReady: Bool
   var showAboutPanel: () -> Void
   @Environment(\.openWindow) private var openWindow
+  @FocusedValue(WorkspaceModel.self) private var focusedWorkspace
 
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
@@ -36,6 +37,16 @@ struct AppCommands: Commands {
       }
       .help(model.text.string(.uiStartCodexFromWorkspaceRootDiscoverWorkflowSkill))
       .accessibilityHint(model.text.string(.uiStartCodexFromWorkspaceRootDiscoverWorkflowSkill))
+    }
+    CommandGroup(after: .sidebar) {
+      Group {
+        Button(model.text.string(.uiSelectPreviousSidebarItem)) {
+          focusedWorkspace?.cycleSidebarSelection(by: -1)
+        }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+        Button(model.text.string(.uiSelectNextSidebarItem)) {
+          focusedWorkspace?.cycleSidebarSelection(by: 1)
+        }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+      }.disabled(focusedWorkspace?.canCycleSidebarSelection != true)
     }
     CommandMenu(model.text.string(.uiActions)) {
       Button(model.text.string(.uiAddRepository)) {
