@@ -6,23 +6,22 @@ struct ResultView: View {
   var result: OperationResult
   var retry: (() -> Void)? = nil
   var retryTitle: String? = nil
-  var context: String? = nil
+  var isWorkspaceMaintenance = false
   var dismissTitle: String? = nil
   var deletionInterruption: DeletionInterruption? = nil
   var dismiss: () -> Void
   @State private var showingUpdateError = false
-  private var isWorktreeUpdate: Bool {
-    result.command == "worktree.update" || result.command == "worktree.pull"
-  }
-  private var isUpdate: Bool { isWorktreeUpdate || result.command == "repo.update" }
 
   var body: some View {
     let items = text.resultDisplayItems(result)
+    let branchUpdate = result.branchUpdateCommand
+    let isUpdate = branchUpdate != nil
     return VStack(alignment: .leading, spacing: isUpdate ? 12 : 16) {
       VStack(alignment: .leading, spacing: isUpdate ? 4 : 6) {
         resultHeader
-        if let context {
-          Text(context).font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
+        if isWorkspaceMaintenance {
+          Text(text.string(.uiWorkspaceMaintenanceRequired))
+            .font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
         }
         if !isUpdate, let summary = text.resultSummaryText(result) {
           Text(summary).font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
@@ -39,7 +38,7 @@ struct ResultView: View {
               Text(text.string(.uiGroupMembershipChangedReviewAgain))
             }
             if let raw = result.message {
-              if isWorktreeUpdate {
+              if branchUpdate?.targetsWorktrees == true {
                 Button(text.string(.uiViewDetails)) { showingUpdateError.toggle() }
                   .detailsPopover(isPresented: $showingUpdateError) {
                     IssueDescriptionView(
@@ -55,10 +54,9 @@ struct ResultView: View {
             if let deletionInterruption {
               deletionSummary(deletionInterruption)
             }
-            if isUpdate, !items.isEmpty {
+            if let branchUpdate, !items.isEmpty {
               UpdateResultsView(
-                text: text, items: items, workspace: result.workspace,
-                command: result.command)
+                text: text, items: items, workspace: result.workspace, command: branchUpdate)
             } else {
               ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 itemContents(item, count: items.count)
@@ -106,7 +104,8 @@ struct ResultView: View {
   private var resultHeader: some View {
     HStack(spacing: 8) {
       resultIcon
-      Text(text.resultTitle(result)).font(DialogTypography.title)
+      Text(text.resultTitle(result, isWorkspaceMaintenance: isWorkspaceMaintenance))
+        .font(DialogTypography.title)
     }
   }
 

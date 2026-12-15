@@ -28,39 +28,42 @@ struct CommandInputTests {
 
   @Test(arguments: ["cancelled", "network-timeout"])
   func blockedInputStillHonorsCancellationAndTimeout(_ reason: String) async throws {
-    let directory = TestEnvironment.temporaryDirectory.appending(
-      path: "mono-deck-command-input-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let pidFile = directory.appending(path: "pid")
-    let task = Task {
-      try await CommandRunner().run(
-        "/bin/sh",
-        [
-          "-c",
-          "trap 'exit 143' TERM INT; echo $$ > \"$1.tmp\"; /bin/mv \"$1.tmp\" \"$1\"; while :; do sleep 0.02; done",
-          "mono-deck-input-test", pidFile.path,
-        ], timeout: reason == "network-timeout" ? 1 : 30,
-        input: Data(repeating: 1, count: 1_024 * 1_024))
+    try await expectCommandToStop(
+      reason: reason,
+      script:
+        "trap 'exit 143' TERM INT; echo $$ > \"$1.tmp\"; /bin/mv \"$1.tmp\" \"$1\"; while :; do sleep 0.02; done",
+      input: Data(repeating: 1, count: 1_024 * 1_024))
+  }
+}
+
+func expectCommandToStop(reason: String, script: String, input: Data? = nil) async throws {
+  let directory = TestEnvironment.temporaryDirectory.appending(
+    path: "mono-deck-command-pipes-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let pidFile = directory.appending(path: "pid")
+  let task = Task {
+    try await CommandRunner().run(
+      "/bin/sh", ["-c", script, "mono-deck-command-test", pidFile.path],
+      timeout: reason == "network-timeout" ? 1 : 30, input: input)
+  }
+  do {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while !PathSafety.exists(pidFile), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
     }
+    let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    let pid = try #require(pid_t(text))
+    if reason == "cancelled" { task.cancel() }
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(pidFile), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(
-        in: .whitespacesAndNewlines)
-      let pid = try #require(pid_t(text))
-      if reason == "cancelled" { task.cancel() }
-      do {
-        _ = try await task.value
-        Issue.record("Expected the command to stop.")
-      } catch { #expect((error as? MonoDeckError)?.code == reason) }
-      #expect(kill(pid, 0) == -1 && errno == ESRCH)
-    } catch {
-      task.cancel()
-      _ = try? await task.value
-      throw error
-    }
+      _ = try await task.value
+      Issue.record("Expected the command to stop.")
+    } catch { #expect((error as? MonoDeckError)?.code == reason) }
+    #expect(kill(pid, 0) == -1 && errno == ESRCH)
+  } catch {
+    task.cancel()
+    _ = try? await task.value
+    throw error
   }
 }

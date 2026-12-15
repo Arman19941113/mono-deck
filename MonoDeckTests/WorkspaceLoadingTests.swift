@@ -13,7 +13,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try await fixture.prepareEmptyGroup("removed")
     let original = try fixture.service.store.load(fixture.root)
     model.workspace.details.setActive(false)
@@ -59,7 +58,6 @@ import Testing
     defer { fixture.remove() }
     let trace = fixture.directory.appending(path: "reload-trace")
     let model = try await makeModel(fixture, trace: trace)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     model.workspace.details.setActive(false)
     var firstGate = try ReloadValidationGate(fixture.root)
     var secondGate: ReloadValidationGate?
@@ -94,16 +92,16 @@ import Testing
             }
             finished.append(name)
           })
-        try await waitUntil { queued == following.count }
+        try await eventually { queued == following.count }
       }
       await Task.yield()
       following[2].cancel()
-      try await waitUntil { finished == ["cancelled"] }
+      try await eventually { finished == ["cancelled"] }
       #expect(!firstFinished && callbacks.isEmpty)
       try firstGate.resume()
-      try await waitUntil { secondGate != nil }
+      try await eventually { secondGate != nil }
       try await secondGate!.waitUntilStarted()
-      try await waitUntil { firstFinished }
+      try await eventually { firstFinished }
       #expect(callbacks == ["initial"] && finished == ["cancelled"])
       try secondGate!.resume()
       for task in following { await task.value }
@@ -131,7 +129,6 @@ import Testing
     defer { fixture.remove() }
     let trace = fixture.directory.appending(path: "maintenance-trace")
     let model = try await makeModel(fixture, trace: trace)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     var followupGate: ReloadValidationGate?
     defer { try? followupGate?.resume() }
     let originalBusyChange = model.operations.onBusyChange
@@ -165,15 +162,15 @@ import Testing
         await model.workspace.maintainWorkspace()
         joinFinished = true
       }
-      try await waitUntil { joined }
+      try await eventually { joined }
       await Task.yield()
       #expect(!model.workspace.showsReloadProgress && model.operations.canCancel)
       await model.activate()
       #expect(!maintenanceFinished && !joinFinished)
       lease.unlock()
-      try await waitUntil { followupGate != nil }
+      try await eventually { followupGate != nil }
       try await followupGate!.waitUntilStarted()
-      try await waitUntil { maintenanceFinished && joinFinished }
+      try await eventually { maintenanceFinished && joinFinished }
       #expect(!model.busy && !model.workspace.isReloading && model.workspace.needsReadTermination)
       model.management.run { _, root, _ in
         await MainActor.run {
@@ -184,7 +181,7 @@ import Testing
       }
       let operation = try #require(model.operation)
       writing = operation
-      try await waitUntil { bodyStarted }
+      try await eventually { bodyStarted }
       try followupGate!.resume()
       await writing?.value
       await joining?.value
@@ -212,7 +209,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let next = fixture.directory.appending(path: "next-workspace")
     try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
     #expect(await fixture.service.openWorkspace(next).status == .success)
@@ -237,7 +233,7 @@ import Testing
         await model.workspace.refreshRecord { callbacks.append("pending") }
         queuedFinished = true
       }
-      try await waitUntil { queued }
+      try await eventually { queued }
       await Task.yield()
       if switchesWorkspace {
         switching = Task {
@@ -251,12 +247,12 @@ import Testing
           await model.workspace.stopReads()
         }
       }
-      try await waitUntil { actionStarted }
-      try await waitUntil { firstFinished && queuedFinished }
+      try await eventually { actionStarted }
+      try await eventually { firstFinished && queuedFinished }
       try gate.resume()
       try await switching?.value
       await stopping?.value
-      try await waitUntil { firstFinished && queuedFinished }
+      try await eventually { firstFinished && queuedFinished }
       await first.value
       await following?.value
       #expect(callbacks.isEmpty)
@@ -283,7 +279,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let initial = try await makeModel(fixture)
-    defer { initial.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = try fixture.service.store.load(fixture.root)
     initial.defaults.set(
       try JSONEncoder().encode(Resource.repository("repo")),
@@ -295,30 +290,12 @@ import Testing
     defer { lease.unlock() }
     let ignore = fixture.root.appending(path: ".gitignore")
     try FileManager.default.removeItem(at: ignore)
-    let probe = fixture.directory.appending(path: "startup-switch-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let monitor = probe.appending(path: "fsmonitor")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_STARTUP_SWITCH_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_STARTUP_SWITCH_PROBE/release" ]; do sleep 0.02; done
-      printf 'test-token\\000/\\000'
-      """.utf8
-    ).write(to: monitor)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await fixture.service.git.run(arguments, at: record.repositoryDirectoryURL("repo"))
-    }
-    var runner = fixture.service.git.runner
-    runner.environment["MONO_DECK_STARTUP_SWITCH_PROBE"] = probe.path
-    let retry = WorkspaceLockRetryGate()
+    let (git, probe) = try await fixture.makeBlockedFSMonitor(
+      at: record.repositoryDirectoryURL("repo"))
+    let retry = LockAcquisitionRetryGate()
     let store = WorkspaceStore(
       support: fixture.service.store.support, waitForLockRetry: { try await retry.wait() })
-    let service = WorkspaceService(store: store, git: Git(runner: runner))
+    let service = WorkspaceService(store: store, git: git)
     let tools = ExternalTools(applicationURL: { _ in nil }, openURL: { _, _ in })
     let model = AppModel(
       defaults: initial.defaults, service: service, toolService: tools,
@@ -326,11 +303,7 @@ import Testing
     let startup = Task { await model.start() }
     var changing: Task<Void, Never>?
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(probe.appending(path: "started")), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(PathSafety.exists(probe.appending(path: "started")))
+      try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       let initialRead = try #require(model.workspace.details.detailTask)
       #expect(model.workspace.maintenanceState == .pending && !model.busy)
       try #require(model.changeWorkspace(next))
@@ -347,11 +320,7 @@ import Testing
       await changing?.value
       lease.unlock()
 
-      let readyDeadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !model.workspace.canManage, ContinuousClock.now < readyDeadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(model.workspace.canManage)
+      try await eventually { model.workspace.canManage }
       #expect(model.workspace.maintenanceState == .ready)
       if outcome == "success" {
         #expect(model.workspace.record?.root == PathSafety.canonical(next).path)
@@ -384,7 +353,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     let lease = try fixture.service.store.tryLock(fixture.root)
     defer { lease.unlock() }
@@ -451,7 +419,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let ignore = fixture.root.appending(path: ".gitignore")
     try FileManager.default.removeItem(at: ignore)
     let lease = try fixture.service.store.tryLock(fixture.root)
@@ -484,7 +451,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try await model.workspace.restoreForStartup(fixture.root)
     let ignore = fixture.root.appending(path: ".gitignore")
     try FileManager.default.removeItem(at: ignore)
@@ -516,7 +482,6 @@ import Testing
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     // Start record monitoring after the fixture has its final membership.
     let model = try await makeModel(fixture, trace: trace)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = try fixture.service.store.load(fixture.root)
     let member = Resource.member(groupName: "feature", repositoryID: "repo")
     let readState = {
@@ -538,7 +503,7 @@ import Testing
       model.workspace.record = record
       model.workspace.selection = .repository("repo")
       model.workspace.setVisibleResources([.repository("repo"), member], in: record.root)
-      try await waitUntil(diagnostics: "Initial clean state: \(readState())") {
+      try await eventually(diagnostics: "Initial clean state: \(readState())") {
         !model.workspace.detailLoading && model.workspace.detail.summary != nil
           && model.workspace.detail.changes?.isEmpty == true
           && model.workspace.detail.changesError == nil
@@ -562,7 +527,7 @@ import Testing
         to: record.memberURL("feature", "repo").appending(path: "member.txt"))
       try gate!.resume()
       await maintenance?.value
-      try await waitUntil(diagnostics: "Refreshed state after maintenance: \(readState())") {
+      try await eventually(diagnostics: "Refreshed state after maintenance: \(readState())") {
         model.workspace.detail.changes?.map(\.path) == ["main.txt"]
           && model.workspace.state(for: member)?.dirty == true
           && !model.workspace.detailLoading && model.workspace.detailPreloadTask == nil
@@ -591,7 +556,6 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     let initial = try await makeModel(fixture)
-    defer { initial.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     initial.workspace.record = try fixture.service.store.load(fixture.root)
     initial.workspace.selection = .repository("repo")
     await initial.workspace.details.detailTask?.value
@@ -649,14 +613,9 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareGroup("old", repositoryIDs: ["repo"])
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     model.workspace.record = try fixture.service.store.load(fixture.root)
     model.workspace.selection = .member(groupName: "old", repositoryID: "repo")
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while model.workspace.detailLoading, ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(!model.workspace.detailLoading)
+    try await eventually { !model.workspace.detailLoading }
     await model.workspace.detailPreloadTask?.value
 
     try FileManager.default.removeItem(at: fixture.root)
@@ -696,7 +655,6 @@ import Testing
     defer { fixture.remove() }
     var now = ContinuousClock.now
     let model = try await makeModel(fixture, now: { now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try FileManager.default.removeItem(at: fixture.root)
     try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: false)
     await model.activate()
@@ -730,7 +688,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     await model.workspace.maintainWorkspace()
     await model.workspace.detailPreloadTask?.value
     let head = try #require(await fixture.service.git.oid("HEAD", at: fixture.root))
@@ -797,7 +754,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let file = fixture.root.appending(path: "repositories/.user-data")
     try Data("keep me".utf8).write(to: file)
     model.presentation.resultHost = .settings
@@ -807,7 +763,8 @@ import Testing
     #expect(
       model.presentation.result?.reasonCode == "invalid-workspace-configuration"
         && model.presentation.resultHost == .settings)
-    let presentation = SettingsView(model: model, closeWindow: {}).operationSheetPresentation
+    let presentation = SettingsView.operationSheetPresentation(
+      for: model, openingWorkspaceURL: .constant(nil))
     #expect(presentation.wrappedValue)
 
     var record = try #require(model.workspace.record)
@@ -849,7 +806,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let file = fixture.service.store.recordURL(fixture.root)
     if kind == "missing" {
       try FileManager.default.removeItem(at: file)
@@ -887,7 +843,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let head = try await fixture.service.git.oid("HEAD", at: fixture.root)
     _ = try await fixture.service.git.run(["config", "commit.gpgSign", "true"], at: fixture.root)
     _ = try await fixture.service.git.run(
@@ -931,7 +886,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try FileManager.default.removeItem(at: fixture.service.store.recordURL(fixture.root))
     model.presentation.resultHost = .settings
     model.presentation.result = .init(
@@ -986,39 +940,14 @@ import Testing
   @Test func startupPublishesWorkspaceAndToolsBeforeSlowResourceChecks() async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
-    var record = try fixture.service.store.load(fixture.root)
     let other = Repository(url: "https://mono-deck-test.invalid/other.git")
-    try FileManager.default.copyItem(
-      at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL(other.id))
-    _ = try await fixture.service.git.run(
-      ["config", "remote.origin.url", other.url], at: record.repositoryDirectoryURL(other.id))
-    record.repositories.append(other)
-    try fixture.service.store.save(record)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let record = try await fixture.prepareRepositoryCopies([other])
+    let defaults = try fixture.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
 
-    let probe = fixture.directory.appending(path: "startup-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let monitor = probe.appending(path: "fsmonitor")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_STARTUP_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_STARTUP_PROBE/release" ]; do sleep 0.02; done
-      printf 'test-token\\000/\\000'
-      """.utf8
-    ).write(to: monitor)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await fixture.service.git.run(arguments, at: record.repositoryDirectoryURL(other.id))
-    }
-    var runner = fixture.service.git.runner
-    runner.environment["MONO_DECK_STARTUP_PROBE"] = probe.path
-    let service = WorkspaceService(store: fixture.service.store, git: Git(runner: runner))
+    let (git, probe) = try await fixture.makeBlockedFSMonitor(
+      at: record.repositoryDirectoryURL(other.id))
+    let service = WorkspaceService(store: fixture.service.store, git: git)
     let tools = ExternalTools(
       applicationURL: { $0 == "com.openai.codex" ? probe.appending(path: "Codex.app") : nil },
       openURL: { _, _ in })
@@ -1028,17 +957,13 @@ import Testing
     var completed = false
     let startup = Task {
       let needsSetup = await model.start(onReady: {
-        model.workspace.setVisibleResources(Set(service.resources(record)), in: record.root)
+        model.workspace.setVisibleResources(Set(record.registeredResources), in: record.root)
       })
       completed = true
       return needsSetup
     }
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(probe.appending(path: "started")), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(PathSafety.exists(probe.appending(path: "started")))
+      try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       #expect(completed && !model.busy && !model.openingWorkspace)
       #expect(model.workspace.record == record && model.workspace.blocked == nil)
       #expect(model.tools.map(\.id) == ["codex"])
@@ -1069,8 +994,7 @@ import Testing
   func startupChecksCLIBeforeOpeningTheSavedWorkspace(_ cliAvailable: Bool) async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let saved = WorkspaceRecord(root: PathSafety.canonical(fixture.root).path)
     try fixture.service.store.save(saved)
     let original = try Data(contentsOf: fixture.service.store.recordURL(fixture.root))
@@ -1104,8 +1028,7 @@ import Testing
   func setupUsesStartupCLIResultAndRestoresSavedSelection(_ kind: String) async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let record = WorkspaceRecord(root: PathSafety.canonical(fixture.root).path)
     try fixture.service.store.save(record)
     defaults.set(record.root, forKey: "workspace")
@@ -1157,8 +1080,7 @@ import Testing
   func interruptedSetupKeepsWorkspaceAndTools(_ kind: String) async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let original = try fixture.service.store.load(fixture.root)
     let nextRoot = fixture.directory.appending(path: "next-workspace")
     try FileManager.default.createDirectory(at: nextRoot, withIntermediateDirectories: false)
@@ -1189,8 +1111,7 @@ import Testing
   {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let baseInstaller = try fixture.makeCLIInstaller()
     let probe = fixture.directory.appending(path: "cli-probe")
     try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
@@ -1229,11 +1150,7 @@ import Testing
       })
     let startup = try #require(delegate.startupTask)
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(probe.appending(path: "started")), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(PathSafety.exists(probe.appending(path: "started")))
+      try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       let setup = try #require(setup)
       #expect(setup.working && setup.cliActivity == .checking && !setup.cliReady)
       await setup.check()
@@ -1269,27 +1186,9 @@ import Testing
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
     let original = try Data(contentsOf: fixture.service.store.recordURL(fixture.root))
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
-    let baseInstaller = try fixture.makeCLIInstaller(resolved: kind != "missing-path")
-    let probe = fixture.directory.appending(path: "cli-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let shell = fixture.directory.appending(path: "login-shell")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_CLI_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_CLI_PROBE/release" ]; do sleep 0.02; done
-      exec /bin/sh -c "$2"
-      """.utf8
-    ).write(to: shell)
-    var environment = baseInstaller.runner.environment
-    environment["MONO_DECK_CLI_PROBE"] = probe.path
-    let installer = InstallationService(
-      support: baseInstaller.support, executable: baseInstaller.executable,
-      runner: .init(environment: environment), home: fixture.directory, shell: shell.path)
+    let (installer, probe) = try fixture.makeBlockedCLIInstaller(resolved: kind != "missing-path")
     let tools = ExternalTools(
       applicationURL: {
         $0 == "com.openai.codex" ? fixture.directory.appending(path: "Codex.app") : nil
@@ -1354,8 +1253,7 @@ import Testing
     try Data("keep me\n".utf8).write(to: notes)
     let entries = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).sorted()
     let head = initialized ? try await fixture.service.git.oid("HEAD", at: fixture.root) : nil
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let model = AppModel(
       defaults: defaults, service: fixture.service, installer: try fixture.makeCLIInstaller())
@@ -1380,8 +1278,7 @@ import Testing
   func startupSignalsReadyForWorkspaceErrorsAndSetup(_ kind: String) async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     if kind != "no-saved-workspace" {
       defaults.set(fixture.root.path, forKey: "workspace")
       try fixture.service.store.save(WorkspaceRecord(root: PathSafety.canonical(fixture.root).path))
@@ -1421,33 +1318,13 @@ import Testing
   @Test func quittingAfterEarlyStartupPresentationStillPresentsRetainedEffects() async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
-    let probe = fixture.directory.appending(path: "quit-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let monitor = probe.appending(path: "fsmonitor")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_QUIT_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_QUIT_PROBE/release" ]; do sleep 0.02; done
-      printf 'test-token\\000/\\000'
-      """.utf8
-    ).write(to: monitor)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await fixture.service.git.run(arguments, at: fixture.root)
-    }
+    let (git, probe) = try await fixture.makeBlockedFSMonitor(at: fixture.root)
     let ignore = fixture.root.appending(path: ".gitignore")
     var ignoreData = try Data(contentsOf: ignore)
     ignoreData.append(Data("\n".utf8))
     try ignoreData.write(to: ignore)
-    var runner = fixture.service.git.runner
-    runner.environment["MONO_DECK_QUIT_PROBE"] = probe.path
-    let service = WorkspaceService(store: fixture.service.store, git: Git(runner: runner))
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let service = WorkspaceService(store: fixture.service.store, git: git)
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let tools = ExternalTools(applicationURL: { _ in nil }, openURL: { _, _ in })
     let model = AppModel(
@@ -1465,11 +1342,7 @@ import Testing
       }, onFinished: { _ in })
     let startup = try #require(delegate.startupTask)
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(probe.appending(path: "started")), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(PathSafety.exists(probe.appending(path: "started")))
+      try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       #expect(readyCount == 1 && model.busy)
       #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
       try Data().write(to: probe.appending(path: "release"))
@@ -1490,7 +1363,6 @@ import Testing
       try await fixture.prepareGroup(group, repositoryIDs: ["repo"])
     }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     model.workspace.record = try fixture.service.store.load(fixture.root)
     model.workspace.expandedGroups = ["feature", "kept"]
     for resource in [
@@ -1609,7 +1481,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     var record = try #require(model.workspace.record)
     record.repositories = [.init(url: fixture.remoteURL)]
     try fixture.service.store.save(record)
@@ -1641,7 +1512,6 @@ import Testing
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     try await fixture.prepareEmptyGroup("closed")
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     await model.workspace.stopReads()
     model.workspace.record = try fixture.service.store.load(fixture.root)
     model.workspace.toggleGroup("closed")
@@ -1748,7 +1618,6 @@ import Testing
     var now = ContinuousClock.now
     let trace = fixture.directory.appending(path: "paused-read-trace")
     let model = try await makeModel(fixture, trace: trace, now: { now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try await fixture.prepareEmptyGroup("feature")
     model.workspace.record = try fixture.service.store.load(fixture.root)
     model.workspace.selection = .group("feature")
@@ -1831,7 +1700,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try Data(contentsOf: fixture.service.store.recordURL(fixture.root))
     let history = fixture.directory.appending(path: "history")
     try fixture.service.store.save(WorkspaceRecord(root: PathSafety.canonical(history).path))
@@ -1857,7 +1725,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     let next = fixture.directory.appending(path: "new-workspace")
     try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
@@ -1926,8 +1793,7 @@ import Testing
     let opened = await fixture.service.openWorkspaceWithRecord(current)
     try #require(opened.result.status == .success)
     let original = try #require(opened.record)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = original
     defaults.set(original.root, forKey: "workspace")
@@ -1975,7 +1841,6 @@ import Testing
     let store = WorkspaceStore(
       support: fixture.service.store.support, waitForLockRetry: { try Task.checkCancellation() })
     let model = try await makeModel(fixture, store: store)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     await model.workspace.maintainWorkspace()
     await model.workspace.detailPreloadTask?.value
     model.workspace.selection = .repository("repo")
@@ -2016,7 +1881,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     let next = fixture.directory.appending(path: "invalid-ignore")
     try FileManager.default.createDirectory(
@@ -2050,7 +1914,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let next = fixture.directory.appending(path: "skill-conflict")
     let skill = next.appending(path: ".agents/skills/mono-deck-workflow")
     try FileManager.default.createDirectory(
@@ -2077,9 +1940,7 @@ import Testing
     try FileManager.default.createDirectory(at: nextRoot, withIntermediateDirectories: false)
     #expect(await fixture.service.openWorkspace(nextRoot).status == .success)
     let next = try await fixture.service.load(nextRoot)
-    let suite = "MonoDeckLoadingTests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { TestEnvironment.removePreferences(named: suite) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(original.root, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service)
     var gate = try ReloadValidationGate(fixture.root)
@@ -2111,7 +1972,6 @@ import Testing
     let store = WorkspaceStore(
       support: fixture.service.store.support, waitForLockRetry: { try Task.checkCancellation() })
     let model = try await makeModel(fixture, store: store)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = try #require(model.workspace.record)
     if !alreadyLoaded { model.workspace.record = nil }
     let original = try Data(contentsOf: fixture.service.store.recordURL(fixture.root))
@@ -2145,7 +2005,6 @@ import Testing
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = model.workspace.record
     let lease = try fixture.service.store.tryLock(fixture.root)
     defer { lease.unlock() }
@@ -2192,7 +2051,7 @@ import Testing
     if !PathSafety.exists(fixture.service.store.recordURL(fixture.root)) {
       try await fixture.prepareWorkspace()
     }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+    let defaults = try fixture.makeDefaults()
     var git = fixture.service.git
     if let trace { git.runner.environment["GIT_TRACE"] = trace.path }
     let service = WorkspaceService(
@@ -2202,36 +2061,6 @@ import Testing
     defaults.set(model.workspace.record?.root, forKey: "workspace")
     return model
   }
-
-  private func waitUntil(
-    diagnostics: @autoclosure () -> String = "", sourceLocation: SourceLocation = #_sourceLocation,
-    _ condition: () -> Bool
-  ) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition(), "\(diagnostics())", sourceLocation: sourceLocation)
-  }
-}
-
-private actor WorkspaceLockRetryGate {
-  private var started = false
-  private var released = false
-
-  func wait() async throws {
-    started = true
-    while !released { try await Task.sleep(for: .milliseconds(1)) }
-    try Task.checkCancellation()
-  }
-
-  func waitUntilStarted() async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !started, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
-    try #require(started)
-  }
-
-  func release() { released = true }
 }
 
 @MainActor struct ReloadValidationGate {

@@ -26,7 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -40,12 +41,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - name: Install Task
+      - &install_task
+        name: Install Task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: '3.48.0'
@@ -62,21 +61,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - name: Show toolchain
+      - &show_toolchain
+        name: Show toolchain
         run: |
           echo "MONO_DECK_DERIVED_DATA_PATH=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
           xcodebuild -version
           sw_vers
 
-      - name: Install Task
-        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: '3.48.0'
+      - *install_task
 
       - name: Restore Swift packages
         id: packages
@@ -116,28 +110,18 @@ jobs:
           SCRIPT_TEST_RESULT: ${{ needs.scripts.result }}
         run: test "$SCRIPT_TEST_RESULT" = success
 
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Run Python script tests on macOS
         run: python3 -B -m unittest discover -s script/tests -v
 
-      - name: Show toolchain
-        run: |
-          echo "MONO_DECK_DERIVED_DATA_PATH=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
-          xcodebuild -version
-          sw_vers
+      - *show_toolchain
 
       - name: Restore Swift packages
         uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with: *package_cache
 
-      - name: Install Task
-        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: '3.48.0'
+      - *install_task
 
       - name: Run tests
         id: tests

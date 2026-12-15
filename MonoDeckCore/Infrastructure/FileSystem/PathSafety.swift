@@ -98,11 +98,7 @@ public enum PathSafety {
     }
   }
   public static func groupName(_ value: String) throws {
-    guard !value.isEmpty, !value.hasPrefix("-"), value != ".", value != "..", !value.contains("/"),
-      !value.contains(":"), !value.contains("\0"), !value.hasPrefix("."), !value.hasSuffix("."),
-      !value.hasSuffix(".lock"), !value.contains(".."), !value.contains("@{"),
-      value.range(of: #"[\x00-\x20\x7f~^:?*\[\\]"#, options: .regularExpression) == nil
-    else {
+    guard !value.contains("/"), GitBranchName.isValid(value) else {
       throw MonoDeckError("invalid-input", .groupNameMustBeOneDirectoryNameAnd)
     }
   }

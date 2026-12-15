@@ -22,7 +22,7 @@ import Testing
           _ = try await fixture.service.git.run(["add", "--", name], at: path)
         }
       }
-      let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+      let defaults = try fixture.makeDefaults()
       defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
       let model = AppModel(defaults: defaults, service: fixture.service)
       model.workspace.record = record
@@ -32,10 +32,46 @@ import Testing
       await model.management.deletePreviewTask?.value
       let target = try #require(model.management.deletion.first { $0.resource == repository })
       #expect(model.management.canConfirmDelete && model.management.formError == nil)
+      #expect(
+        model.management.deletionPresentation.consequences == [
+          .messageRepositoryCloneWillBeMovedToTrash
+        ])
       #expect(target.dirty == (state != "clean"))
       #expect(try fixture.service.store.load(fixture.root) == record)
       #expect(PathSafety.exists(path))
     }
+  }
+
+  @Test(arguments: [false, true])
+  func repositoryDeletionShowsPreviewedMembersWhenTheSidebarIsStale(
+    _ replacingMember: Bool
+  ) async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    var cached = try fixture.service.store.load(fixture.root)
+    if replacingMember {
+      cached.groups["previous"] = .init(branchName: "previous", repositoryIDs: ["repo"])
+    }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let defaults = try fixture.makeDefaults()
+    let model = AppModel(defaults: defaults, service: fixture.service)
+    model.workspace.record = cached
+
+    model.management.prepareDelete(.repository("repo"))
+    await model.management.deletePreviewTask?.value
+
+    try #require(model.management.canConfirmDelete)
+    let preview = model.management.deletionPresentation
+    #expect(
+      preview.rows.map(\.resource) == [
+        .repository("repo"), .member(groupName: "feature", repositoryID: "repo"),
+      ])
+    #expect(preview.rows.allSatisfy { $0.resource == $0.target?.resource })
+    #expect(
+      preview.consequences == [
+        .dialogDeleteWorktreeFiles, .dialogDeleteCheckedOutBranches,
+        .messageRepositoryCloneWillBeMovedToTrash,
+      ])
   }
 
   @Test func unreadableRepositoryStatusBlocksDeletionAndPreservesResources() async throws {
@@ -44,8 +80,7 @@ import Testing
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     let record = try fixture.service.store.load(fixture.root)
     let repository = Resource.repository("repo")
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
     model.workspace.details.cache(.init(resource: repository, available: true, dirty: false))
@@ -91,12 +126,9 @@ import Testing
         """.utf8
       ).write(to: monitor)
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
-      for arguments in [
-        ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-      ] {
-        _ = try await fixture.service.git.run(arguments, at: record.repositoryDirectoryURL("repo"))
-      }
-      let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+      try await fixture.service.git.configureFSMonitor(
+        monitor, at: record.repositoryDirectoryURL("repo"))
+      let defaults = try fixture.makeDefaults()
       defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
       let model = AppModel(defaults: defaults, service: fixture.service)
       defer {
@@ -110,11 +142,7 @@ import Testing
       let preview = model.management.editPreviewTask
       do {
         let preview = try #require(preview)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while !PathSafety.exists(started), ContinuousClock.now < deadline {
-          try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(PathSafety.exists(started))
+        try await eventually { PathSafety.exists(started) }
         let lease = try fixture.service.store.tryLock(fixture.root)
         lease.unlock()
         switch action {
@@ -143,6 +171,7 @@ import Testing
         if action != "complete" { #expect(preview.isCancelled) }
         try Data().write(to: release)
         await preview.value
+        if action == "complete" { #expect(!preview.isCancelled) }
         await model.management.editPreviewTask?.value
         await model.management.deletePreviewTask?.value
         await model.operation?.value
@@ -152,8 +181,8 @@ import Testing
         case "complete", "replace":
           let group = action == "complete" ? "feature" : "other"
           #expect(
-            model.management.sheet == .delete && model.management.pendingEdit?.0 == group
-              && model.management.pendingEdit?.1 == [])
+            model.management.sheet == .delete && model.management.pendingEdit?.groupName == group
+              && model.management.pendingEdit?.repositoryIDs == [])
           #expect(
             model.management.deletion.map(\.resource) == [
               .member(groupName: group, repositoryID: "repo")
@@ -207,8 +236,7 @@ import Testing
         .member(groupName: "feature", repositoryID: "repo"), at: fixture.root
       ).status == .success)
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
     model.management.sheet = .edit
@@ -232,8 +260,7 @@ import Testing
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     try await fixture.prepareEmptyGroup("other")
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
@@ -344,15 +371,12 @@ import Testing
         """.utf8
       ).write(to: monitor)
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
-      for arguments in [
-        ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-      ] {
-        _ = try await fixture.service.git.run(arguments, at: record.repositoryDirectoryURL("repo"))
-      }
+      try await fixture.service.git.configureFSMonitor(
+        monitor, at: record.repositoryDirectoryURL("repo"))
       var runner = fixture.service.git.runner
       runner.environment["MONO_DECK_DELETE_PREVIEW_PROBE"] = probe.path
       let service = WorkspaceService(store: fixture.service.store, git: Git(runner: runner))
-      let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+      let defaults = try fixture.makeDefaults()
       defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
       let model = AppModel(defaults: defaults, service: service)
       model.workspace.record = record
@@ -387,6 +411,7 @@ import Testing
         let loadingRows = model.management.deletionPresentation.rows
         #expect(loadingRows.map(\.id) == initialRows.map(\.id))
         #expect(loadingRows.map(\.target) == [completed, nil])
+        #expect(model.management.deletionPresentation.consequences.isEmpty)
         let lease = try service.store.tryLock(fixture.root)
         lease.unlock()
         switch action {
@@ -422,6 +447,9 @@ import Testing
             : [.member(groupName: "feature", repositoryID: "repo"), .group("feature")]
           #expect(model.management.deletion.map(\.resource) == expected)
           #expect(model.management.deletion.allSatisfy { $0.branch == "feature" })
+          #expect(
+            model.management.deletionPresentation.consequences
+              == [.dialogDeleteWorktreeFiles, .dialogDeleteCheckedOutBranches])
           let target = try #require(model.management.deletion.first { $0.resource == member })
           if action == "failure" {
             #expect(target.dirty == nil && !target.risks.isEmpty)
@@ -445,8 +473,7 @@ import Testing
   @Test func failedPreflightStaysInSheetAndCannotDelete() async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = try fixture.service.store.load(fixture.root)
     model.management.prepareDelete(.group("missing"))
@@ -473,8 +500,7 @@ import Testing
     try contents.write(to: notes)
     _ = try await fixture.service.git.run(
       ["worktree", "lock", member.path], at: record.repositoryDirectoryURL("repo"))
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
     model.management.prepareDelete(.group("feature"))
@@ -496,8 +522,7 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
     let request = DeleteRequest.repository("repo")
@@ -510,7 +535,7 @@ import Testing
     await model.management.editPreviewTask?.value
     try #require(model.management.sheet == .delete && model.management.canConfirmDelete)
     #expect(model.management.deleteRequest == nil)
-    #expect(model.management.pendingEdit?.0 == "feature" && model.management.pendingEdit?.1 == [])
+    #expect(model.management.editingRepositoryIDs(for: "feature").isEmpty)
     #expect(
       model.management.deletionResources == [.member(groupName: "feature", repositoryID: "repo")])
     model.management.confirmDelete()

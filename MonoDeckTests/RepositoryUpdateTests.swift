@@ -416,21 +416,22 @@ struct RepositoryUpdateTests {
   }
 
   @Test func updatesAtMostSixAndRefillsSlotsWhileKeepingResultOrder() async throws {
-    let batch = try await UpdateBatch()
-    defer { batch.fixture.remove() }
-    let operation = Task { await batch.service.updateRepositories(at: batch.fixture.root) }
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let batch = try await prepareUpdateBatch(f)
+    let operation = Task { await batch.service.updateRepositories(at: f.root) }
     do {
       try await batch.waitForStarts(6)
-      let lease = try batch.service.store.tryLock(batch.fixture.root)
+      let lease = try batch.service.store.tryLock(f.root)
       defer { lease.unlock() }
       try await Task.sleep(for: .milliseconds(150))
       #expect(try batch.started() == Set((0..<6).map { "repo\($0)" }))
       try Data().write(to: batch.probe.appending(path: "fail/repo3"))
-      try batch.release(3)
+      try batch.release("repo3")
       try await batch.waitForStarts(7)
-      try batch.release(6)
+      try batch.release("repo6")
       try await batch.waitForStarts(8)
-      for index in 0..<8 { try batch.release(index) }
+      for index in 0..<8 { try batch.release("repo\(index)") }
       let result = await operation.value
       #expect(result.status == .partialSuccess)
       try #require(result.items.map(\.resource.repositoryID) == (0..<8).map { "repo\($0)" })
@@ -447,11 +448,12 @@ struct RepositoryUpdateTests {
   }
 
   @Test func cancellationStopsAllActiveRepositoriesAndDoesNotStartQueuedOnes() async throws {
-    let batch = try await UpdateBatch()
-    defer { batch.fixture.remove() }
-    let lease = try batch.service.store.tryLock(batch.fixture.root)
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let batch = try await prepareUpdateBatch(f)
+    let lease = try batch.service.store.tryLock(f.root)
     defer { lease.unlock() }
-    let operation = Task { await batch.service.updateRepositories(at: batch.fixture.root) }
+    let operation = Task { await batch.service.updateRepositories(at: f.root) }
     do {
       try await batch.waitForStarts(6)
       operation.cancel()
@@ -505,24 +507,12 @@ struct RepositoryUpdateTests {
     _ = try await fixture.service.git.run(
       ["clone", "--bare", source.path, remote.path], at: directory)
     let repository = Repository(url: "https://replacement.invalid/repo.git")
-    _ = try await fixture.service.git.run(
-      ["config", "--global", "--add", "url.\(remote.path).insteadOf", repository.url],
-      at: fixture.root)
+    try await fixture.mapRemote(repository.url, to: remote)
     return repository
   }
-}
 
-private struct UpdateBatch {
-  let fixture: Fixture
-  private let gate: UpdateGate
-  var service: WorkspaceService { gate.service }
-  var probe: URL { gate.probe }
-
-  init() async throws {
-    let f = try await Fixture(template: .singleRepository)
-    fixture = f
+  private func prepareUpdateBatch(_ f: Fixture) async throws -> UpdateGate {
     let gate = try UpdateGate(f)
-    self.gate = gate
     let config = f.directory.appending(path: "gitconfig")
     var contents = try String(contentsOf: config, encoding: .utf8)
     contents +=
@@ -542,11 +532,8 @@ private struct UpdateBatch {
       record.repositories.append(repository)
     }
     try f.service.store.save(record)
+    return gate
   }
-
-  func started() throws -> Set<String> { try gate.started() }
-  func release(_ index: Int) throws { try gate.release("repo\(index)") }
-  func waitForStarts(_ count: Int) async throws { try await gate.waitForStarts(count) }
 }
 
 private struct UpdateGate {

@@ -32,14 +32,11 @@ extension WorkspaceService {
     -> ResourceDetailCacheIdentity
   {
     try store.checkBoundary(record.rootURL)
-    guard resources(record).contains(resource) else {
+    guard record.contains(resource) else {
       throw MonoDeckError("target-not-configured", .resourceIsNotConfigured)
     }
     let path = try PathSafety.child(resource.path, of: record.rootURL, allowMissing: false)
-    let mainWorktreeURL =
-      try resource.repositoryID.map {
-        try PathSafety.child("repositories/\($0)", of: record.rootURL, allowMissing: false)
-      } ?? record.rootURL
+    let mainWorktreeURL = try record.checkedMainWorktreeURL(for: resource)
     let commonDirectory = mainWorktreeURL.appending(path: ".git")
     try PathSafety.directory(commonDirectory)
     let gitDirectory: URL
@@ -60,10 +57,7 @@ extension WorkspaceService {
   public func workingState(_ context: ResourceReadContext, visibility: GitChangeVisibility = .all)
     async throws -> GitWorkingState
   {
-    try store.checkBoundary(context.workspace.rootURL)
-    guard context.isValid(in: context.workspace) else {
-      throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
-    }
+    try validateReadContext(context)
     let start = ContinuousClock.now
     defer { git.runner.diagnostics?.record("status", duration: start.duration(to: .now)) }
     return try await inspectionService().git.workingState(at: context.path, visibility: visibility)
@@ -72,13 +66,17 @@ extension WorkspaceService {
   public func summary(_ context: ResourceReadContext, workingState: GitWorkingState) async throws
     -> GitSummary
   {
+    try validateReadContext(context)
+    let start = ContinuousClock.now
+    defer { git.runner.diagnostics?.record("summary", duration: start.duration(to: .now)) }
+    return try await inspectionService().git.summary(at: context.path, workingState: workingState)
+  }
+
+  func validateReadContext(_ context: ResourceReadContext) throws {
     try store.checkBoundary(context.workspace.rootURL)
     guard context.isValid(in: context.workspace) else {
       throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
     }
-    let start = ContinuousClock.now
-    defer { git.runner.diagnostics?.record("summary", duration: start.duration(to: .now)) }
-    return try await inspectionService().git.summary(at: context.path, workingState: workingState)
   }
 
   func localSnapshot(

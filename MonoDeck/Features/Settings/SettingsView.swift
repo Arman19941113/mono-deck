@@ -12,13 +12,11 @@ struct SettingsView: View {
   @State private var closingAfterWorkspaceChange = false
   @State private var choosingAgain = false
   @State private var pendingLanguage: AppLanguage?
-  private var presentingOperation: Bool {
-    openingWorkspaceURL != nil
-      || (model.presentation.resultHost == .settings
-        && (model.presentation.result != nil || (model.busy && !model.openingWorkspace)))
-  }
 
   var body: some View {
+    let operationSheet = Self.operationSheetPresentation(
+      for: model, openingWorkspaceURL: $openingWorkspaceURL)
+    let presentingOperation = operationSheet.wrappedValue
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         VStack(alignment: .leading, spacing: 12) {
@@ -46,9 +44,7 @@ struct SettingsView: View {
               } message: { _ in
                 Text(model.text.string(.uiRestartMonoDeckApplyLanguageChange))
               }
-              .disabled(
-                model.presentation.quitPending || model.updates.installing
-                  || model.updates.restartPending || model.relaunch.restartPending)
+              .disabled(!model.canChangeLanguage)
           }.padding(.horizontal, 16).frame(height: 60).formPlate()
         }
         GlobalShortcutSettingsView(model: model.globalShortcut)
@@ -125,7 +121,7 @@ struct SettingsView: View {
         Text(model.presentation.message ?? "")
       }
       .sheet(
-        isPresented: operationSheetPresentation,
+        isPresented: operationSheet,
         onDismiss: {
           if closingAfterWorkspaceChange {
             closingAfterWorkspaceChange = false
@@ -152,10 +148,18 @@ struct SettingsView: View {
         }
       })
   }
-  var operationSheetPresentation: Binding<Bool> {
+  static func operationSheetPresentation(
+    for model: AppModel, openingWorkspaceURL: Binding<URL?>
+  ) -> Binding<Bool> {
     Binding(
-      get: { presentingOperation },
-      set: { if !$0 && openingWorkspaceURL == nil { model.presentation.dismissResult() } })
+      get: {
+        openingWorkspaceURL.wrappedValue != nil
+          || (model.presentation.resultHost == .settings
+            && (model.presentation.result != nil || (model.busy && !model.openingWorkspace)))
+      },
+      set: {
+        if !$0 && openingWorkspaceURL.wrappedValue == nil { model.presentation.dismissResult() }
+      })
   }
   @ViewBuilder var operationSheetContents: some View {
     if let url = openingWorkspaceURL {

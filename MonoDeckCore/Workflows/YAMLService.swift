@@ -45,33 +45,33 @@ extension WorkspaceService {
         grouping: Set(urls), by: { try RepositoryIdentity($0).id.lowercased() })
       _ = try store.load(root)
       var seen = Set<String>()
+      var counts = (added: 0, skipped: 0, failed: 0)
       var stopped = false
       for (index, url) in urls.enumerated() {
         let repo = Repository(url: url)
-        var item = ItemResult(.repository(repo.id))
+        let repositoryID = repo.id
+        let resource = Resource.repository(repositoryID)
+        var item: ItemResult
         if stopped || Task.isCancelled {
-          item = .notProcessed(item.resource)
+          item = .notProcessed(resource)
           stopped = true
         } else if !seen.insert(url).inserted {
-          item.status = .skipped
-          item.reasonCode = "duplicate-url"
-          item.message = "Duplicate URL."
-          item.userMessage = .duplicateURL
-        } else if identities[repo.id.lowercased()]!.count > 1 {
-          item.status = .failed
-          item.reasonCode = "repository-conflict"
-          item.message = "Different URLs derive the same repository ID: \(repo.id)"
-          item.userMessage = .repositoryIDCollision(repo.id)
+          item = .init(
+            resource, status: .skipped, error: MonoDeckError("duplicate-url", .duplicateURL))
+        } else if identities[repositoryID.lowercased()]!.count > 1 {
+          item = .init(
+            resource, status: .failed,
+            error: MonoDeckError("repository-conflict", .repositoryIDCollision(repositoryID)))
         } else {
-          progress(.init(repo.id, .importingRepositories, completed: index, total: urls.count))
-          let counts = importCounts(result.items)
-          let report: ProgressHandler = { value in
+          progress(.init(repositoryID, .importingRepositories, completed: index, total: urls.count))
+          let report: ProgressHandler = { [counts] value in
             progress(
               .init(
                 value.target, value.phase, completed: index, total: urls.count,
                 cancellable: value.cancellable, snapshot: value.snapshot, counts: counts))
           }
           do { item = try await add(repo, at: root, staging: &staging, progress: report) } catch {
+            item = ItemResult(resource)
             fail(&item, error)
             stopped = true
           }
@@ -88,12 +88,17 @@ extension WorkspaceService {
           }
         }
         result.items.append(item)
-        if item.reasonCode != "not-processed" {
-          progress(
-            .init(
-              repo.id, .importingRepositories, completed: index + 1, total: urls.count,
-              counts: importCounts(result.items)))
+        guard item.reasonCode != "not-processed" else { continue }
+        // Registration can succeed even when the subsequent workspace commit fails.
+        if item.data?["disposition"] == "added" { counts.added += 1 }
+        if item.reasonCode == "already-exists" || item.reasonCode == "duplicate-url" {
+          counts.skipped += 1
         }
+        if item.status == .failed { counts.failed += 1 }
+        progress(
+          .init(
+            repositoryID, .importingRepositories, completed: index + 1, total: urls.count,
+            counts: counts))
       }
       result.summarize(
         cancelled: result.items.contains {
@@ -117,13 +122,6 @@ extension WorkspaceService {
           || result.items.contains { $0.status == .cancelled || $0.reasonCode == "not-processed" })
     }
     return result
-  }
-  private func importCounts(_ items: [ItemResult]) -> (added: Int, skipped: Int, failed: Int) {
-    (
-      items.filter { $0.data?["disposition"] == "added" }.count,
-      items.filter { ["already-exists", "duplicate-url"].contains($0.reasonCode ?? "") }.count,
-      items.filter { $0.status == .failed }.count
-    )
   }
   public static func repositoryURLs(in text: String) throws -> [String] {
     guard let node = try Yams.compose(yaml: text) else { return [] }
@@ -265,14 +263,9 @@ extension WorkspaceService {
   }
 
   private func validateWorkspaceImportBranch(at root: URL) async throws {
-    let prefix = "refs/remotes/origin/"
-    let ref = try await git.run(
-      ["symbolic-ref", "--quiet", "\(prefix)HEAD"], at: root, allowFailure: true)
-    guard ref.status == 0, ref.text.hasPrefix(prefix), try await git.oid(ref.text, at: root) != nil
-    else { return }
-    let branch = String(ref.text.dropFirst(prefix.count))
-    guard try await git.checkedOutLocalBranchRef(at: root) == "refs/heads/\(branch)" else {
-      throw MonoDeckError("workspace-branch-mismatch", .workspaceImportRequiresBranch(branch))
+    guard let branch = try await git.localOriginHEAD(at: root)?.branch else { return }
+    guard try await git.checkedOutLocalBranchRef(at: root) == branch.ref else {
+      throw MonoDeckError("workspace-branch-mismatch", .workspaceImportRequiresBranch(branch.name))
     }
   }
 
@@ -336,20 +329,20 @@ extension WorkspaceService {
       }
       if !item.effects.isEmpty || item.status != .success { result.items.append(item) }
     }
-    for name in desired.groups.keys.sorted() {
-      let group = desired.groups[name]!
-      if record.groups[name] != nil {
-        result.items.append(workspaceImportSkip(.group(name)))
+    for (groupName, group) in desired.groupsSortedByName {
+      if record.groups[groupName] != nil {
+        result.items.append(workspaceImportSkip(.group(groupName)))
       } else if stopped || Task.isCancelled
         || !blockedRepositories.isDisjoint(with: group.repositoryIDs)
       {
-        result.items.append(.notProcessed(.group(name)))
+        result.items.append(.notProcessed(.group(groupName)))
         result.items += group.repositoryIDs.map {
-          .notProcessed(.member(groupName: name, repositoryID: $0))
+          .notProcessed(.member(groupName: groupName, repositoryID: $0))
         }
       } else {
         let items = await createImportedGroup(
-          name, branchName: group.branchName, repositoryIDs: group.repositoryIDs, record: &record,
+          groupName, branchName: group.branchName, repositoryIDs: group.repositoryIDs,
+          record: &record,
           progress: progress)
         result.items += items
         stopped = items.contains { $0.status == .failed || $0.status == .cancelled }
@@ -394,8 +387,9 @@ extension WorkspaceService {
   private func pendingWorkspaceImportItems(
     _ desired: WorkspaceRecord, known: [Resource: ItemResult]
   ) -> [ItemResult] {
-    resources(desired).compactMap { resource in
-      if case .member(let group, _) = resource, known[.group(group)]?.reasonCode == "already-exists"
+    desired.registeredResources.compactMap { resource in
+      if case .member(let groupName, _) = resource,
+        known[.group(groupName)]?.reasonCode == "already-exists"
       {
         return nil
       }

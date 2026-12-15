@@ -9,34 +9,35 @@ final class SetupModel {
   private var checkedWorkspace: String?
   private var selectionWorkspace: String?
   var isPreparedForCurrentWorkspace: Bool {
-    initialCheckCompleted && checkedWorkspace == model.defaults.string(forKey: "workspace")
+    initialCheckCompleted && checkedWorkspace == model.defaults.savedWorkspacePath
   }
   var canSelectWorkspace: Bool {
     (!working || cliActivity == .checking) && !settingUp && model.canChangeWorkspace
   }
   var canContinueSetup: Bool {
     canSelectWorkspace && cliReady && cliActivity == nil && !working && selectedWorkspace != nil
-      && selectionWorkspace == model.defaults.string(forKey: "workspace")
+      && selectionWorkspace == model.defaults.savedWorkspacePath
   }
-  private(set) var cliReady = false
+  private var cliInstallation: CLIInstallation?
+  var cliReady: Bool { cliInstallation?.available == true }
+  var cliMessage: String { cliInstallation?.message ?? "" }
+  var cliUserMessage: UserMessage? { cliInstallation?.userMessage }
   private(set) var cliPreviouslyInstalled = false
-  private(set) var cliMessage = ""
-  private(set) var cliUserMessage: UserMessage?
   private(set) var selectedWorkspace: URL?
   private(set) var working = false
   private(set) var cliActivity: CLIActivity? = .checking
   private(set) var settingUp = false
   private(set) var error: String?
   private(set) var errorDetails: String?
-  private(set) var skillConflict = false
+  private(set) var workflowSkillUnavailable = false
 
   init(model: AppModel) {
     self.model = model
-    selectionWorkspace = model.defaults.string(forKey: "workspace")
+    selectionWorkspace = model.defaults.savedWorkspacePath
     cliPreviouslyInstalled =
       model.hasSavedWorkspace || PathSafety.exists(model.installer.commandLink)
     if let check = model.startupCLIInstallation {
-      applyCLIInstallation(check)
+      cliInstallation = check
       cliActivity = nil
     }
   }
@@ -50,12 +51,10 @@ final class SetupModel {
       working = false
     }
     while !Task.isCancelled {
-      let workspace = model.defaults.string(forKey: "workspace")
+      let workspace = model.defaults.savedWorkspacePath
       synchronizeSelection()
       cliActivity = .checking
-      cliReady = false
-      cliMessage = ""
-      cliUserMessage = nil
+      cliInstallation = nil
       let check: CLIInstallation
       if let startup = model.takeStartupCLIInstallation() {
         check = startup
@@ -63,10 +62,10 @@ final class SetupModel {
         check = await model.installer.checkCLI()
       }
       guard !Task.isCancelled, !model.presentation.quitPending else { return }
-      applyCLIInstallation(check)
+      cliInstallation = check
       cliPreviouslyInstalled =
         model.hasSavedWorkspace || PathSafety.exists(model.installer.commandLink)
-      guard workspace == model.defaults.string(forKey: "workspace") else { continue }
+      guard workspace == model.defaults.savedWorkspacePath else { continue }
       checkedWorkspace = workspace
       initialCheckCompleted = true
       return
@@ -81,9 +80,7 @@ final class SetupModel {
     else { return }
     working = true
     cliActivity = .installing
-    cliReady = false
-    cliMessage = ""
-    cliUserMessage = nil
+    cliInstallation = nil
     model.runSetupOperation { [self] in
       var outcome = OperationResult(command: "cli.install", workspace: nil)
       defer {
@@ -94,17 +91,16 @@ final class SetupModel {
       }
       do {
         let check = try await model.installer.installCLI()
-        applyCLIInstallation(check)
+        cliInstallation = check
         outcome.status = check.available ? .success : .failed
         outcome.message = check.message
         outcome.userMessage = check.userMessage
         cliActivity = nil
         if check.available { synchronizeSelection() }
       } catch {
-        let failure = MonoDeckError.wrap(error)
-        cliReady = false
-        cliMessage = Git.sanitize(failure.message)
-        cliUserMessage = failure.userMessage
+        var failure = CLIInstallation.unavailable(error)
+        failure.message = Git.sanitize(failure.message)
+        cliInstallation = failure
         outcome.status = Task.isCancelled ? .cancelled : .failed
         outcome.message = error.localizedDescription
         outcome.userMessage = failure.userMessage
@@ -142,13 +138,8 @@ final class SetupModel {
     error = nil
     errorDetails = nil
     model.runSetupOperation { [self] in
-      let skill =
-        skillConflict
-        ? nil
-        : Bundle.main.url(
-          forResource: "SKILL", withExtension: "md", subdirectory: "mono-deck-workflow")
-      let opened = await model.service.openWorkspaceWithRecord(
-        root, skill: skill, installer: model.installer, recoverUnregisteredResources: true)
+      let opened = await model.workspace.openWorkspace(
+        root, recoverUnregisteredResources: true, installWorkflowSkill: !workflowSkillUnavailable)
       var outcome = opened.result
       defer {
         settingUp = false
@@ -156,30 +147,23 @@ final class SetupModel {
       }
       if outcome.status != .success {
         let text = model.presentation.text
-        error =
-          (outcome.message.map { _ in text.message(outcome) }.map { [$0] } ?? []).joined(
-            separator: "\n")
-          + outcome.items.map {
-            text.message($0) + "\n"
-              + text.effectSummaries($0, workspace: outcome.workspace).joined(separator: "\n")
-          }.joined(separator: "\n")
-        errorDetails = Git.sanitize(
-          ([outcome.message].compactMap { $0 } + outcome.items.compactMap(\.message)).joined(
-            separator: "\n"))
+        var messages = [text.message(outcome)]
+        for item in outcome.items {
+          messages.append(text.message(item))
+          messages += text.effectSummaries(item, workspace: outcome.workspace)
+        }
+        error = messages.filter { !$0.isEmpty }.joined(separator: "\n")
+        errorDetails = text.resultDiagnostics(outcome)
         return outcome
       }
       if Task.isCancelled {
         outcome.status = .cancelled
         return outcome
       }
-      if !skillConflict {
-        if let error = opened.skillError
-          ?? (skill == nil ? MonoDeckError("skill-unavailable", .bundledSkillIsUnavailable) : nil)
-        {
-          presentError(error)
-          skillConflict = true
-          return outcome
-        }
+      if let error = opened.skillError {
+        presentError(error)
+        workflowSkillUnavailable = true
+        return outcome
       }
       guard !model.presentation.quitPending else { return outcome }
       do {
@@ -197,7 +181,7 @@ final class SetupModel {
   }
 
   private func synchronizeSelection() {
-    let workspace = model.defaults.string(forKey: "workspace")
+    let workspace = model.defaults.savedWorkspacePath
     if selectionWorkspace != workspace {
       selectionWorkspace = workspace
       selectedWorkspace = nil
@@ -210,13 +194,7 @@ final class SetupModel {
   private func clearWorkspaceError() {
     error = nil
     errorDetails = nil
-    skillConflict = false
-  }
-
-  private func applyCLIInstallation(_ check: CLIInstallation) {
-    cliReady = check.available
-    cliMessage = check.message
-    cliUserMessage = check.userMessage
+    workflowSkillUnavailable = false
   }
 
   private func presentError(_ failure: Error) {

@@ -10,10 +10,10 @@ struct ManagementView: View {
   let sheet: ManagementSheet
   @State private var url = ""
   @State private var displayName = ""
-  @State private var group = ""
+  @State private var groupName = ""
   @State private var branchName = ""
-  @State var selected = Set<String>()
-  @State var repositoryFilter = ""
+  @State private var selectedRepositoryIDs = Set<String>()
+  @State private var repositoryFilter = ""
   @State private var repositoryFilterFocused = false
   @State private var fieldError: String?
   @FocusState private var focused: Bool
@@ -25,14 +25,19 @@ struct ManagementView: View {
         OperationProgressView(
           operations: operations, operationPresentation: presentation,
           title: progressTitle(deletion: deletion),
-          context: progress.importFileName ?? (group.isEmpty ? nil : "worktrees/\(group)"),
+          context: progress.importFileName ?? (groupName.isEmpty ? nil : "worktrees/\(groupName)"),
           keepsCompletedItems: sheet != .add || progress.importFileName != nil,
           presentation: progress)
       } else {
         VStack(alignment: .leading, spacing: 0) {
           VStack(alignment: .leading, spacing: 6) {
             dialogTitle(deletion: deletion)
-            if sheet == .importRepositories {
+            if let deletion {
+              ForEach(deletion.consequences, id: \.key) { consequence in
+                Text(presentation.text.string(consequence))
+                  .font(DialogTypography.body).fixedSize(horizontal: false, vertical: true)
+              }
+            } else if sheet == .importRepositories {
               Text(presentation.text.string(.uiChooseRepositoriesCloneIntoWorkspace))
                 .font(DialogTypography.body).foregroundStyle(DesignStyle.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -73,10 +78,8 @@ struct ManagementView: View {
       focused = true
       if sheet != .delete { management.formError = nil }
       if sheet == .edit, let name = workspace.selection?.groupName {
-        group = name
-        selected = Set(
-          management.pendingEdit?.0 == name
-            ? management.pendingEdit!.1 : workspace.record?.groups[name]?.repositoryIDs ?? [])
+        groupName = name
+        selectedRepositoryIDs = management.editingRepositoryIDs(for: name)
       }
     }
   }
@@ -117,19 +120,22 @@ struct ManagementView: View {
   }
 
   private var groupForm: some View {
-    let repositories = filteredRepositories
-    let reservedRowCount = min(formRepositories.count, 7)
+    let all = formRepositories
+    let query = repositoryFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+    let repositories =
+      query.isEmpty ? all : all.filter { $0.displayName.localizedStandardContains(query) }
+    let reservedRowCount = min(all.count, 7)
     return VStack(alignment: .leading, spacing: 12) {
       VStack(spacing: 0) {
         HStack(spacing: 16) {
           Text(presentation.text.string(.uiGroupName)).fixedSize()
           if sheet == .edit {
-            Text(group).frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
+            Text(groupName).frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
               .foregroundStyle(DesignStyle.secondary)
           } else {
-            TextField(String("feature-name"), text: $group).focused($focused)
+            TextField(String("feature-name"), text: $groupName).focused($focused)
               .accessibilityIdentifier("groupName")
-              .accessibilityLabel(presentation.text.string(.uiGroupName)).onChange(of: group) {
+              .accessibilityLabel(presentation.text.string(.uiGroupName)).onChange(of: groupName) {
                 fieldError = nil
                 management.formError = nil
               }
@@ -143,11 +149,11 @@ struct ManagementView: View {
         HStack(spacing: 16) {
           Text(presentation.text.string(.uiBranchName)).fixedSize()
           if sheet == .edit {
-            Text(workspace.record?.groups[group]?.branchName ?? "").frame(
+            Text(workspace.record?.groups[groupName]?.branchName ?? "").frame(
               maxWidth: .infinity, alignment: .trailing
             ).textSelection(.enabled).foregroundStyle(DesignStyle.secondary)
           } else {
-            TextField(presentation.text.string(.uiOptional), text: $branchName)
+            TextField(presentation.text.string(.uiDefaultGroupBranchName), text: $branchName)
               .multilineTextAlignment(.trailing)
               .accessibilityIdentifier("branchName").accessibilityLabel(
                 presentation.text.string(.uiBranchName)
@@ -179,24 +185,31 @@ struct ManagementView: View {
         }
         ScrollView {
           VStack(spacing: 0) {
-            ForEach(repositories) { repo in
+            ForEach(repositories) { repository in
               Toggle(
                 isOn: Binding(
-                  get: { selected.contains(repo.id) },
-                  set: { if $0 { selected.insert(repo.id) } else { selected.remove(repo.id) } })
+                  get: { selectedRepositoryIDs.contains(repository.id) },
+                  set: { isSelected in
+                    if isSelected {
+                      selectedRepositoryIDs.insert(repository.id)
+                    } else {
+                      selectedRepositoryIDs.remove(repository.id)
+                    }
+                  })
               ) {
                 HStack {
-                  Text(repo.displayName).padding(.leading, 2)
+                  Text(repository.displayName).padding(.leading, 2)
                   Spacer(minLength: 8)
                   if sheet == .edit {
-                    WorkingTreeStatus(text: presentation.text, status: memberStatus(repo.id))
+                    WorkingTreeStatus(text: presentation.text, status: memberStatus(repository.id))
                       .frame(width: 96, alignment: .leading)
                   }
                 }.frame(maxWidth: .infinity, minHeight: 28).contentShape(Rectangle())
-              }.toggleStyle(.checkbox).accessibilityIdentifier("repository-\(repo.id)")
+              }.toggleStyle(.checkbox).accessibilityIdentifier("repository-\(repository.id)")
                 .padding(.horizontal, 16).frame(height: 28).contentShape(Rectangle())
                 .overlay(alignment: .bottom) {
-                  if repo.id != repositories.last?.id || repositories.count < reservedRowCount {
+                  if repository.id != repositories.last?.id || repositories.count < reservedRowCount
+                  {
                     Divider().opacity(0.3)
                   }
                 }
@@ -217,20 +230,14 @@ struct ManagementView: View {
     }
   }
 
-  var filteredRepositories: [Repository] {
-    let query = repositoryFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-    return formRepositories.filter {
-      query.isEmpty || $0.displayName.localizedStandardContains(query)
-    }
-  }
-
   private var formRepositories: [Repository] {
     sheet == .create ? management.creationRepositories : workspace.sortedRepositories
   }
 
-  var selectedRepositoryIDs: [String] {
-    let ordered = formRepositories.filter { selected.contains($0.id) }.map(\.id)
-    return sheet == .create ? ordered + selected.subtracting(ordered).sorted() : ordered
+  private var orderedRepositoryIDs: [String] {
+    let ordered = formRepositories.filter { selectedRepositoryIDs.contains($0.id) }.map(\.id)
+    return sheet == .create
+      ? ordered + selectedRepositoryIDs.subtracting(ordered).sorted() : ordered
   }
 
   @ViewBuilder private func deletionForm(_ deletion: DeletionPresentation) -> some View {
@@ -372,23 +379,22 @@ struct ManagementView: View {
     switch sheet {
     case .add: url.isEmpty
     case .importRepositories: !management.canConfirmRepositoryImport
-    case .create: group.isEmpty || selected.isEmpty
-    case .edit: selected == Set(workspace.record?.groups[group]?.repositoryIDs ?? [])
+    case .create: groupName.isEmpty || selectedRepositoryIDs.isEmpty
+    case .edit:
+      selectedRepositoryIDs == Set(workspace.record?.groups[groupName]?.repositoryIDs ?? [])
     case .delete: !management.canConfirmDelete
     }
   }
-  private func memberStatus(_ repo: String) -> WorkingTreeStatus.State {
-    guard workspace.record?.groups[group]?.repositoryIDs.contains(repo) == true else {
-      return .unset
-    }
-    let state = workspace.state(for: .member(groupName: group, repositoryID: repo))
+  private func memberStatus(_ repositoryID: String) -> WorkingTreeStatus.State {
+    let member = Resource.member(groupName: groupName, repositoryID: repositoryID)
+    guard workspace.record?.contains(member) == true else { return .unset }
+    let state = workspace.state(for: member)
     if state?.available != true { return .unavailable }
     return state?.dirty == true ? .dirty : .clean
   }
   private func submit() {
     fieldError = nil
     management.formError = nil
-    let members = selectedRepositoryIDs
     switch sheet {
     case .add:
       do {
@@ -398,11 +404,12 @@ struct ManagementView: View {
     case .importRepositories: management.confirmRepositoryImport()
     case .create:
       do {
-        try PathSafety.groupName(group)
+        try PathSafety.groupName(groupName)
         management.create(
-          group, branchName: branchName.isEmpty ? nil : branchName, members: members)
+          groupName, branchName: branchName.isEmpty ? nil : branchName,
+          members: orderedRepositoryIDs)
       } catch { fieldError = presentation.text.message(error) }
-    case .edit: management.edit(group, members: members)
+    case .edit: management.edit(groupName, members: orderedRepositoryIDs)
     case .delete: management.confirmDelete()
     }
   }

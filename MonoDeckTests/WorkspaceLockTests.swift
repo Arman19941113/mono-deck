@@ -88,7 +88,7 @@ struct WorkspaceLockTests {
   }
 }
 
-private actor LockAcquisitionRetryGate {
+actor LockAcquisitionRetryGate {
   private var started = false
   private var released = false
 

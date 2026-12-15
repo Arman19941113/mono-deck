@@ -101,6 +101,29 @@ struct CoreModelTests {
     }
   }
 
+  @Test func registeredResourcesPreserveOrderAndScopeMembershipToEachGroup() {
+    var record = WorkspaceRecord(root: "/tmp/workspace")
+    record.repositories = [
+      .init(url: "https://example.test/web.git"), .init(url: "https://example.test/api.git"),
+    ]
+    record.groups = [
+      "feature": .init(branchName: "feature/login", repositoryIDs: ["web", "api"]),
+      "empty": .init(branchName: "empty", repositoryIDs: []),
+    ]
+    let expected: [Resource] = [
+      .repository("web"), .repository("api"), .group("empty"), .group("feature"),
+      .member(groupName: "feature", repositoryID: "web"),
+      .member(groupName: "feature", repositoryID: "api"),
+    ]
+    #expect(record.registeredResources == expected)
+    #expect(expected.allSatisfy(record.contains))
+    #expect(!record.contains(.member(groupName: "empty", repositoryID: "web")))
+    #expect(!record.contains(.group("feature/login")))
+    #expect(!record.contains(.repository("Web")))
+    #expect(!record.contains(.workspace()))
+    #expect(!record.contains(.cli(path: "/tmp/mono-deck")))
+  }
+
   @Test func resourceEncodingUsesCanonicalIdentityFields() throws {
     let cases: [(Resource, String)] = [
       (.workspace(), #"{"kind":"workspace","path":"."}"#),

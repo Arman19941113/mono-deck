@@ -5,13 +5,13 @@ struct UpdateResultsView: View {
   let text: InterfaceText
   let items: [ItemResult]
   let workspace: String?
-  let command: String
-  private var isWorktreeUpdate: Bool { command != "repo.update" }
+  let command: BranchUpdateCommand
 
   var body: some View {
     DialogResourceTable(
       rows: displayRows(),
-      targetHeading: text.string(isWorktreeUpdate ? .uiWorktreeUpdateTarget : .uiRepository),
+      targetHeading: text.string(
+        command.targetsWorktrees ? .uiWorktreeUpdateTarget : .uiRepository),
       statusHeading: text.string(.uiResult),
       statusWidth: items.contains { $0.reasonCode == "rebase-conflict" } ? 226 : 156
     ) { row in
@@ -40,7 +40,7 @@ struct UpdateResultsView: View {
       })
     var rows: [Row] = []
     for item in items {
-      if isWorktreeUpdate, case .member(let groupName, _) = item.resource,
+      if command.targetsWorktrees, case .member(let groupName, _) = item.resource,
         shownGroups.insert(groupName).inserted
       {
         rows.append(Row(resource: .group(groupName), item: nil))
@@ -61,19 +61,23 @@ private struct UpdateResultButton: View {
   var text: InterfaceText
   var item: ItemResult
   var fullPath: String
-  var command: String
+  var command: BranchUpdateCommand
   @State private var showingDetails = false
 
   var body: some View {
-    let status = UpdateResultStatus(item)
+    let icon: (symbol: String, color: Color) =
+      switch item.status {
+      case .failed: ("exclamationmark.circle", .red)
+      case .skipped: ("info.circle", .secondary)
+      case .cancelled: ("stop.circle", .secondary)
+      default: ("checkmark.circle", .green)
+      }
     return Button {
       showingDetails.toggle()
     } label: {
-      InlineStatusLabel(
-        title: text.resultStatus(item), symbol: status.symbolName, iconColor: status.iconColor
-      )
-      .padding(.horizontal, 6).frame(minHeight: 26)
-      .contentShape(Rectangle())
+      InlineStatusLabel(title: text.resultStatus(item), symbol: icon.symbol, iconColor: icon.color)
+        .padding(.horizontal, 6).frame(minHeight: 26)
+        .contentShape(Rectangle())
     }
     .buttonStyle(
       HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 6), hoverForeground: .primary)
@@ -93,18 +97,19 @@ private struct UpdateResultButton: View {
 
   private var branchDetails: String? {
     let branch: String
-    if command == "repo.update" {
+    if command.targetsWorktrees {
+      branch = item.data?["branch"] ?? "—"
+    } else {
       guard item.data?["branch"] != nil || item.data?["base"] != nil else { return nil }
       branch = item.data?["current-branch"] ?? "—"
-    } else {
-      branch = item.data?["branch"] ?? "—"
     }
     let base = item.data?["base"] ?? "—"
-    let source = text.string(command == "worktree.pull" ? .uiRemoteBranch : .uiRemoteDefaultBranch)
+    let source = text.string(
+      command == .followRemoteBranch ? .uiRemoteBranch : .uiRemoteDefaultBranch)
     let transition = item.data?["previous-base"].map { "\($0) → \(base)" } ?? base
     return "\(text.string(.uiHeadBranch)) \(branch)\n\(source) \(transition)"
   }
-  private var updateID: String { command.replacingOccurrences(of: ".", with: "-") }
+  private var updateID: String { command.rawValue.replacingOccurrences(of: ".", with: "-") }
 }
 
 struct UpdateResultPopover: View {
@@ -150,9 +155,8 @@ struct UpdateResultPopover: View {
           Text(verbatim: "HEAD: \(head)").font(DialogTypography.path)
         }
         if let workingTree = item.data?["working-tree"] {
-          Text(
-            text.string(
-              .uiWorkingTree2(text.statusText(workingTree == "clean" ? "Clean" : "Dirty"))))
+          let status = text.string(workingTree == "clean" ? .uiClean : .uiDirty)
+          Text(text.string(.uiWorkingTree2(status)))
         }
         if let diagnostic {
           Divider()
@@ -171,36 +175,5 @@ struct UpdateResultPopover: View {
     guard let raw = item.message else { return nil }
     let sanitized = Git.sanitize(raw)
     return sanitized.isEmpty || sanitized == message ? nil : sanitized
-  }
-}
-
-enum UpdateResultStatus: Equatable {
-  case updated, skipped, failed, cancelled
-
-  init(_ item: ItemResult) {
-    self =
-      switch item.status {
-      case .failed: .failed
-      case .skipped: .skipped
-      case .cancelled: .cancelled
-      default: .updated
-      }
-  }
-
-  var symbolName: String {
-    switch self {
-    case .updated: "checkmark.circle"
-    case .skipped: "info.circle"
-    case .failed: "exclamationmark.circle"
-    case .cancelled: "stop.circle"
-    }
-  }
-
-  var iconColor: Color {
-    switch self {
-    case .updated: .green
-    case .failed: .red
-    case .skipped, .cancelled: .secondary
-    }
   }
 }

@@ -28,7 +28,7 @@ public struct CommandRunner: Sendable {
     _ executable: String, _ arguments: [String], at directory: URL? = nil,
     timeout: TimeInterval = 60, cancellable: Bool = true, input: Data? = nil
   ) async throws -> CommandOutput {
-    let cancellation = CancellationFlag()
+    let cancellation = cancellable ? CancellationFlag() : nil
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         // Blocking process I/O must not occupy Swift's cooperative thread pool.
@@ -37,18 +37,18 @@ public struct CommandRunner: Sendable {
             with: Result {
               try execute(
                 executable, arguments, directory: directory, timeout: timeout,
-                cancellation: cancellation, cancellable: cancellable, input: input)
+                cancellation: cancellation, input: input)
             })
         }
       }
     } onCancel: {
-      if cancellable { cancellation.cancel() }
+      cancellation?.cancel()
     }
   }
 
   private func execute(
     _ executable: String, _ arguments: [String], directory: URL?, timeout: TimeInterval,
-    cancellation: CancellationFlag, cancellable: Bool, input: Data?
+    cancellation: CancellationFlag?, input: Data?
   ) throws -> CommandOutput {
     let started = ContinuousClock.now
     var stdout = Data()
@@ -58,7 +58,7 @@ public struct CommandRunner: Sendable {
         commandMetric(executable, arguments), duration: started.duration(to: .now),
         bytes: stdout.count + stderr.count)
     }
-    if cancellable && cancellation.cancelled {
+    if cancellation?.cancelled == true {
       throw MonoDeckError("cancelled", .operationCancelled)
     }
     var out: [Int32] = [0, 0]
@@ -147,8 +147,8 @@ public struct CommandRunner: Sendable {
     }
     for fd in [out[0], err[0], inputPipe[1]] where fd >= 0 { _ = fcntl(fd, F_SETFL, O_NONBLOCK) }
     var monitor = CommandEventMonitor(pid: pid, output: [out[0], err[0]], input: inputPipe[1])
-    cancellation.setMonitor(monitor)
-    defer { cancellation.setMonitor(nil) }
+    cancellation?.setMonitor(monitor)
+    defer { cancellation?.setMonitor(nil) }
     var inputOffset = 0
     var status: Int32 = 0
     let start = ContinuousClock.now
@@ -175,7 +175,7 @@ public struct CommandRunner: Sendable {
       }
       if termination == nil {
         if parentExited { break }
-        if cancellable && cancellation.cancelled {
+        if cancellation?.cancelled == true {
           failure = MonoDeckError("cancelled", .operationCancelled)
         } else if start.duration(to: .now) >= .seconds(timeout) {
           failure = MonoDeckError("network-timeout", .commandExceededSecondTimeLimit(Int(timeout)))
@@ -195,7 +195,7 @@ public struct CommandRunner: Sendable {
       }
       if termination == nil, let currentMonitor = monitor, !currentMonitor.exitReported {
         if !currentMonitor.wait(for: max(.zero, .seconds(timeout) - start.duration(to: .now))) {
-          cancellation.setMonitor(nil)
+          cancellation?.setMonitor(nil)
           monitor = nil
         }
       } else {

@@ -45,15 +45,15 @@ final class ManagementModel {
       if oldValue == .importRepositories && sheet != .importRepositories { repositoryImport = nil }
     }
   }
-  var deletion: [DeletionTarget] = []
-  var deletionLoading = false
+  private(set) var deletion: [DeletionTarget] = []
+  private(set) var deletionLoading = false
   private(set) var deletePreviewTask: Task<Void, Never>?
   private(set) var editPreviewTask: Task<Void, Never>?
-  var deleteRequest: DeleteRequest?
-  var pendingEdit: (String, [String])?
+  private(set) var deleteRequest: DeleteRequest?
+  private(set) var pendingEdit: (groupName: String, repositoryIDs: [String])?
   // The dismissed view must not depend on deletion authorization cleared by onDismiss.
   private var dismissedDeletion: DeletionPresentation?
-  private var operationGeneration = 0
+  private var lastMutationID: Int?
   private var deletePreviewGeneration = 0
   private var editPreviewGeneration = 0
   private var busy: Bool { operations.busy }
@@ -94,10 +94,13 @@ final class ManagementModel {
     deletion = []
   }
 
+  var canPresentMainDialog: Bool {
+    sheet == nil && presentation.result == nil && presentation.message == nil
+      && !presentation.mainSheetVisible
+  }
+
   func requestForm(_ action: ManagementFormAction) {
-    guard sheet == nil, presentation.result == nil, presentation.message == nil,
-      !presentation.mainSheetVisible
-    else { return }
+    guard canPresentMainDialog else { return }
     if openingFormAction == action, openingFormTask?.isCancelled == false { return }
     cancelOpeningForm()
     if let issue = session.managementIssue {
@@ -124,9 +127,7 @@ final class ManagementModel {
         try checkActionDirectory(root)
         try await service.git.checkRepository(root, main: true)
         try Task.checkCancellation()
-        guard session.contextID == contextID, sheet == nil, presentation.result == nil,
-          presentation.message == nil, !presentation.mainSheetVisible
-        else { return }
+        guard session.contextID == contextID, canPresentMainDialog else { return }
         if let issue = session.managementIssue { throw issue }
         if action == .createGroup, record.repositories.isEmpty {
           throw WorkspaceActionIssue.noRepositories
@@ -147,9 +148,7 @@ final class ManagementModel {
   func cancelOpeningForm() { openingFormTask?.cancel() }
 
   var creationRepositories: [Repository] {
-    (formSession?.record.repositories ?? session.sortedRepositories).sorted {
-      $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
-    }
+    formSession?.record.sortedRepositories ?? session.sortedRepositories
   }
 
   private func presentEntryError(_ error: Error, title: LocalizedStringResource, contextID: UUID) {
@@ -168,7 +167,8 @@ final class ManagementModel {
   func run(
     _ body: @escaping @Sendable (WorkspaceService, URL, ProgressHandler) async -> OperationResult,
     select: Resource? = nil,
-    members: [String]? = nil, initialPhase: OperationPhase? = nil,
+    repositorySelection: (ids: [String], expected: [Repository])? = nil,
+    initialPhase: OperationPhase? = nil,
     deletionTargets: [DeletionTarget] = []
   ) {
     let form = sheet == .add || sheet == .create || sheet == .importRepositories ? formSession : nil
@@ -182,22 +182,18 @@ final class ManagementModel {
       }
     }
     guard let root = session.record?.rootURL, session.canManage else { return }
-    let previousEdit = editPreviewTask
-    cancelEditPreview()
-    cancelDeletePreview()
+    let previews = cancelPreviews()
     progressPresentation = sheet == nil ? nil : .init(importFileName: importFileName)
     guard let operationID = operations.begin(.management) else { return }
     if let initialPhase { operations.report(.init("", initialPhase), for: operationID) }
     formError = nil
     session.invalidateReads()
-    operationGeneration += 1
-    let operationToken = operationGeneration
+    lastMutationID = operationID
     let contextID = session.contextID
     let deleting = Set(deletionTargets.map(\.resource))
     let report: ProgressHandler = { [self] progress in
       Task { @MainActor in
-        guard self.operations.isCurrent(operationID), self.operations.kind != .workspace,
-          self.operationGeneration == operationToken, self.session.contextID == contextID
+        guard self.operations.isCurrent(operationID), self.session.contextID == contextID
         else { return }
         if [.updatingRepositories, .updatingWorktrees, .pullingWorktrees].contains(progress.phase),
           progress.completed < (self.operations.progress?.completed ?? 0)
@@ -209,14 +205,14 @@ final class ManagementModel {
         // Publish additions immediately; apply removals together in the final reload.
         if let snapshot = progress.snapshot, let workspace = self.session.record,
           workspace.root == snapshot.root,
-          Set(self.service.resources(workspace)).isSubset(of: Set(self.service.resources(snapshot)))
+          Set(workspace.registeredResources).isSubset(of: snapshot.registeredResources)
         {
           self.session.record = snapshot
         }
       }
     }
     let task = Task {
-      await previousEdit?.value
+      for preview in previews { await preview.value }
       await session.waitForReadCancellation()
       if let form {
         do {
@@ -225,10 +221,9 @@ final class ManagementModel {
           let actual = try await service.read(root)
           try Task.checkCancellation()
           try validateForm(form)
-          if let members {
-            let expected = form.record.repositories.filter { members.contains($0.id) }
+          if let repositorySelection {
             try service.validateRepositorySelection(
-              expected, repositoryIDs: members, record: actual)
+              repositorySelection.expected, repositoryIDs: repositorySelection.ids, record: actual)
           }
           if let issue = session.managementIssue(allowing: operationID) { throw issue }
         } catch {
@@ -279,19 +274,12 @@ final class ManagementModel {
       }
       let outcome = await body(service, root, report)
       guard operations.isCurrent(operationID) else { return }
-      let noChangesMessage: LocalizedStringResource? =
-        switch outcome.command {
-        case "repo.update": .uiRepositoriesNeedNoUpdate
-        case "worktree.update": .uiWorktreesNeedNoUpdate
-        case "worktree.pull": .uiRemoteBranchesNeedNoUpdate
-        default: nil
-        }
-      if noChangesMessage != nil, session.contextID != contextID {
+      let branchUpdate = outcome.branchUpdateCommand
+      if branchUpdate != nil, session.contextID != contextID {
         operations.finish(operationID)
         return
       }
-      let noEffects = outcome.items.allSatisfy { $0.effects.isEmpty }
-      if outcome.status == .failed, noEffects, endedTerminalPaths.isEmpty, sheet != nil,
+      if outcome.status == .failed, !outcome.hasEffects, endedTerminalPaths.isEmpty, sheet != nil,
         sheet != .delete,
         !presentation.quitPending
       {
@@ -299,9 +287,7 @@ final class ManagementModel {
           outcome.message == nil
           ? outcome.items.filter { $0.message != nil }.map(text.message).joined(separator: "\n")
           : text.message(outcome)
-        formErrorDetails = Git.sanitize(
-          ([outcome.message].compactMap { $0 } + outcome.items.compactMap(\.message)).joined(
-            separator: "\n"))
+        formErrorDetails = text.resultDiagnostics(outcome)
         progressPresentation = nil
         operations.finish(operationID)
         importFileName = nil
@@ -316,12 +302,12 @@ final class ManagementModel {
           ending: endedTerminalPaths, targets: deletionTargets, root: root)
       {
         presentation.presentInterruptedDeletion(outcome, interruption: interruption)
-      } else if let noChangesMessage {
-        presentation.presentUpdateResult(outcome, noChangesMessage: noChangesMessage)
+      } else if let branchUpdate {
+        presentation.presentUpdateResult(outcome, noChangesMessage: branchUpdate.noChangesMessage)
       } else if outcome.status == .success && !presentation.quitPending {
         presentation.result =
           outcome.hasWarnings || outcome.command == "workspace.configuration.import" ? outcome : nil
-      } else if outcome.status == .cancelled, noEffects, !presentation.quitPending {
+      } else if outcome.status == .cancelled, !outcome.hasEffects, !presentation.quitPending {
         presentation.result = nil
       } else {
         presentation.result = outcome
@@ -340,12 +326,10 @@ final class ManagementModel {
         await session.refreshRecord(
           refreshingSidebar: false,
           afterLoad: { [self] in
-            guard operationGeneration == operationToken, session.record?.rootURL == root,
+            guard lastMutationID == operationID, session.record?.rootURL == root,
               session.selection == selectionAtCompletion
             else { return }
-            if let select, let workspace = session.record,
-              service.resources(workspace).contains(select)
-            {
+            if let select, let workspace = session.record, workspace.contains(select) {
               session.selection = select
               if let group = select.groupName { session.expandedGroups.insert(group) }
             } else if let last = outcome.items.last(where: { $0.data?["disposition"] == "added" }),
@@ -371,57 +355,72 @@ final class ManagementModel {
           progress: progress)
       }, select: try? Resource.repository(RepositoryIdentity(url).id))
   }
-  func create(_ group: String, branchName: String? = nil, members: [String]) {
+  func create(_ groupName: String, branchName: String? = nil, members repositoryIDs: [String]) {
     guard let formSession, formSession.action == .createGroup, sheet == .create else {
       presentError(WorkspaceActionIssue.workspaceChanged)
       return
     }
-    let expected = formSession.record.repositories.filter { members.contains($0.id) }
+    let requested = Set(repositoryIDs)
+    let expected = formSession.record.repositories.filter { requested.contains($0.id) }
     run(
       { service, root, progress in
         await service.createGroup(
-          group, branchName: branchName, repositoryIDs: members, at: root,
+          groupName, branchName: branchName, repositoryIDs: repositoryIDs, at: root,
           expectedRepositories: expected, progress: progress)
-      }, select: .group(group), members: members)
+      }, select: .group(groupName), repositorySelection: (repositoryIDs, expected))
   }
-  func edit(_ group: String, members: [String]) {
+
+  func beginEditingGroup(_ groupName: String) {
+    session.selection = .group(groupName)
+    pendingEdit = nil
+    sheet = .edit
+  }
+
+  func editingRepositoryIDs(for groupName: String) -> Set<String> {
+    if let pendingEdit, pendingEdit.groupName == groupName { return Set(pendingEdit.repositoryIDs) }
+    return Set(session.record?.groups[groupName]?.repositoryIDs ?? [])
+  }
+
+  func edit(_ groupName: String, members repositoryIDs: [String]) {
     guard sheet == .edit, let root = session.record?.rootURL, session.canManage else { return }
-    let previous = editPreviewTask
-    cancelEditPreview()
-    let context = editPreviewGeneration
+    let previous = cancelEditPreview()
+    editPreviewGeneration += 1
+    let generation = editPreviewGeneration
     formError = nil
     editPreviewTask = Task {
+      var isCurrent: Bool {
+        !Task.isCancelled && editPreviewGeneration == generation && session.record?.rootURL == root
+          && sheet == .edit && !busy
+      }
       await previous?.value
-      guard !Task.isCancelled, editPreviewGeneration == context, session.record?.rootURL == root,
-        sheet == .edit, !busy
-      else { return }
-      let preview = await service.editGroupPreview(group, repositoryIDs: members, at: root)
-      guard !Task.isCancelled, editPreviewGeneration == context, session.record?.rootURL == root,
-        sheet == .edit, !busy
-      else { return }
-      editPreviewTask = nil
+      let preview =
+        isCurrent
+        ? await service.editGroupPreview(groupName, repositoryIDs: repositoryIDs, at: root)
+        : nil
+      // Changing sheets or starting the edit cancels any still-registered preview.
+      if editPreviewGeneration == generation { editPreviewTask = nil }
+      guard isCurrent, let preview else { return }
       if preview.status == .confirmationRequired {
         deletion = preview.plan?.deletions ?? []
         deleteRequest = nil
-        pendingEdit = (group, members)
+        pendingEdit = (groupName, repositoryIDs)
         sheet = .delete
       } else if preview.status == .failed {
         formError = text.message(preview)
         formErrorDetails = preview.message.map(Git.sanitize)
       } else {
         run({ service, root, progress in
-          await service.editGroup(group, repositoryIDs: members, at: root, progress: progress)
+          await service.editGroup(
+            groupName, repositoryIDs: repositoryIDs, at: root, progress: progress)
         })
       }
     }
   }
   func prepareDelete(_ request: DeleteRequest) {
     guard let root = session.record?.rootURL, session.canManage else { return }
-    let previousEdit = editPreviewTask
-    cancelEditPreview()
-    let previous = deletePreviewTask
-    cancelDeletePreview()
-    let context = deletePreviewGeneration
+    let previews = cancelPreviews()
+    deletePreviewGeneration += 1
+    let generation = deletePreviewGeneration
     deletion = []
     formError = nil
     deleteRequest = request
@@ -429,24 +428,20 @@ final class ManagementModel {
     sheet = .delete
     deletionLoading = true
     deletePreviewTask = Task {
-      await previousEdit?.value
-      await previous?.value
-      guard !Task.isCancelled, deletePreviewGeneration == context, session.record?.rootURL == root,
-        sheet == .delete, !busy
-      else { return }
+      defer {
+        if deletePreviewGeneration == generation { deletePreviewTask = nil }
+      }
+      for preview in previews { await preview.value }
+      guard isCurrentDeletePreview(generation, in: root) else { return }
       let preview = await Result(catching: {
         try await service.previewDelete(request, at: root) { [self] target in
           await MainActor.run {
-            guard !Task.isCancelled, deletePreviewGeneration == context,
-              session.record?.rootURL == root, sheet == .delete, !busy
-            else { return }
+            guard isCurrentDeletePreview(generation, in: root) else { return }
             deletion.append(target)
           }
         }
       })
-      guard !Task.isCancelled, deletePreviewGeneration == context, session.record?.rootURL == root,
-        sheet == .delete, !busy
-      else { return }
+      guard isCurrentDeletePreview(generation, in: root) else { return }
       switch preview {
       case .success(let targets): deletion = targets
       case .failure(let error):
@@ -454,11 +449,17 @@ final class ManagementModel {
         presentError(error)
       }
       deletionLoading = false
-      deletePreviewTask = nil
     }
   }
+
+  private func isCurrentDeletePreview(_ generation: Int, in root: URL) -> Bool {
+    !Task.isCancelled && deletePreviewGeneration == generation && session.record?.rootURL == root
+      && sheet == .delete && !busy
+  }
+
+  private var hasCompleteDeletionPreview: Bool { !deletionLoading && !deletion.isEmpty }
   var deletionResources: [Resource] {
-    if let workspace = session.record, let deleteRequest,
+    if !hasCompleteDeletionPreview, let workspace = session.record, let deleteRequest,
       let resources = try? service.deleteResources(deleteRequest, record: workspace)
     {
       return resources
@@ -469,13 +470,14 @@ final class ManagementModel {
     dismissedDeletion
       ?? .init(
         request: deleteRequest, editingGroup: pendingEdit != nil, targets: deletion,
-        resources: deletionResources, terminalPaths: deletionTerminalPaths)
+        resources: deletionResources, previewComplete: hasCompleteDeletionPreview,
+        terminalPaths: deletionTerminalPaths)
   }
   private var deletionTerminalPaths: [String] {
     guard let root = session.record?.rootURL else { return [] }
     return terminal.activePaths(in: root, resources: Set(deletion.map(\.resource)))
   }
-  var canConfirmDelete: Bool { sheet == .delete && !busy && !deletionLoading && !deletion.isEmpty }
+  var canConfirmDelete: Bool { sheet == .delete && !busy && hasCompleteDeletionPreview }
   func confirmDelete() {
     guard canConfirmDelete else { return }
     let authorization = deletion
@@ -483,7 +485,8 @@ final class ManagementModel {
       run(
         { service, root, progress in
           await service.editGroup(
-            edit.0, repositoryIDs: edit.1, at: root, authorization: authorization,
+            edit.groupName, repositoryIDs: edit.repositoryIDs, at: root,
+            authorization: authorization,
             progress: progress)
         }, deletionTargets: authorization)
     } else if let request = deleteRequest {
@@ -596,53 +599,32 @@ final class ManagementModel {
       await service.importWorkspaceYAML(text, at: root, progress: progress)
     }
   }
-  func updateRepositories() {
-    guard
-      canStartUpdate(
-        title: .uiUpdateRepositories, hasTargets: !session.sidebarStructure.repositories.isEmpty,
-        emptyMessage: .uiNoRepositoriesToUpdate)
-    else { return }
-    run(
-      { service, root, progress in await service.updateRepositories(at: root, progress: progress) },
-      initialPhase: .updatingRepositories)
-  }
-  func updateWorktrees() {
-    guard
-      canStartUpdate(
-        title: .uiUpdateWorktrees, hasTargets: !session.sidebarStructure.groups.isEmpty,
-        emptyMessage: .uiNoWorktreesToUpdate)
-    else { return }
-    run(
-      { service, root, progress in await service.updateWorktrees(at: root, progress: progress) },
-      initialPhase: .updatingWorktrees)
-  }
 
-  func pullWorktrees() {
-    guard
-      canStartUpdate(
-        title: .uiFollowRemoteBranch, hasTargets: !session.sidebarStructure.groups.isEmpty,
-        emptyMessage: .uiNoWorktreesToUpdate)
-    else { return }
-    run(
-      { service, root, progress in await service.pullWorktrees(at: root, progress: progress) },
-      initialPhase: .pullingWorktrees)
-  }
-
-  private func canStartUpdate(
-    title: LocalizedStringResource, hasTargets: Bool, emptyMessage: LocalizedStringResource
-  ) -> Bool {
-    guard sheet == nil, presentation.result == nil, presentation.message == nil,
-      !presentation.mainSheetVisible
-    else { return false }
+  func updateBranches(_ command: BranchUpdateCommand) {
+    guard canPresentMainDialog else { return }
     if let issue = session.managementIssue {
-      presentEntryError(issue, title: title, contextID: session.contextID)
-      return false
+      presentEntryError(issue, title: command.title, contextID: session.contextID)
+      return
     }
-    guard hasTargets else {
-      presentation.presentMessage(text.string(emptyMessage), title: text.string(title))
-      return false
+    guard hasTargets(for: command) else {
+      let message = text.string(
+        command.targetsWorktrees ? .uiNoWorktreesToUpdate : .uiNoRepositoriesToUpdate)
+      presentation.presentMessage(message, title: text.string(command.title))
+      return
     }
-    return true
+    run(
+      { service, root, progress in
+        switch command {
+        case .syncDefaultBranch: await service.updateRepositories(at: root, progress: progress)
+        case .followDefaultBranch: await service.updateWorktrees(at: root, progress: progress)
+        case .followRemoteBranch: await service.pullWorktrees(at: root, progress: progress)
+        }
+      }, initialPhase: command.phase)
+  }
+
+  func hasTargets(for command: BranchUpdateCommand) -> Bool {
+    let sidebar = session.sidebarStructure
+    return command.targetsWorktrees ? !sidebar.groups.isEmpty : !sidebar.repositories.isEmpty
   }
 
   func presentError(_ error: Error) {
@@ -652,16 +634,24 @@ final class ManagementModel {
     }
   }
 
-  private func cancelDeletePreview() {
-    if deletionLoading { deletion = [] }
-    deletePreviewTask?.cancel()
-    deletePreviewGeneration += 1
-    deletionLoading = false
+  var hasPendingPreviews: Bool { editPreviewTask != nil || deletePreviewTask != nil }
+
+  func cancelPreviews() -> [Task<Void, Never>] {
+    [cancelEditPreview(), cancelDeletePreview()].compactMap { $0 }
   }
 
-  func cancelEditPreview() {
-    editPreviewTask?.cancel()
-    editPreviewGeneration += 1
+  @discardableResult private func cancelDeletePreview() -> Task<Void, Never>? {
+    if deletionLoading { deletion = [] }
+    let task = deletePreviewTask
+    task?.cancel()
+    deletionLoading = false
+    return task
+  }
+
+  @discardableResult private func cancelEditPreview() -> Task<Void, Never>? {
+    let task = editPreviewTask
+    task?.cancel()
+    return task
   }
 
 }
@@ -683,9 +673,7 @@ enum ManagementFormAction {
 
   var sheet: ManagementSheet { self == .addRepository ? .add : .create }
   var failureTitle: LocalizedStringResource {
-    self == .addRepository
-      ? .uiCanTAddRepository
-      : .init("action.cannotCreateGroup", defaultValue: "Can’t create the worktree group")
+    self == .addRepository ? .uiCanTAddRepository : .actionCannotCreateGroup
   }
 }
 struct ManagementFormSession {
@@ -717,6 +705,7 @@ struct DeletionPresentation {
   let editingGroup: Bool
   let targets: [DeletionTarget]
   let resources: [Resource]
+  let previewComplete: Bool
   let terminalPaths: [String]
 
   var rows: [Row] {
@@ -732,6 +721,24 @@ struct DeletionPresentation {
     case .group: .uiDeleteWorktreeGroup
     default: memberCount > 1 ? .dialogDeleteMemberWorktrees(memberCount) : .uiDeleteMemberWorktree
     }
+  }
+
+  var consequences: [LocalizedStringResource] {
+    guard previewComplete else { return [] }
+    if targets.allSatisfy({ !$0.exists && !$0.gitRegistered }) {
+      return [.dialogRemoveOnlyRecordEntries]
+    }
+    var messages: [LocalizedStringResource] = []
+    if targets.contains(where: { $0.resource.kind != .repository && $0.exists }) {
+      messages.append(.dialogDeleteWorktreeFiles)
+    }
+    if targets.contains(where: { $0.branch != nil }) {
+      messages.append(.dialogDeleteCheckedOutBranches)
+    }
+    if targets.contains(where: { $0.resource.kind == .repository && $0.exists }) {
+      messages.append(.messageRepositoryCloneWillBeMovedToTrash)
+    }
+    return messages
   }
 
   var progressTitle: LocalizedStringResource {

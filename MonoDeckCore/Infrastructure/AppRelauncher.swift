@@ -87,18 +87,7 @@ public struct AppRelauncher: Sendable {
         in: directory, untilCancelledAt: relaunch.cancelled, timeout: exitTimeout,
         timeoutError: MonoDeckError(
           "relaunch-failed", "MonoDeck did not exit in time. Please restart it manually."))
-      var openArguments = ["-n"]
-      #if DEBUG
-        for key in [
-          "MONO_DECK_TEST_DEFAULTS", "MONO_DECK_TEST_WORKSPACE", "MONO_DECK_TEST_SUPPORT_DIRECTORY",
-          "MONO_DECK_TEST_HOME_DIRECTORY",
-          "MONO_DECK_TEST_LOGIN_SHELL", "MONO_DECK_UNIT_TEST_HOST",
-          "MONO_DECK_TEST_SESSION_DIRECTORY",
-        ] {
-          if let value = runner.environment[key] { openArguments += ["--env", "\(key)=\(value)"] }
-        }
-      #endif
-      openArguments.append(application.path)
+      var openArguments = runner.relaunchArguments(for: application)
       if !arguments.isEmpty { openArguments += ["--args"] + arguments }
       let output = try await runner.run("/usr/bin/open", openArguments, cancellable: false)
       guard output.status == 0 else {
@@ -147,5 +136,22 @@ public struct AppRelauncher: Sendable {
     (try? String(contentsOf: relaunch.failure, encoding: .utf8)).map {
       MonoDeckError("relaunch-failed", $0)
     }
+  }
+}
+
+extension CommandRunner {
+  func relaunchArguments(for application: URL) -> [String] {
+    var arguments = ["-n"]
+    #if DEBUG
+      for key in [
+        "MONO_DECK_TEST_DEFAULTS", "MONO_DECK_TEST_WORKSPACE", "MONO_DECK_TEST_SUPPORT_DIRECTORY",
+        "MONO_DECK_TEST_HOME_DIRECTORY",
+        "MONO_DECK_TEST_LOGIN_SHELL", "MONO_DECK_UNIT_TEST_HOST",
+        "MONO_DECK_TEST_SESSION_DIRECTORY",
+      ] {
+        if let value = environment[key] { arguments += ["--env", "\(key)=\(value)"] }
+      }
+    #endif
+    return arguments + [application.path]
   }
 }

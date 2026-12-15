@@ -18,7 +18,7 @@ final class AppModel {
   let terminal: TerminalModel
   var tools: [ExternalTool] = []
   private(set) var preferredToolIDs: [String: String] = [:]
-  private var toolLaunches: [ToolLaunchKey: ToolLaunch] = [:]
+  private var toolLaunches: [ToolLaunchKey: Task<Void, Never>] = [:]
   private(set) var started = false
   private(set) var startupCLIInstallation: CLIInstallation?
   @ObservationIgnored private var languageBeforeRestart: AppLanguage?
@@ -36,9 +36,13 @@ final class AppModel {
   var cancelling: Bool { operations.cancelling }
   var progress: OperationProgress? { operations.progress }
   var operation: Task<Void, Never>? { operations.task }
-  var hasSavedWorkspace: Bool { defaults.string(forKey: "workspace") != nil }
+  var hasSavedWorkspace: Bool { defaults.savedWorkspacePath != nil }
   var canChangeWorkspace: Bool {
     !busy && !presentation.quitPending && management.sheet == nil && presentation.result == nil
+  }
+  var canChangeLanguage: Bool {
+    !presentation.quitPending && !relaunch.restartPending && !updates.installing
+      && !updates.restartPending
   }
   var showsMainOperationProgress: Bool {
     busy && management.sheet == nil
@@ -56,28 +60,22 @@ final class AppModel {
   }
   var canShowMaintenanceFailure: Bool {
     workspace.maintenanceState == .failed && workspace.maintenanceFailure != nil && !busy
-      && !presentation.quitPending
-      && management.sheet == nil && presentation.result == nil && presentation.message == nil
-      && !presentation.mainSheetVisible
+      && !presentation.quitPending && management.canPresentMainDialog
       && presentation.actionMessages.isEmpty
   }
   var canPresentMaintenanceFailure: Bool {
     workspace.maintenanceFailurePending && canShowMaintenanceFailure
   }
   var detailFailurePresentationID: UUID? {
-    guard !busy, !presentation.quitPending, management.sheet == nil, presentation.result == nil,
-      presentation.message == nil, !presentation.mainSheetVisible,
-      !workspace.maintenanceFailurePending,
-      presentation.actionMessages.isEmpty,
+    guard !busy, !presentation.quitPending, management.canPresentMainDialog,
+      !workspace.maintenanceFailurePending, presentation.actionMessages.isEmpty,
       let failure = workspace.details.failureForPresentation,
       workspace.record?.root == failure.workspace, workspace.selection == failure.resource
     else { return nil }
     return failure.id
   }
   var actionFailurePresentationID: UUID? {
-    guard management.sheet == nil, presentation.result == nil,
-      presentation.message == nil, !presentation.mainSheetVisible
-    else { return nil }
+    guard management.canPresentMainDialog else { return nil }
     return presentation.nextActionMessage(in: workspace.contextID)?.id
   }
   var hasPendingActions: Bool { management.openingFormTask != nil || !toolLaunches.isEmpty }
@@ -144,8 +142,9 @@ final class AppModel {
       resumeAfterFailedQuit()
       let text = self.text
       self.presentation.presentMessage(
-        text.string(.uiLanguageSavedRestartManually) + "\n\n" + text.string(.uiDetails) + ":\n"
-          + Git.sanitize(error.localizedDescription),
+        text.string(
+          .uiMessageWithDetails(
+            text.string(.uiLanguageSavedRestartManually), Git.sanitize(error.localizedDescription))),
         title: text.string(.uiCanTRestartMonoDeck), host: .settings)
     }
     for category in Set(ExternalTool.builtIn.map(\.category)) {
@@ -172,14 +171,14 @@ final class AppModel {
     async let pathCheck = installer.checkCLIPath()
     tools = await toolService.available()
     guard !Task.isCancelled, !presentation.quitPending else { return false }
-    if let path = defaults.string(forKey: "workspace") {
+    if let path = defaults.savedWorkspacePath {
       do {
         try await workspace.restoreForStartup(URL(fileURLWithPath: path))
         guard !Task.isCancelled, !presentation.quitPending else { return false }
         onReady()
         await workspace.details.waitForDetail()
         guard !Task.isCancelled, !presentation.quitPending else { return false }
-        if defaults.string(forKey: "workspace") == path {
+        if defaults.savedWorkspacePath == path {
           await workspace.maintainWorkspace(.startup)
         }
       } catch {
@@ -231,8 +230,7 @@ final class AppModel {
     } catch {
       return false
     }
-    let previousEdit = management.editPreviewTask
-    management.cancelEditPreview()
+    let previews = management.cancelPreviews()
     guard let operationID = operations.begin(.workspace, cancellable: cancellable) else {
       return false
     }
@@ -240,25 +238,16 @@ final class AppModel {
     presentation.resultHost = .settings
     workspace.invalidateReads(cancelReload: true)
     let task = Task {
-      await previousEdit?.value
+      for preview in previews { await preview.value }
       await waitForPendingActions()
       await workspace.waitForReadCancellation()
-      let skill = Bundle.main.url(
-        forResource: "SKILL", withExtension: "md", subdirectory: "mono-deck-workflow")
-      let opened = await service.openWorkspaceWithRecord(
-        root, skill: skill, installer: installer, requireExistingRecord: requireExistingRecord,
-        recoverUnregisteredResources: true)
+      let opened = await workspace.openWorkspace(
+        root, requireExistingRecord: requireExistingRecord, recoverUnregisteredResources: true)
       var outcome = opened.result
       if let record = opened.record, outcome.status == .success, !presentation.quitPending {
         do {
           try await switchTo(root, loaded: record, confirmedTerminalPaths: confirmedTerminalPaths)
-          if let error = opened.skillError
-            ?? (skill == nil ? MonoDeckError("skill-unavailable", .bundledSkillIsUnavailable) : nil)
-          {
-            workspace.notice = text.string(
-              .uiWorkflowSkillWasnTEnabled2(presentation.text.message(error)))
-            workspace.noticeDetails = Git.sanitize(error.message)
-          }
+          if let error = opened.skillError { workspace.setWorkflowSkillNotice(error) }
         } catch {
           let failure =
             error is CancellationError
@@ -270,14 +259,14 @@ final class AppModel {
           outcome.summarize(cancelled: failure.code == "cancelled")
         }
       }
-      let noEffects = outcome.items.allSatisfy { $0.effects.isEmpty }
+      let hasEffects = outcome.hasEffects
       if presentation.quitPending
-        || (outcome.status != .success && !(outcome.status == .cancelled && noEffects))
+        || (outcome.status != .success && (outcome.status != .cancelled || hasEffects))
       {
         presentation.result = outcome
       }
       operations.finish(operationID)
-      if presentation.quitPending, noEffects {
+      if presentation.quitPending, !hasEffects {
         presentation.result = nil
         presentation.finishQuitIfPossible()
       }
@@ -325,10 +314,9 @@ final class AppModel {
     await waitForPendingActions()
     try Task.checkCancellation()
     guard workspace.contextID == contextID else { throw CancellationError() }
-    let previousEdit = management.editPreviewTask
-    management.cancelEditPreview()
+    let previews = management.cancelPreviews()
     let previousRoot = currentWorkspaceRoot
-    try await workspace.switchTo(root, loaded: loaded, waitingFor: previousEdit) { record in
+    try await workspace.switchTo(root, loaded: loaded, waitingFor: previews) { record in
       guard workspace.contextID == contextID else { throw CancellationError() }
       try authorizeWorkspaceSwitch(
         to: record.rootURL, confirmedTerminalPaths: confirmedTerminalPaths)
@@ -347,8 +335,9 @@ final class AppModel {
         let remaining = paths.map { previousRoot.appending(path: $0).path }.joined(separator: "\n")
         // Setup and Settings finish the switch by opening the main window.
         presentation.presentMessage(
-          text.string(.terminalCannotEndSessions) + "\n" + remaining + "\n\n"
-            + text.string(.uiDetails) + "\n" + details,
+          text.string(
+            .uiMessageWithDetails(
+              text.string(.terminalCannotEndSessions) + "\n" + remaining, details)),
           title: text.string(.terminalWorkspaceSwitched), host: .main)
       }
     }
@@ -356,7 +345,7 @@ final class AppModel {
 
   private var currentWorkspaceRoot: URL? {
     workspace.record?.rootURL
-      ?? defaults.string(forKey: "workspace").map {
+      ?? defaults.savedWorkspacePath.map {
         URL(fileURLWithPath: $0, isDirectory: true)
       }
   }
@@ -370,7 +359,7 @@ final class AppModel {
         !presentation.quitPending
       else { return }
       do {
-        try await terminal.reconcile(record, resources: service.resources(record))
+        try await terminal.reconcile(record)
       } catch {
         guard workspace.contextID == contextID, !presentation.quitPending else { return }
         presentation.enqueueActionError(
@@ -381,9 +370,7 @@ final class AppModel {
   }
 
   func changeLanguageAndRestart(_ language: AppLanguage) {
-    guard !presentation.quitPending, !relaunch.restartPending, !updates.installing,
-      !updates.restartPending
-    else { return }
+    guard canChangeLanguage else { return }
     languageBeforeRestart = preferences.appLanguage
     preferences.appLanguage = language
     var environment: [String: String] = [:]
@@ -416,10 +403,10 @@ final class AppModel {
     let overview = Git.sanitize(text.message(failure.error)).trimmingCharacters(
       in: .whitespacesAndNewlines)
     let diagnostic = failure.signature.diagnostic.trimmingCharacters(in: .whitespacesAndNewlines)
-    var message = resource + ": " + overview
+    var message = text.string(.messageContext(resource, overview))
     if failure.keepsPreviousResult { message += " " + text.string(.uiShowingPreviousResults) }
     if !diagnostic.isEmpty, diagnostic != overview {
-      message += "\n\n" + text.string(.uiDetails) + ":\n" + diagnostic
+      message = text.string(.uiMessageWithDetails(message, diagnostic))
     }
     presentation.presentMessage(message, title: text.string(.uiGitDetailsRefreshFailed))
   }
@@ -440,7 +427,7 @@ final class AppModel {
 
   func retryWorkspaceMaintenance() async {
     guard workspace.maintenanceState == .failed, let failure = workspace.maintenanceFailure,
-      failure.workspace == defaults.string(forKey: "workspace"), !busy, !presentation.quitPending,
+      failure.workspace == defaults.savedWorkspacePath, !busy, !presentation.quitPending,
       management.sheet == nil, presentation.message == nil,
       presentation.result == nil || presentation.isMaintenanceFailure
     else { return }
@@ -464,10 +451,10 @@ final class AppModel {
       let outcome = await body()
       operations.finish(operationID)
       if presentation.quitPending {
-        if outcome.items.allSatisfy({ $0.effects.isEmpty }) {
-          presentation.finishQuitIfPossible()
-        } else {
+        if outcome.hasEffects {
           presentation.result = outcome
+        } else {
+          presentation.finishQuitIfPossible()
         }
       } else {
         presentation.resultHost = .main
@@ -491,9 +478,8 @@ final class AppModel {
     }
     let key = ToolLaunchKey(toolID: tool.id, directory: directory.path)
     guard toolLaunches[key] == nil else { return }
-    let id = UUID()
-    let task = Task {
-      defer { if toolLaunches[key]?.id == id { toolLaunches[key] = nil } }
+    toolLaunches[key] = Task {
+      defer { toolLaunches[key] = nil }
       do {
         try Task.checkCancellation()
         try await toolService.open(tool, directory: directory)
@@ -511,7 +497,6 @@ final class AppModel {
         presentActionFailureIfPossible()
       }
     }
-    toolLaunches[key] = .init(id: id, task: task)
   }
 
   func cancelPendingActions() {
@@ -521,13 +506,13 @@ final class AppModel {
 
   func waitForPendingActions() async {
     let opening = management.openingFormTask
-    let launches = toolLaunches.values.map(\.task)
+    let launches = toolLaunches.values
     await opening?.value
     for task in launches { await task.value }
   }
 
   private func cancelToolLaunches() {
-    for launch in toolLaunches.values { launch.task.cancel() }
+    for task in toolLaunches.values { task.cancel() }
   }
 
   static func launchDefaults() -> UserDefaults {
@@ -535,7 +520,7 @@ final class AppModel {
       if let suite = ProcessInfo.processInfo.environment["MONO_DECK_TEST_DEFAULTS"] {
         let defaults = UserDefaults(suiteName: suite)!
         if let root = ProcessInfo.processInfo.environment["MONO_DECK_TEST_WORKSPACE"] {
-          defaults.set(root, forKey: "workspace")
+          defaults.savedWorkspacePath = root
         }
         return defaults
       }
@@ -577,9 +562,4 @@ final class AppModel {
 private struct ToolLaunchKey: Hashable {
   let toolID: String
   let directory: String
-}
-
-private struct ToolLaunch {
-  let id: UUID
-  let task: Task<Void, Never>
 }

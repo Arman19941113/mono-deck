@@ -12,6 +12,10 @@ struct InterfaceText {
 
   func number(_ value: Int) -> String { value.formatted(.number.locale(locale.locale)) }
 
+  func disclosureLabel(_ name: String, expanded: Bool) -> String {
+    string(expanded ? .uiCollapseItem(name) : .uiExpandItem(name))
+  }
+
   func message(_ error: Error) -> String {
     if let issue = error as? WorkspaceActionIssue { return string(issue.message) }
     return message(MonoDeckError.wrap(error).userMessage)
@@ -41,146 +45,73 @@ struct InterfaceText {
     return overview + "\n\n" + diagnostic
   }
 
-  func resultSummaryText(_ result: OperationResult) -> String? {
-    let items = resultDisplayItems(result)
-    guard items.count > 1 else { return nil }
-    var counts: [String: Int] = [:]
-    for item in items {
-      let status: String
-      if item.reasonCode == "not-processed" {
-        status = "not-processed"
-      } else if item.status == .success, item.hasWarning {
-        status = "warning"
-      } else {
-        status = item.status.rawValue
-      }
-      counts[status, default: 0] += 1
-    }
-    return ["warning", "success", "skipped", "failed", "cancelled", "not-processed"].compactMap {
-      status in
-      guard let count = counts[status], count > 0 else { return nil }
-      let label: String
-      if status == "warning" {
-        label = string(.uiWarnings)
-      } else {
-        label = statusText(
-          status == "success" && result.command == "repo.import" ? "added" : status)
-      }
-      return label + " " + number(count)
-    }.joined(separator: " · ")
-  }
-
-  func resultDisplayItems(_ result: OperationResult) -> [ItemResult] {
-    if result.command == "workspace.configuration.import" {
-      return result.items
-    }
-    if ["repo.update", "worktree.update", "worktree.pull"].contains(result.command) {
-      return result.items.filter {
-        $0.status != .success || $0.hasWarning || !$0.effects.isEmpty
-          || $0.data?["disposition"] != "up-to-date"
-      }
-    }
-    guard result.status != .success || result.hasWarnings else { return result.items }
-    return result.items.filter { $0.status != .success || $0.hasWarning }
-  }
-
-  func fileStatus(_ code: String) -> String {
+  func fileStatusHelp(_ change: FileChange, staged: Bool) -> String? {
+    let code = staged ? change.index : change.workingTree
+    let status: String
     switch code {
-    case "A", "C", "R", "M", "T", "D", "?", "U", " ", ".": return statusText(FileChange.label(code))
-    default: return string(.uiUnknown(code))
+    case " ", ".": return nil
+    case _ where change.conflict: status = string(.uiGitConflictStatus(code))
+    case "A": status = string(.uiFileAdded)
+    case "C": status = string(.uiCopied)
+    case "R": status = string(.uiRenamed)
+    case "M": status = string(.uiModified)
+    case "T": status = string(.uiTypeChanged)
+    case "D": status = string(.uiDeleted)
+    case "?": status = string(.uiUntracked)
+    default: status = string(.uiUnknown(code))
     }
+    return string(.messageContext(string(staged ? .uiStaged : .uiUnstaged), status))
+  }
+
+  func phaseText(_ phase: OperationPhase) -> String {
+    let label: LocalizedStringResource =
+      switch phase {
+      case .openingWorkspace: .uiOpeningWorkspace
+      case .checkingRepository: .uiCheckingRepository
+      case .cloning: .uiCloning
+      case .saving: .uiSaving
+      case .cleaningUp: .uiCleaningUp
+      case .updatingRepositories: .uiUpdatingRepositories2
+      case .updatingWorktrees: .uiUpdatingWorktrees
+      case .pullingWorktrees: .uiFollowingRemoteBranches
+      case .importingRepositories: .uiImportingRepositories
+      case .scanningRepositories: .uiScanningLocalRepositories
+      case .creatingGroupRootWorktree: .uiCreatingGroupRootWorktree
+      case .creating: .uiCreating
+      case .deleting: .uiDeleting
+      case .added: .uiAdded
+      case .created: .uiCreated
+      case .deleted: .uiOperationDeleted
+      }
+    return string(label)
   }
 
   func statusText(_ value: String) -> String {
-    let labels: [String: LocalizedStringResource] = [
-      "success": .uiCompleted, "partial-success": .uiPartiallyCompleted,
-      "failed": .uiFailed2, "skipped": .uiSkipped2, "cancelled": .uiCancelled,
-      "confirmation-required": .uiConfirmationRequired,
-      "completed-with-warnings": .uiCompletedWithWarnings,
-      "not-processed": .uiNotProcessed,
-      "added": .uiAdded, "already-exists": .uiAlreadyExists, "updated": .uiUpdated,
-      "fast-forwarded": .uiFastForwarded, "rebased": .uiRebased, "up-to-date": .uiUpToDate,
-      "Clean": .uiClean, "Dirty": .uiDirty, "Unavailable": .uiUnavailable, "Unset": .uiUnset,
-      "Added": .uiAdded2, "Moved": .uiMoved, "Modified": .uiModified, "Deleted": .uiDeleted,
-      "Untracked": .uiUntracked, "Conflict": .uiConflict,
-      "Checking repository…": .uiCheckingRepository, "Cloning…": .uiCloning,
-      "Opening workspace…": .uiOpeningWorkspace,
-      OperationPhase.updatingRepositories.rawValue: .uiUpdatingRepositories2,
-      OperationPhase.updatingWorktrees.rawValue: .uiUpdatingWorktrees,
-      OperationPhase.pullingWorktrees.rawValue: .uiFollowingRemoteBranches,
-      "Scanning local repositories…": .uiScanningLocalRepositories,
-      "Creating…": .uiCreating, "Creating group root worktree…": .uiCreatingGroupRootWorktree,
-      "Saving…": .uiSaving, "Cleaning up…": .uiCleaningUp, "Deleting…": .uiDeleting,
-      "Importing repositories…": .uiImportingRepositories, "Created": .uiCreated,
-      "update-ignore": .uiUpdatedGitignore, "git-init": .uiInitializedGit,
-      "install-skill": .uiInstalledWorkflowSkill,
-      "commit-workspace-files": .uiCommittedWorkspaceFiles,
-      "install-cli": .uiInstalledCLI,
-      "stash-workspace": .uiStashedWorkspaceChanges,
-      "restore-workspace": .uiRestoredWorkspaceChanges,
-      "discard-workspace-file-changes": .uiDiscardedManagedFileChanges,
-      "create-directory": .uiCreatedDirectory, "save-workspace-record": .uiSavedWorkspaceRecord,
-      "clone": .uiClone, "create-worktree": .uiCreateWorktree, "create-branch": .uiCreateBranch,
-      "remove-worktree": .uiRemoveWorktree, "remove-record-entry": .uiRemoveRecordEntry,
-      "delete-branch": .uiDeleteBranch,
-      "move-to-trash": .uiMoveTrash, "update-refs": .uiUpdateRefs, "fast-forward": .uiFastForward,
-      "update-default-branch": .uiUpdatedDefaultBranch, "rebase": .uiRebase,
-      "applied": .uiApplied, "paused": .uiPaused, "reverted": .uiCleanedUp,
-      "unknown": .uiUnconfirmed,
-      "Agent": .uiAgent, "Git GUI": .uiGitGUI, "Editor": .uiEditor, "Terminal": .uiTerminal,
-    ]
-    guard let label = labels[value] else { return value }
-    return string(label)
+    Self.statusLabels[value].map(string) ?? value
   }
-  func resultStatus(_ item: ItemResult) -> String {
-    if item.reasonCode == "not-processed" { return statusText("not-processed") }
-    if item.reasonCode == "rebase-conflict" { return string(.uiRebaseConflictNeedsAttention) }
-    guard let disposition = item.data?["disposition"], disposition != item.status.rawValue else {
-      return statusText(item.status.rawValue)
-    }
-    if item.status == .success {
-      let applied = item.effects.filter { $0.state == "applied" }.map(\.action)
-      if disposition == "up-to-date" {
-        if applied.contains("update-default-branch") { return string(.uiUpdatedDefaultBranch) }
-        if applied.contains("update-refs") { return string(.uiUpdatedRemoteRefs) }
-      }
-      if disposition == "updated", applied.contains("fast-forward") {
-        return string(.uiFastForwarded)
-      }
-      return statusText(disposition)
-    }
-    return statusText(item.status.rawValue) + " · " + statusText(disposition)
-  }
-  func resultMessage(_ item: ItemResult, overallMessage: String?) -> String? {
-    guard let raw = item.message, !raw.isEmpty,
-      ![overallMessage, item.status.rawValue, item.data?["disposition"]].contains(raw)
-    else { return nil }
-    if item.status == .success, let branch = item.data?["reused-branch"],
-      let comparison = item.data?["comparison-base"]
-    {
-      let base = item.resource.kind == .group ? string(.uiWorkspaceHEAD) : comparison
-      if item.data?["warning-code"] == "branch-behind-base", let value = item.data?["behind-count"],
-        let count = Int(value)
-      {
-        return string(.uiReusedBranchIsCommitsBehindCommitsWereKept(branch, count, base))
-      }
-    }
-    return message(item)
-  }
-  func effectSummaries(_ item: ItemResult, workspace: String?) -> [String] {
-    let fullPath = workspace.map {
-      URL(fileURLWithPath: $0).appending(path: item.resource.path).path
-    }
-    return Dictionary(grouping: item.effects, by: \.state).sorted { $0.key < $1.key }.map {
-      state, effects in
-      let actions = effects.map { effect in
-        let repeatsPath =
-          !effect.action.hasSuffix("-branch")
-          && (effect.target == item.resource.path || effect.target == fullPath)
-        let target = repeatsPath ? "" : ": \(effect.target)"
-        return statusText(effect.action) + target
-      }
-      return statusText(state) + ": " + actions.joined(separator: "; ")
-    }
-  }
+
+  private static let statusLabels: [String: LocalizedStringResource] = [
+    "success": .uiCompleted, "partial-success": .uiPartiallyCompleted,
+    "failed": .uiFailed2, "skipped": .uiSkipped2, "cancelled": .uiCancelled,
+    "confirmation-required": .uiConfirmationRequired,
+    "not-processed": .uiNotProcessed,
+    "added": .uiAdded, "already-exists": .uiAlreadyExists, "updated": .uiUpdated,
+    "rebased": .uiRebased, "up-to-date": .uiUpToDate,
+    "update-ignore": .uiUpdatedGitignore, "git-init": .uiInitializedGit,
+    "install-skill": .uiInstalledWorkflowSkill,
+    "commit-workspace-files": .uiCommittedWorkspaceFiles,
+    "install-cli": .uiInstalledCLI,
+    "stash-workspace": .uiStashedWorkspaceChanges,
+    "restore-workspace": .uiRestoredWorkspaceChanges,
+    "discard-workspace-file-changes": .uiDiscardedManagedFileChanges,
+    "create-directory": .uiCreatedDirectory, "save-workspace-record": .uiSavedWorkspaceRecord,
+    "clone": .uiClone, "create-worktree": .uiCreateWorktree, "create-branch": .uiCreateBranch,
+    "remove-worktree": .uiRemoveWorktree, "remove-record-entry": .uiRemoveRecordEntry,
+    "delete-branch": .uiDeleteBranch,
+    "move-to-trash": .uiMoveTrash, "update-refs": .uiUpdateRefs, "fast-forward": .uiFastForward,
+    "update-default-branch": .uiUpdatedDefaultBranch, "rebase": .uiRebase,
+    "applied": .uiApplied, "paused": .uiPaused, "reverted": .uiReverted,
+    "unknown": .uiUnconfirmed,
+    "Agent": .uiAgent, "Git GUI": .uiGitGUI, "Editor": .uiEditor, "Terminal": .uiTerminal,
+  ]
 }

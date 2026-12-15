@@ -31,24 +31,20 @@ extension WorkspaceService {
           PathSafety.exists(directory.appending(path: "HEAD"))
           && PathSafety.exists(directory.appending(path: "objects"))
           && PathSafety.exists(directory.appending(path: "refs"))
-        if hasGitFile || looksBare {
-          do {
-            if hasGitFile {
-              try await git.checkRepository(directory)
-            } else {
-              let gitDirectory = try await git.run(
-                ["rev-parse", "--absolute-git-dir"], at: directory
-              ).text
-              guard
-                PathSafety.identity(URL(fileURLWithPath: gitDirectory))
-                  == PathSafety.identity(directory)
-              else {
-                throw MonoDeckError("resource-unavailable", .notRepositoryRoot)
-              }
+        let isRepository = hasGitFile || looksBare
+        if isRepository {
+          if hasGitFile {
+            try await git.checkRepository(directory)
+          } else {
+            let gitDirectory = try await git.run(
+              ["rev-parse", "--absolute-git-dir"], at: directory
+            ).text
+            guard
+              PathSafety.identity(URL(fileURLWithPath: gitDirectory))
+                == PathSafety.identity(directory)
+            else {
+              throw MonoDeckError("resource-unavailable", .notRepositoryRoot)
             }
-          } catch {
-            try checkCancellation()
-            continue
           }
           if let url = try await localRepositoryURL(at: directory), seenURLs.insert(url).inserted {
             urls.append(url)
@@ -67,7 +63,7 @@ extension WorkspaceService {
           do {
             let values = try child.resourceValues(forKeys: keys)
             if values.isDirectory == true, values.isSymbolicLink != true, values.isPackage != true {
-              pending.append((child, recursive: !hasGitFile && !looksBare))
+              pending.append((child, recursive: !isRepository))
             }
           } catch { continue }
         }
@@ -87,15 +83,16 @@ extension WorkspaceService {
     progress(.init(try RepositoryIdentity(urls[0]).id, .checkingRepository, total: urls.count))
     try checkCancellation()
     return try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+      func enqueue(_ index: Int) -> Bool {
+        group.addTaskUnlessCancelled {
+          (index, try await localRepositoryRemoteAvailable(urls[index], at: root))
+        }
+      }
       var available = Array(repeating: false, count: urls.count)
       var next = 0
       var completed = 0
       for index in 0..<min(8, urls.count) {
-        guard
-          group.addTaskUnlessCancelled(operation: {
-            (index, try await localRepositoryRemoteAvailable(urls[index], at: root))
-          })
-        else {
+        guard enqueue(index) else {
           try checkCancellation()
           break
         }
@@ -110,14 +107,7 @@ extension WorkspaceService {
             try RepositoryIdentity(urls[index]).id, .checkingRepository, completed: completed,
             total: urls.count))
         try checkCancellation()
-        if next < urls.count {
-          let index = next
-          if group.addTaskUnlessCancelled(operation: {
-            (index, try await localRepositoryRemoteAvailable(urls[index], at: root))
-          }) {
-            next += 1
-          }
-        }
+        if next < urls.count, enqueue(next) { next += 1 }
       }
       try checkCancellation()
       return urls.enumerated().compactMap { available[$0.offset] ? $0.element : nil }
@@ -126,14 +116,9 @@ extension WorkspaceService {
 
   private func localRepositoryRemoteAvailable(_ url: String, at root: URL) async throws -> Bool {
     try checkCancellation()
-    do {
-      _ = try await remoteDefault(url, at: root)
-      try checkCancellation()
-      return true
-    } catch {
-      try checkCancellation()
-      return false
-    }
+    let available = (try? await remoteDefault(url, at: root)) != nil
+    try checkCancellation()
+    return available
   }
 
   private func localRepositoryURL(at directory: URL) async throws -> String? {
@@ -158,16 +143,12 @@ extension WorkspaceService {
       guard
         let remote = remotes.contains("origin")
           ? "origin" : (remotes.count == 1 ? remotes.first : nil),
-        var url = urls[remote]
+        let url = urls[remote]
       else { return nil }
       // Keep portable URLs; expand repository-local aliases only when the configured value is unsupported.
-      if (try? RepositoryIdentity(url)) == nil {
-        url = try await git.run(["remote", "get-url", "--", remote], at: directory).text
-      }
-      guard (try? RepositoryIdentity(url)) != nil else {
-        return nil
-      }
-      return url
+      if (try? RepositoryIdentity(url)) != nil { return url }
+      let expanded = try await git.run(["remote", "get-url", "--", remote], at: directory).text
+      return (try? RepositoryIdentity(expanded)) != nil ? expanded : nil
     } catch {
       try checkCancellation()
       return nil

@@ -1,3 +1,4 @@
+import MonoDeckCore
 import SwiftUI
 
 struct AppCommands: Commands {
@@ -57,32 +58,21 @@ struct AppCommands: Commands {
         openWindow(id: "main")
         model.management.requestForm(.createGroup)
       }.keyboardShortcut("n", modifiers: [.command, .shift])
-      updateButton(.uiUpdateRepositories, help: .uiUpdateRepositoriesHelp) {
-        model.management.updateRepositories()
-      }
-      .disabled(!model.workspace.canManage || model.workspace.sidebarStructure.repositories.isEmpty)
-      Group {
-        updateButton(.uiUpdateWorktrees, help: .uiUpdateWorktreesHelp) {
-          model.management.updateWorktrees()
-        }
-        updateButton(.uiFollowRemoteBranch, help: .uiFollowRemoteBranchHelp) {
-          model.management.pullWorktrees()
-        }
-      }
-      .disabled(!model.workspace.canManage || model.workspace.sidebarStructure.groups.isEmpty)
+      updateButton(.syncDefaultBranch)
+      updateButton(.followDefaultBranch)
+      updateButton(.followRemoteBranch)
       Divider()
       ResourceActions(
-        workspace: model.workspace, management: model.management, operations: model.operations,
+        workspace: model.workspace, management: model.management,
         text: model.presentation.text, resource: model.workspace.selection)
     }
   }
 
-  private func updateButton(
-    _ title: LocalizedStringResource, help: LocalizedStringResource, action: @escaping () -> Void
-  ) -> some View {
-    let title = model.text.string(title)
-    let hint = model.text.string(help)
-    return Button(title, action: action)
+  private func updateButton(_ command: BranchUpdateCommand) -> some View {
+    let title = model.text.string(command.title)
+    let hint = model.text.string(command.help)
+    return Button(title) { model.management.updateBranches(command) }
+      .disabled(!model.workspace.canManage || !model.management.hasTargets(for: command))
       .help("\(title)\n\(hint)")
       .accessibilityLabel(title)
       .accessibilityHint(hint)

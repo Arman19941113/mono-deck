@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 public struct ResourceDetailCacheIdentity: Codable, Hashable, Sendable {
-  public let repository: RepositoryCacheRepositoryIdentity
+  public let repository: RepositoryCacheIdentity
   public let resource: Resource
   public let groupCreatedAt: String?
   public let worktree: RepositoryCachePathIdentity
@@ -18,7 +18,7 @@ public struct ResourceDetailCacheIdentity: Codable, Hashable, Sendable {
     resource: Resource, workspace: WorkspaceRecord, path: URL, gitDirectory: URL,
     commonDirectory: URL
   ) throws {
-    repository = try RepositoryCacheRepositoryIdentity(
+    repository = try RepositoryCacheIdentity(
       resource: resource, workspace: workspace, commonDirectory: commonDirectory)
     self.resource = resource
     groupCreatedAt = resource.groupName.flatMap { workspace.groups[$0]?.createdAt }
@@ -31,7 +31,7 @@ public struct ResourceDetailCacheIdentity: Codable, Hashable, Sendable {
   }
 }
 
-public struct RepositoryCacheRepositoryIdentity: Codable, Hashable, Sendable {
+public struct RepositoryCacheIdentity: Codable, Hashable, Sendable {
   public let workspace: String
   public let repositoryID: String?
   public let repositoryURL: String?
@@ -168,26 +168,16 @@ public struct RepositoryHistorySnapshot: Codable, Sendable {
 }
 
 public struct RepositoryHistoryCacheKey: Codable, Hashable, Sendable {
-  public let repository: RepositoryCacheRepositoryIdentity
+  public let repository: RepositoryCacheIdentity
   public let head: String
   public let base: String
   private let queryVersion: Int
 
-  public init(repository: RepositoryCacheRepositoryIdentity, head: String, base: String) {
+  public init(repository: RepositoryCacheIdentity, head: String, base: String) {
     self.repository = repository
     self.head = head
     self.base = base
     queryVersion = 1
-  }
-}
-
-public struct RepositoryHistoryCacheState: Equatable, Sendable {
-  public let reusable: Bool
-  public let fingerprint: String
-
-  public init(reusable: Bool, fingerprint: String) {
-    self.reusable = reusable
-    self.fingerprint = fingerprint
   }
 }
 
@@ -197,7 +187,7 @@ public protocol RepositoryDetailCaching: Sendable {
   func loadHistory(for key: RepositoryHistoryCacheKey) async -> RepositoryHistorySnapshot?
   func saveHistory(_ value: RepositoryHistorySnapshot, for key: RepositoryHistoryCacheKey) async
   func invalidateDetail(for identity: ResourceDetailCacheIdentity) async
-  func invalidateHistory(for repository: RepositoryCacheRepositoryIdentity) async
+  func invalidateHistory(for repository: RepositoryCacheIdentity) async
   func flush() async
 }
 

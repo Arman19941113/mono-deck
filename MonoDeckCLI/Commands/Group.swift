@@ -1,5 +1,4 @@
 import ArgumentParser
-import Foundation
 import MonoDeckCore
 
 struct Group: AsyncParsableCommand {
@@ -9,18 +8,13 @@ struct Group: AsyncParsableCommand {
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-      abstract: "List group roots and member worktrees with their local status.")
+      abstract: "List group roots and member worktrees with their inspection results.",
+      discussion:
+        "Use --json to see each worktree's HEAD and whether it has local changes. MonoDeck checks the group root and each member separately."
+    )
     @OptionGroup var options: Options
-    mutating func run() async throws {
-      let service = WorkspaceService()
-      var result = await service.inspect(try await options.root(service), scope: .worktrees)
-      result.command = "group.list"
-      result.items.removeAll { item in
-        if item.resource.kind == .workspace { return item.status != .failed }
-        return ![.group, .member].contains(item.resource.kind)
-      }
-      if result.reasonCode == nil { result.summarize() }
-      finish(result, json: options.json)
+    func run() async throws {
+      try await options.list(.worktrees, command: "group.list")
     }
   }
 
@@ -44,14 +38,15 @@ struct Group: AsyncParsableCommand {
     @Option(
       name: .customLong("repo"), parsing: .singleValue,
       help: ArgumentHelp(
-        "A repository ID. Repeat for multiple repositories.", valueName: "repository-id"))
+        "Specify at least one repository ID. Repeat --repo for each additional repository.",
+        valueName: "repository-id"))
     var repositoryIDs: [String] = []
-    mutating func validate() throws {
+    func validate() throws {
       guard !repositoryIDs.isEmpty else {
         throw ValidationError("At least one --repo is required.")
       }
     }
-    mutating func run() async throws {
+    func run() async throws {
       let service = WorkspaceService()
       let root = try await options.root(service)
       finish(
@@ -65,9 +60,9 @@ struct Group: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Choose which repositories have worktrees in an existing group.",
       discussion: """
-        Pass --repo for every repository that should have a worktree in the group. MonoDeck deletes existing worktrees for omitted repositories and their current local branches.
+        Pass --repo once for each repository to keep or add. Use --clear-members to remove all members. Both forms keep the group root and name.
 
-        Use --clear-members to remove all worktrees registered in the group. Both forms keep the group root and name.
+        For each omitted member, MonoDeck permanently deletes its worktree, including ignored files, and its current local branch, if any.
         """
     )
     @OptionGroup var options: Options
@@ -79,26 +74,24 @@ struct Group: AsyncParsableCommand {
       name: .customLong("repo"), parsing: .singleValue,
       help: ArgumentHelp("A repository ID to include in the group.", valueName: "repository-id"))
     var repositoryIDs: [String] = []
-    @Flag(help: "Delete all worktrees registered in the group and their current local branches.")
+    @Flag(
+      help: "Delete all member worktrees and their current local branches. Keep the group root.")
     var clearMembers = false
-    mutating func validate() throws {
-      guard clearMembers != !repositoryIDs.isEmpty else {
+    func validate() throws {
+      guard clearMembers == repositoryIDs.isEmpty else {
         throw ValidationError("Specify either one or more --repo options or --clear-members.")
       }
     }
-    mutating func run() async throws {
+    func run() async throws {
       let service = WorkspaceService()
       let root = try await options.root(service)
-      let groupName = groupName
-      let repositoryIDs = repositoryIDs
       await runMutation(
         options: options, mutation: mutation,
-        preview: {
-          await service.editGroup(groupName, repositoryIDs: repositoryIDs, at: root, dryRun: true)
-        },
-        execute: { plan in
+        preview: await service.editGroup(
+          groupName, repositoryIDs: repositoryIDs, at: root, dryRun: true),
+        execute: { authorization in
           await service.editGroup(
-            groupName, repositoryIDs: repositoryIDs, at: root, authorization: plan?.deletions,
+            groupName, repositoryIDs: repositoryIDs, at: root, authorization: authorization,
             progress: reportProgress)
         })
     }
@@ -106,28 +99,19 @@ struct Group: AsyncParsableCommand {
 
   struct Delete: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-      abstract: "Delete a worktree group, its worktrees, and their current local branches.")
+      abstract: "Delete a worktree group, its worktrees, and their current local branches.",
+      discussion: """
+        This permanently removes the entire group directory, including ignored files and independent Git repositories inside it.
+
+        Use --dry-run to review the targets and risks. With --yes, MonoDeck determines the current targets under the workspace lock and skips the preview of local changes and risks.
+        """
+    )
     @OptionGroup var options: Options
     @OptionGroup var mutation: MutationOptions
     @Argument(help: ArgumentHelp("The group to delete.", valueName: "group-name")) var groupName:
       String
-    mutating func run() async throws {
-      let service = WorkspaceService()
-      let root = try await options.root(service)
-      let request = DeleteRequest.group(groupName)
-      if mutation.yes && !mutation.dryRun {
-        finish(
-          await service.delete(
-            request, at: root, confirmCurrentTargets: true, progress: reportProgress),
-          json: options.json)
-      }
-      await runMutation(
-        options: options, mutation: mutation,
-        preview: { await service.delete(request, at: root, dryRun: true) },
-        execute: { plan in
-          await service.delete(
-            request, at: root, authorization: plan?.deletions, progress: reportProgress)
-        })
+    func run() async throws {
+      try await runDeletion(.group(groupName), options: options, mutation: mutation)
     }
   }
 
@@ -142,14 +126,15 @@ struct Group: AsyncParsableCommand {
       @OptionGroup var mutation: MutationOptions
       @Argument(help: ArgumentHelp("The existing group name.", valueName: "group-name"))
       var groupName: String
-      @Argument(help: ArgumentHelp("Repository IDs to add.", valueName: "repository-id"))
+      @Argument(
+        help: ArgumentHelp("One or more repository IDs to add.", valueName: "repository-id"))
       var repositoryIDs: [String] = []
-      mutating func validate() throws {
+      func validate() throws {
         guard !repositoryIDs.isEmpty else {
           throw ValidationError("At least one repository ID is required.")
         }
       }
-      mutating func run() async throws {
+      func run() async throws {
         let service = WorkspaceService()
         let root = try await options.root(service)
         finish(
@@ -160,30 +145,28 @@ struct Group: AsyncParsableCommand {
     }
     struct Delete: AsyncParsableCommand {
       static let configuration = CommandConfiguration(
-        abstract: "Delete worktrees and their current local branches, keeping the group root.")
+        abstract:
+          "Delete member worktrees and their current local branches, keeping the group root.",
+        discussion:
+          "This permanently removes all files in the selected worktrees, including ignored files. Use --dry-run to review the targets and risks."
+      )
       @OptionGroup var options: Options
       @OptionGroup var mutation: MutationOptions
       @Argument(help: ArgumentHelp("The existing group name.", valueName: "group-name"))
       var groupName: String
       @Argument(
-        help: ArgumentHelp("Repository IDs of members to delete.", valueName: "repository-id"))
+        help: ArgumentHelp(
+          "One or more repository IDs to remove from the group.", valueName: "repository-id"))
       var repositoryIDs: [String] = []
-      mutating func validate() throws {
+      func validate() throws {
         guard !repositoryIDs.isEmpty else {
           throw ValidationError("At least one repository ID is required.")
         }
       }
-      mutating func run() async throws {
-        let service = WorkspaceService()
-        let root = try await options.root(service)
-        let request = DeleteRequest.members(groupName: groupName, repositoryIDs: repositoryIDs)
-        await runMutation(
-          options: options, mutation: mutation,
-          preview: { await service.delete(request, at: root, dryRun: true) },
-          execute: { plan in
-            await service.delete(
-              request, at: root, authorization: plan?.deletions, progress: reportProgress)
-          })
+      func run() async throws {
+        try await runDeletion(
+          .members(groupName: groupName, repositoryIDs: repositoryIDs),
+          options: options, mutation: mutation)
       }
     }
   }

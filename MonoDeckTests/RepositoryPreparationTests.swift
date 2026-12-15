@@ -90,11 +90,7 @@ struct RepositoryPreparationTests {
       let start = try #require(await gate.waitForStarts(1).first)
       let userFile: URL
       if foreign == "registered" {
-        _ = try await fixture.service.git.run(
-          [
-            "config", "--global", "--add",
-            "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", other,
-          ], at: fixture.root)
+        try await fixture.mapRemote(other)
         try #require(
           await fixture.service.addRepository(.init(url: other), at: fixture.root).status
             == .success)

@@ -93,6 +93,7 @@ import SwiftUI
     }
     if terminationPrepared { return .terminateNow }
     if startupTask != nil || model?.hasPendingActions == true
+      || model?.management.hasPendingPreviews == true
       || model?.workspace.needsReadTermination == true
       || model?.updates.needsTerminationPreparation == true
       || model?.relaunch.restartPending == true
@@ -131,6 +132,14 @@ import SwiftUI
     startupTask?.cancel()
     await startupTask?.value
     guard let model else { return true }
+    let management = model.management
+    let interruptedDelete = management.deletionLoading ? management.deleteRequest : nil
+    defer {
+      if !model.presentation.quitPending, management.sheet == .delete, let interruptedDelete {
+        management.prepareDelete(interruptedDelete)
+      }
+    }
+    for preview in management.cancelPreviews() { await preview.value }
     await model.waitForPendingActions()
     await model.workspace.stopReads()
     guard await model.updates.prepareToTerminate(), await model.relaunch.prepareToTerminate(),

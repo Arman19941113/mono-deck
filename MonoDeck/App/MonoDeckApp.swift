@@ -94,7 +94,7 @@ struct MonoDeckApp: App {
         canReturnToMainWindow: { delegate.mainWindowIsOpen },
         returnToMainWindow: delegate.returnToMainWindow
       )
-      .id(model.workspace.record?.root ?? model.defaults.string(forKey: "workspace"))
+      .id(model.workspace.record?.root ?? model.defaults.savedWorkspacePath)
       .environment(\.locale, model.preferences.activeLocale.locale)
       .onAppear {
         delegate.model = model

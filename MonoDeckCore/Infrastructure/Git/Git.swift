@@ -40,6 +40,13 @@ public struct Git: Sendable {
     }
     return output
   }
+
+  static func failure(_ command: String, _ output: CommandOutput) -> MonoDeckError {
+    let diagnostic = sanitize(String(decoding: output.stderr, as: UTF8.self))
+    return MonoDeckError(
+      "git-failed", .gitFailed(command, Int(output.status), .diagnostic(diagnostic)))
+  }
+
   public static func sanitize(_ text: String) -> String {
     let clean = text.replacingOccurrences(
       of: #"(?:https?|ssh)://[^\s\"']+"#, with: "[remote URL]", options: .regularExpression

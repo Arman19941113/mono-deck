@@ -76,11 +76,7 @@ struct PreviewConcurrencyTests {
     defer { fixture.remove() }
     _ = try await prepare(fixture)
     let other = "https://mono-deck-test.invalid/other.git"
-    _ = try await fixture.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", other,
-      ], at: fixture.root)
+    try await fixture.mapRemote(other)
     #expect(
       await fixture.service.addRepository(.init(url: other), at: fixture.root).status == .success)
     var record = try fixture.service.store.load(fixture.root)
@@ -172,29 +168,11 @@ struct PreviewConcurrencyTests {
   private func slowScan(_ fixture: Fixture, record: WorkspaceRecord) async throws -> (
     service: WorkspaceService, started: URL, release: URL
   ) {
-    let probe = fixture.directory.appending(path: "preview-scan-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let monitor = probe.appending(path: "fsmonitor")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_PREVIEW_SCAN_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_PREVIEW_SCAN_PROBE/release" ]; do sleep 0.02; done
-      printf 'test-token\\000/\\000'
-      """.utf8
-    ).write(to: monitor)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await fixture.service.git.run(arguments, at: record.repositoryDirectoryURL("repo"))
-    }
-    var runner = fixture.service.git.runner
-    runner.environment["MONO_DECK_PREVIEW_SCAN_PROBE"] = probe.path
+    let (git, probe) = try await fixture.makeBlockedFSMonitor(
+      at: record.repositoryDirectoryURL("repo"))
     return (
       WorkspaceService(
-        store: fixture.service.store, git: Git(runner: runner),
+        store: fixture.service.store, git: git,
         trash: fixture.service.trashDirectory),
       probe.appending(path: "started"), probe.appending(path: "release")
     )

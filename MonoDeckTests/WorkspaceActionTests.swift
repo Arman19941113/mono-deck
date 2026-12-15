@@ -45,33 +45,30 @@ import Testing
     }
   }
 
-  @Test(arguments: ["repo.update", "worktree.update", "worktree.pull"])
-  func updatesReportPreparationBeforeCheckingForTargets(_ command: String) async throws {
+  @Test(arguments: [
+    BranchUpdateCommand.syncDefaultBranch, .followDefaultBranch, .followRemoteBranch,
+  ])
+  func updatesReportPreparationBeforeCheckingForTargets(_ command: BranchUpdateCommand) async throws
+  {
     try await withModel(template: .emptyWorkspace) { model, _ in
-      let update: () -> Void =
-        switch command {
-        case "repo.update": model.management.updateRepositories
-        case "worktree.update": model.management.updateWorktrees
-        default: model.management.pullWorktrees
-        }
       let preparing = model.text.message(WorkspaceActionIssue.preparing)
 
       model.workspace.maintenanceState = .pending
-      update()
+      model.management.updateBranches(command)
       #expect(model.presentation.message == preparing && !model.busy)
       model.dismissMessage()
 
       model.workspace.maintenanceState = .maintaining
       let maintenance = try #require(model.operations.begin(.workspace))
-      update()
+      model.management.updateBranches(command)
       #expect(model.presentation.message == preparing && model.operations.isCurrent(maintenance))
       model.dismissMessage()
       model.operations.finish(maintenance)
 
       model.workspace.maintenanceState = .ready
-      update()
+      model.management.updateBranches(command)
       let emptyMessage = model.text.string(
-        command == "repo.update" ? .uiNoRepositoriesToUpdate : .uiNoWorktreesToUpdate)
+        command == .syncDefaultBranch ? .uiNoRepositoriesToUpdate : .uiNoWorktreesToUpdate)
       #expect(model.presentation.message == emptyMessage && !model.busy)
     }
   }
@@ -222,6 +219,73 @@ import Testing
     }
   }
 
+  @Test(arguments: ["write", "switch", "quit"])
+  func cancelledDeletionPreviewFinishesBeforeTheNextAction(_ action: String) async throws {
+    try await withModel { model, fixture in
+      let started = fixture.directory.appending(path: "preview-started")
+      let stopped = fixture.directory.appending(path: "preview-stopped")
+      let monitor = fixture.directory.appending(path: "preview-fsmonitor")
+      // Keep a Git helper alive during cancellation so a premature write is observable.
+      try Data(
+        """
+        #!/bin/sh
+        if [ ! -e "\(started.path)" ]; then
+          trap 'sleep 0.25; : > "\(stopped.path)"; exit 143' TERM INT
+          : > "\(started.path)"
+          while [ -e "\(started.path)" ]; do sleep 0.02; done
+        fi
+        printf 'test-token\\000/\\000'
+        """.utf8
+      ).write(to: monitor)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
+      let record = try #require(model.workspace.record)
+      try await fixture.service.git.configureFSMonitor(
+        monitor, at: record.repositoryDirectoryURL("repo"))
+      model.management.prepareDelete(.repository("repo"))
+      let preview = try #require(model.management.deletePreviewTask)
+      do {
+        try await eventually { PathSafety.exists(started) }
+        model.management.sheet = nil
+        model.management.finishDismissal()
+        #expect(preview.isCancelled && !model.management.canConfirmDelete)
+        #expect(model.management.hasPendingPreviews)
+        switch action {
+        case "write":
+          model.management.run { service, root, progress in
+            #expect(PathSafety.exists(stopped))
+            return await service.createGroup(
+              "next", repositoryIDs: ["repo"], at: root, progress: progress)
+          }
+          await (try #require(model.operation)).value
+        case "switch":
+          let next = fixture.directory.appending(path: "next")
+          try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
+          try await model.switchTo(next, loaded: WorkspaceRecord(root: next.path))
+          #expect(model.workspace.record?.root == next.path)
+          #expect(PathSafety.exists(stopped))
+        default:
+          let quit = QuitProbe()
+          let delegate = AppDelegate(terminate: quit.request)
+          quit.delegate = delegate
+          delegate.model = model
+          #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+          await delegate.terminationTask?.value
+          #expect(quit.replies == [.terminateNow])
+          #expect(PathSafety.exists(stopped))
+        }
+        await preview.value
+        #expect(!model.management.hasPendingPreviews)
+        let saved = try fixture.service.store.load(fixture.root)
+        #expect(saved.repositories == record.repositories)
+        #expect(saved.groups["next"]?.repositoryIDs == (action == "write" ? ["repo"] : nil))
+      } catch {
+        model.management.sheet = nil
+        await preview.value
+        throw error
+      }
+    }
+  }
+
   @Test func workspaceContextChangesInvalidateGroupEdits() async throws {
     let other = try await Fixture(template: .singleRepository)
     defer { other.remove() }
@@ -231,8 +295,8 @@ import Testing
     try await withModel { model, fixture in
       try await fixture.prepareEmptyGroup("task")
       model.workspace.record = try fixture.service.store.load(fixture.root)
-      model.workspace.selection = .group("task")
-      model.management.sheet = .edit
+      model.management.beginEditingGroup("task")
+      #expect(model.workspace.selection == .group("task") && model.management.sheet == .edit)
       try fixture.service.store.save(next)
 
       try await model.switchTo(other.root, loaded: next)
@@ -505,7 +569,7 @@ import Testing
   }
 
   private func makeModel(_ fixture: Fixture, tools: ExternalTools? = nil) throws -> (
-    model: AppModel, defaults: UserDefaults, defaultsSuite: String
+    model: AppModel, defaultsSuite: String
   ) {
     let suite = "WorkspaceActionTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -513,7 +577,7 @@ import Testing
     let model = AppModel(defaults: defaults, service: fixture.service, toolService: tools)
     model.workspace.setActive(false)
     model.workspace.record = try fixture.service.store.load(fixture.root)
-    return (model, defaults, suite)
+    return (model, suite)
   }
 }
 
@@ -527,11 +591,7 @@ import Testing
     if !released { await withCheckedContinuation { waiters.append($0) } }
   }
 
-  func waitUntilStarted() async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !started, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-    try #require(started)
-  }
+  func waitUntilStarted() async throws { try await eventually { started } }
 
   func release() {
     released = true

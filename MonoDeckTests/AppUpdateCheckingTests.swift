@@ -104,7 +104,7 @@ import Testing
     if response == "failure" {
       model.check()
       try await waitUntil { !model.checking }
-      #expect(model.error != nil)
+      #expect(model.error == model.text.message(.githubRequestFailedHTTPPleaseTryAgainLater(503)))
     }
   }
 

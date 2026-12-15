@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -6,9 +5,21 @@ public struct CLIInstallation: Sendable {
   public var available: Bool
   public var message: String
   public var userMessage: UserMessage? = nil
+
+  static let installed = Self(
+    available: true, message: UserMessage.installed.englishDescription, userMessage: .installed)
+
+  public static func unavailable(_ error: Error) -> Self {
+    let failure = MonoDeckError.wrap(error)
+    return .init(available: false, message: failure.message, userMessage: failure.userMessage)
+  }
 }
 
 public struct InstallationService: Sendable {
+  static let workspaceSkillDirectory = ".agents/skills/mono-deck-workflow"
+  private static let skillFileName = "SKILL.md"
+  static let workspaceSkillEntryPath = "\(workspaceSkillDirectory)/\(skillFileName)"
+
   public let support: URL
   public let executable: URL
   public let runner: CommandRunner
@@ -64,10 +75,9 @@ public struct InstallationService: Sendable {
       guard run.status == 0 else {
         throw MonoDeckError("cli-unavailable", .appSBundledCLICouldNotRun)
       }
-      return .init(available: true, message: "Installed", userMessage: .installed)
+      return .installed
     } catch {
-      let failure = MonoDeckError.wrap(error)
-      return .init(available: false, message: failure.message, userMessage: failure.userMessage)
+      return .unavailable(error)
     }
   }
   public func checkCLIPath() async -> CLIInstallation {
@@ -85,10 +95,9 @@ public struct InstallationService: Sendable {
           "cli-path-unavailable",
           .monoDeckCliResolvesDifferentCommandAdjustPATHOrder(found.text, executable.path))
       }
-      return .init(available: true, message: "Installed", userMessage: .installed)
+      return .installed
     } catch {
-      let failure = MonoDeckError.wrap(error)
-      return .init(available: false, message: failure.message, userMessage: failure.userMessage)
+      return .unavailable(error)
     }
   }
   public func installCLI() async throws -> CLIInstallation {
@@ -131,7 +140,7 @@ public struct InstallationService: Sendable {
     let content = try skillContent(from: source)
     let state = try skillState(content: content, workspace: workspace)
     if state == .current { return false }
-    let directory = workspace.appending(path: ".agents/skills/mono-deck-workflow")
+    let directory = workspace.appending(path: Self.workspaceSkillDirectory)
     if state == .managedLink { try FileManager.default.removeItem(at: directory) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     for path in content.keys.sorted() {
@@ -145,9 +154,12 @@ public struct InstallationService: Sendable {
   func skillNeedsUpdate(from source: URL, workspace: URL) throws -> Bool {
     try skillState(content: skillContent(from: source), workspace: workspace) == .outdated
   }
-  func skillPaths(from source: URL) -> [String] {
+  func workspaceSkillPaths(from source: URL) -> [String] {
+    skillPaths(from: source).map { "\(Self.workspaceSkillDirectory)/\($0)" }
+  }
+  private func skillPaths(from source: URL) -> [String] {
     let policy = "agents/openai.yaml"
-    return ["SKILL.md"]
+    return [Self.skillFileName]
       + (PathSafety.exists(source.deletingLastPathComponent().appending(path: policy))
         ? [policy] : [])
   }
@@ -157,7 +169,7 @@ public struct InstallationService: Sendable {
         (
           path,
           try Data(
-            contentsOf: path == "SKILL.md"
+            contentsOf: path == Self.skillFileName
               ? source : source.deletingLastPathComponent().appending(path: path))
         )
       })
@@ -165,10 +177,10 @@ public struct InstallationService: Sendable {
   private enum SkillState { case missing, current, outdated, managedLink }
   private func skillState(content: [String: Data], workspace: URL) throws -> SkillState {
     if let directoryBoundary { try PathSafety.confined(workspace, to: directoryBoundary) }
-    let agents = workspace.appending(path: ".agents")
-    let skills = agents.appending(path: "skills")
-    for directory in [agents, skills] { try PathSafety.directory(directory, allowMissing: true) }
-    let directory = skills.appending(path: "mono-deck-workflow")
+    let directory = workspace.appending(path: Self.workspaceSkillDirectory)
+    let skills = directory.deletingLastPathComponent()
+    let agents = skills.deletingLastPathComponent()
+    for parent in [agents, skills] { try PathSafety.directory(parent, allowMissing: true) }
     guard PathSafety.exists(directory) else { return .missing }
     let attrs = try FileManager.default.attributesOfItem(atPath: directory.path)
     if attrs[.type] as? FileAttributeType == .typeDirectory {
@@ -189,9 +201,7 @@ public struct InstallationService: Sendable {
           throw MonoDeckError(
             "skill-conflict", .existingNonRegularWorkflowSkillFileWasKept(target.path))
         }
-        if try SHA256.hash(data: Data(contentsOf: target)) != SHA256.hash(data: content[path]!) {
-          current = false
-        }
+        if try Data(contentsOf: target) != content[path] { current = false }
       }
       return current ? .current : .outdated
     }

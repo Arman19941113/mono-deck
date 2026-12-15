@@ -39,6 +39,8 @@ extension InterfaceText {
     case .repositoryRemoteMustResolveLocalPathInsideTemporary(let arg1):
       return string(.messageRepositoryRemoteMustResolveLocalPathInsideTemporary(arg1))
     case .repositoryDirectoryIsMissing: return string(.messageRepositoryDirectoryIsMissing)
+    case .repositoryDirectoryChangedAndKept(let path):
+      return string(.messageRepositoryDirectoryChangedAndKept(path))
     case .repositoryChangedDuringUpdate: return string(.messageRepositoryChangedDuringUpdate)
     case .branchInUseAt(let branch, let path): return string(.messageBranchInUseAt(branch, path))
     case .localDefaultBranchMissing(let branch):
@@ -54,16 +56,12 @@ extension InterfaceText {
     case .worktreeRebaseWouldOverwriteIgnored:
       return string(.messageWorktreeRebaseWouldOverwriteIgnored)
     case .worktreeRebaseConflict: return string(.messageWorktreeRebaseConflict)
-    case .worktreeUpdateBaseUnavailable: return string(.messageWorktreeUpdateBaseUnavailable)
     case .worktreeUpdateCannotFastForward: return string(.messageWorktreeUpdateCannotFastForward)
     case .worktreeUpdateOperationInProgress:
       return string(.messageWorktreeUpdateOperationInProgress)
     case .workingTreeHasChanges: return string(.messageWorkingTreeHasChanges)
     case .detachedHEAD: return string(.messageDetachedHEAD)
     case .couldNotReadCurrentBranch: return string(.messageCouldNotReadCurrentBranch)
-    case .baseBranchIsUnavailableFixOriginHEADIn:
-      return string(.messageBaseBranchIsUnavailableFixOriginHEADIn)
-    case .currentBranchIsNotBaseBranch: return string(.messageCurrentBranchIsNotBaseBranch)
     case .headIsUnavailable: return string(.messageHeadIsUnavailable)
     case .fetchedBaseBranchIsUnavailable: return string(.messageFetchedBaseBranchIsUnavailable)
     case .deletionTargetsOrCheckedOutBranchesChangedNothing:
@@ -76,23 +74,13 @@ extension InterfaceText {
     case .existingDirectoryHasNoMatchingGitRegistration(let arg1):
       return string(.messageExistingDirectoryHasNoMatchingGitRegistration(arg1))
     case .worktreeIsLocked(let arg1): return string(.messageWorktreeIsLocked(arg1))
-    case .registeredWorktreeHEADIsUnreadable(let arg1):
-      return string(.messageRegisteredWorktreeHEADIsUnreadable(arg1))
     case .repositoryMembersMustBeRemovedFirst:
       return string(.messageRepositoryMembersMustBeRemovedFirst)
     case .groupStillHasMembers: return string(.messageGroupStillHasMembers)
-    case .couldNotVerifyBranchDeletion(let arg1):
-      return string(.messageCouldNotVerifyBranchDeletion(arg1))
     case .chooseAtLeastOneRepository: return string(.messageChooseAtLeastOneRepository)
     case .groupMembersMustReferenceDistinctConfiguredRepositories:
       return string(.messageGroupMembersMustReferenceDistinctConfiguredRepositories)
-    case .selectedRepositoriesChanged:
-      return string(
-        .init(
-          "message.selectedRepositoriesChanged",
-          defaultValue:
-            "A selected repository was removed or changed. Close this form and select the repositories again."
-        ))
+    case .selectedRepositoriesChanged: return string(.messageSelectedRepositoriesChanged)
     case .groupNameConflictsWithExistingGroup:
       return string(.messageGroupNameConflictsWithExistingGroup)
     case .commitWorkspaceGitignoreBeforeCreatingGroupWorkspaceHas:
@@ -328,6 +316,8 @@ extension InterfaceText {
       return string(.messageWorkspaceIsInUseByAnotherMonoDeckOperation)
     case .couldNotAcquireWorkspaceLock: return string(.messageCouldNotAcquireWorkspaceLock)
     case .workspaceLockTimedOut: return string(.messageWorkspaceLockTimedOut)
+    case .repositoryCloneRetainedAt(let path):
+      return string(.messageRepositoryCloneRetainedAt(path))
     case .repositoryCloneWillBeMovedToTrash:
       return string(.messageRepositoryCloneWillBeMovedToTrash)
     case .onlyRepositoryRecordEntryWillBeRemoved:

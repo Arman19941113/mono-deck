@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MonoDeckCore
@@ -388,13 +389,7 @@ struct WorkspaceCommitTests {
   @Test func workspaceImportClonesAllRepositoriesThenCommitsOnceBeforeGroups() async throws {
     let f = try await Fixture()
     defer { f.remove() }
-    try await f.prepareWorkspace()
-    let other = "https://mono-deck-test.invalid/other.git"
-    _ = try await f.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(f.directory.appending(path: "repo.git").path).insteadOf", other,
-      ], at: f.root)
+    let other = try await f.prepareWorkspaceWithRemoteAlias()
     let trace = f.directory.appending(path: "trace")
     var runner = f.service.git.runner
     runner.environment["GIT_TRACE"] = trace.path
@@ -577,8 +572,15 @@ struct WorkspaceCommitTests {
       try contents.write(to: file)
     }
     try await failSigning(f)
+    let progress = Mutex<OperationProgress?>(nil)
     let result = await f.service.importRepositories(
-      [f.remoteURL, "https://mono-deck-test.invalid/other.git"], at: f.root)
+      [f.remoteURL, "https://mono-deck-test.invalid/other.git"], at: f.root
+    ) { value in
+      progress.withLock { $0 = value }
+    }
+    let counts = try #require(progress.withLock { $0?.counts })
+    #expect(counts.added == (alreadyExists ? 0 : 1))
+    #expect(counts.failed == 1 && counts.skipped == 0)
     #expect(result.items.first?.reasonCode == "workspace-commit-failed")
     #expect(result.items.last?.reasonCode == "not-processed")
     #expect(try f.service.store.load(f.root).repositories.map(\.id) == ["repo"])

@@ -16,18 +16,18 @@ extension WorkspaceService {
   private func updateWorktrees(at root: URL, mode: WorktreeUpdateMode, progress: ProgressHandler)
     async -> OperationResult
   {
-    var result = OperationResult(command: mode.command, workspace: root.path)
+    var result = OperationResult(command: mode.command.rawValue, workspace: root.path)
     do {
       let lease = try await store.lock(root)
       defer { lease.unlock() }
       let record = try store.load(root)
-      let targets = resources(record).filter { $0.kind == .group || $0.kind == .member }
+      let targets = record.registeredResources.filter { $0.kind == .group || $0.kind == .member }
       result.items = await updateWorktrees(targets, in: record, mode: mode, progress: progress)
       result.summarize(
         cancelled: Task.isCancelled || result.items.contains { $0.status == .cancelled })
     } catch {
       result = .init(
-        command: mode.command, workspace: root.path, status: .failed, error: .wrap(error))
+        command: result.command, workspace: root.path, status: .failed, error: .wrap(error))
     }
     return result
   }
@@ -40,7 +40,7 @@ extension WorkspaceService {
     // Worktrees of one repository share refs and one fetch snapshot per operation.
     var queues = Dictionary(grouping: targets.indices, by: { targets[$0].repositoryID ?? "" })
       .values.sorted { $0[0] < $1[0] }.map { $0[...] }
-    progress(.init("", mode.phase, total: targets.count))
+    progress(.init("", mode.command.phase, total: targets.count))
     await withTaskGroup(of: (Int, Int, ItemResult?, WorktreeFetchCache).self) { group in
       func enqueue(_ queue: Int, cache: WorktreeFetchCache = [:]) {
         guard let index = queues[queue].popFirst() else { return }
@@ -57,7 +57,9 @@ extension WorkspaceService {
       while let (queue, index, item, cache) = await group.next() {
         items[index] = item
         completed += 1
-        progress(.init(targets[index].path, mode.phase, completed: completed, total: targets.count))
+        progress(
+          .init(targets[index].path, mode.command.phase, completed: completed, total: targets.count)
+        )
         guard !Task.isCancelled else { continue }
         if !queues[queue].isEmpty {
           enqueue(queue, cache: cache)
@@ -91,7 +93,7 @@ extension WorkspaceService {
           for: branch, mode: mode, at: main, origin: origin, context: context, cache: &cache,
           item: &item)
       else { return nil }
-      item.data?["base"] = base.name
+      item.data?["base"] = base.branch.trackingName
       if try await isUpdateAncestor(base.oid, of: head, at: context.path) {
         guard !item.effects.isEmpty else { return nil }
         item.data?["disposition"] = "up-to-date"
@@ -141,10 +143,10 @@ extension WorkspaceService {
     for branch: String, mode: WorktreeUpdateMode, at main: URL, origin: String,
     context: ResourceReadContext, cache: inout WorktreeFetchCache, item: inout ItemResult
   ) async throws -> FetchedBranch? {
-    let target = OriginBranch(branch: branch)
+    let target = OriginBranch(name: branch)
     let source: WorktreeFetchSource
     if mode == .followRemote {
-      item.data?["base"] = target.name
+      item.data?["base"] = target.trackingName
       source = .named(target, origin: origin)
     } else {
       source = .remoteDefault(origin)
@@ -166,8 +168,7 @@ extension WorkspaceService {
       switch source {
       case .remoteDefault(let origin):
         let fetched = try await fetchDefaultBranch(at: path, origin: origin)
-        let branch = OriginBranch(branch: String(fetched.name.dropFirst("origin/".count)))
-        cache[.named(branch, origin: origin)] = .success(fetched)
+        cache[.named(fetched.branch, origin: origin)] = .success(fetched)
         snapshot = fetched
       case .named(let branch, let origin):
         snapshot = try await fetchOriginBranch(branch, at: path, origin: origin)
@@ -199,7 +200,7 @@ extension WorkspaceService {
     if common.status == 1 {
       throw WorktreeUpdateSkip("unrelated-histories", .worktreeRebaseUnrelated)
     }
-    guard common.status == 0 else { throw worktreeUpdateGitFailure("merge-base", common) }
+    guard common.status == 0 else { throw Git.failure("merge-base", common) }
     let range = "\(base.oid)..\(head)"
     let merges = try await git.run(["rev-list", "--merges", "--max-count=1", range], at: path)
     guard merges.text.isEmpty else {
@@ -219,7 +220,7 @@ extension WorkspaceService {
     for branch: String, base: FetchedBranch, at path: URL, origin: String,
     context: ResourceReadContext, cache: inout WorktreeFetchCache, item: inout ItemResult
   ) async throws -> WorktreePushCheck {
-    let target = OriginBranch(branch: branch)
+    let target = OriginBranch(name: branch)
     let published: FetchedBranch?
     do {
       published = try await worktreeFetch(
@@ -231,13 +232,13 @@ extension WorkspaceService {
     if let published {
       guard try await isUpdateAncestor(published.oid, of: base.oid, at: path) else {
         throw WorktreeUpdateSkip(
-          "require-force-push", .worktreeRebaseNeedsForcePush(target.name))
+          "require-force-push", .worktreeRebaseNeedsForcePush(target.trackingName))
       }
-      return .init(ref: target.ref, observedOID: published.oid)
+      return .init(ref: target.trackingRef, observedOID: published.oid)
     }
     // A deleted remote branch can still have a stale local tracking ref.
-    let local = try await git.oid(target.ref, at: path)
-    return .init(ref: target.ref, observedOID: local)
+    let local = try await git.oid(target.trackingRef, at: path)
+    return .init(ref: target.trackingRef, observedOID: local)
   }
 
   private func checkRebasePaths(
@@ -307,12 +308,12 @@ extension WorkspaceService {
       let ref = try await git.run(
         ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: current.mainWorktreeURL,
         allowFailure: true)
-      guard ref.status == 0 && ref.text == base.ref else { throw changed }
+      guard ref.status == 0 && ref.text == base.branch.trackingRef else { throw changed }
     }
     let latest = try await worktreeUpdateState(context)
     _ = try latest.checkedCheckout()
     guard latest.branch == state.branch, latest.head == state.head,
-      try await git.oid(base.ref, at: current.mainWorktreeURL) == base.oid,
+      try await git.oid(base.branch.trackingRef, at: current.mainWorktreeURL) == base.oid,
       context.isValid(in: record)
     else { throw changed }
     if let pushCheck,
@@ -331,17 +332,15 @@ extension WorkspaceService {
     let action = fastForward ? "fast-forward" : "rebase"
     let arguments =
       fastForward
-      ? ["merge", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", base.oid]
+      ? base.fastForwardArguments
       : [
-        "rebase", "--merge", "--no-autostash", "--no-update-refs", "--no-rebase-merges",
-        "--no-fork-point", "--no-rerere-autoupdate", base.oid,
+        "-c", "submodule.recurse=false", "rebase", "--merge", "--no-autostash", "--no-update-refs",
+        "--no-rebase-merges", "--no-fork-point", "--no-rerere-autoupdate", base.oid,
       ]
     let effect = item.effects.count
     item.effects.append(.init(action, path.path, state: "unknown"))
     do {
-      let output = try await git.run(
-        ["-c", "submodule.recurse=false"] + arguments, at: path, allowFailure: true,
-        cancellable: false)
+      let output = try await git.run(arguments, at: path, allowFailure: true, cancellable: false)
       guard context.isValid(in: context.workspace) else {
         throw MonoDeckError("worktree-changed", .worktreeChangedDuringUpdate)
       }
@@ -354,7 +353,7 @@ extension WorkspaceService {
             throw MonoDeckError("rebase-conflict", .worktreeRebaseConflict)
           }
         }
-        throw worktreeUpdateGitFailure(action, output)
+        throw Git.failure(action, output)
       }
       guard let after = try await git.oid("HEAD", at: path, cancellable: false),
         try await git.checkedOutLocalBranchRef(at: path, cancellable: false)
@@ -380,17 +379,11 @@ extension WorkspaceService {
   private func worktreeUpdateState(_ context: ResourceReadContext) async throws
     -> WorktreeUpdateState
   {
-    let status = try await git.run(
-      [
-        "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z",
-        "--untracked-files=normal", "--ignore-submodules=none",
-      ],
-      at: context.path)
-    let state = try Git.parseWorkingState(status.stdout)
+    let state = try await git.workingStateForUpdate(at: context.path)
     let ref = try await git.run(
       ["symbolic-ref", "--quiet", "HEAD"], at: context.path, allowFailure: true)
     guard ref.status == 0 || ref.status == 1 else {
-      throw worktreeUpdateGitFailure("symbolic-ref", ref)
+      throw Git.failure("symbolic-ref", ref)
     }
     let prefix = "refs/heads/"
     let branch =
@@ -399,13 +392,6 @@ extension WorkspaceService {
     return .init(
       branch: branch, head: state.headOID, dirty: !state.changes.isEmpty,
       operationInProgress: operationInProgress)
-  }
-
-  private func worktreeUpdateGitFailure(_ command: String, _ output: CommandOutput) -> MonoDeckError
-  {
-    let diagnostic = Git.sanitize(String(decoding: output.stderr, as: UTF8.self))
-    return MonoDeckError(
-      "git-failed", .gitFailed(command, Int(output.status), .diagnostic(diagnostic)))
   }
 }
 
@@ -421,8 +407,9 @@ extension RepositoryInspection {
 private enum WorktreeUpdateMode {
   case followDefault
   case followRemote
-  var command: String { self == .followDefault ? "worktree.update" : "worktree.pull" }
-  var phase: OperationPhase { self == .followDefault ? .updatingWorktrees : .pullingWorktrees }
+  var command: BranchUpdateCommand {
+    self == .followDefault ? .followDefaultBranch : .followRemoteBranch
+  }
 }
 
 private enum WorktreeFetchSource: Hashable {

@@ -127,7 +127,7 @@ public struct AppUpdateInstaller: Sendable {
         try await Task.sleep(for: .milliseconds(50))
       }
     } catch {
-      try? Data().write(to: update.cancelled)
+      cancelHandoff(update)
       throw error
     }
   }
@@ -161,7 +161,8 @@ public struct AppUpdateInstaller: Sendable {
     }
     do {
       try await install(update)
-      try await openApplication(update.application)
+      try await command(
+        "/usr/bin/open", runner.relaunchArguments(for: update.application), cancellable: false)
       discard(update)
     } catch {
       try recordFailure(error, for: update)
@@ -184,7 +185,7 @@ public struct AppUpdateInstaller: Sendable {
   }
 
   public func waitForFailure(_ update: PreparedAppUpdate) async throws -> MonoDeckError {
-    if let failure = try failure(for: update) { return failure }
+    if let failure = failure(for: update) { return failure }
     let pid = try String(contentsOf: update.ready, encoding: .utf8)
     guard let pid = Int32(pid), pid > 1 else {
       throw MonoDeckError("update-helper-failed", .updateInstallerHasNoValidProcessIdentifier)
@@ -192,9 +193,9 @@ public struct AppUpdateInstaller: Sendable {
     let process = try ProcessExitMonitor(pid)
     while true {
       try Task.checkCancellation()
-      if let failure = try failure(for: update) { return failure }
+      if let failure = failure(for: update) { return failure }
       if try process.exited() {
-        if let failure = try failure(for: update) { return failure }
+        if let failure = failure(for: update) { return failure }
         throw MonoDeckError(
           "update-helper-failed", .updateInstallerStoppedUnexpectedlyPleaseTryAgain)
       }
@@ -202,12 +203,13 @@ public struct AppUpdateInstaller: Sendable {
     }
   }
 
-  private func failure(for update: PreparedAppUpdate) throws -> MonoDeckError? {
-    guard FileManager.default.fileExists(atPath: update.failure.path) else { return nil }
-    guard let data = try? Data(contentsOf: update.failure),
-      let failure = try? JSONDecoder().decode(AppUpdateFailure.self, from: data)
+  private func failure(for update: PreparedAppUpdate) -> MonoDeckError? {
+    guard FileManager.default.fileExists(atPath: update.failure.path),
+      let data = try? Data(contentsOf: update.failure),
+      let failure = try? JSONDecoder().decode(AppUpdateFailure.self, from: data),
+      failure.identifier == update.identifier
     else { return nil }
-    return failure.identifier == update.identifier ? failure.error : nil
+    return failure.error
   }
 
   private func recordFailure(_ error: Error, for update: PreparedAppUpdate) throws {
@@ -283,21 +285,6 @@ public struct AppUpdateInstaller: Sendable {
     }
   }
 
-  private func openApplication(_ application: URL) async throws {
-    var arguments = ["-n"]
-    #if DEBUG
-      for key in [
-        "MONO_DECK_TEST_DEFAULTS", "MONO_DECK_TEST_WORKSPACE", "MONO_DECK_TEST_SUPPORT_DIRECTORY",
-        "MONO_DECK_TEST_HOME_DIRECTORY",
-        "MONO_DECK_TEST_LOGIN_SHELL", "MONO_DECK_UNIT_TEST_HOST",
-        "MONO_DECK_TEST_SESSION_DIRECTORY",
-      ] {
-        if let value = runner.environment[key] { arguments += ["--env", "\(key)=\(value)"] }
-      }
-    #endif
-    try await command("/usr/bin/open", arguments + [application.path], cancellable: false)
-  }
-
   private func command(_ executable: String, _ arguments: [String], cancellable: Bool = true)
     async throws
   {
@@ -321,7 +308,7 @@ public struct AppUpdateInstaller: Sendable {
         in: update.directory, untilCancelledAt: update.cancelled, timeout: exitTimeout,
         timeoutError: MonoDeckError("update-exit-timeout", .monoDeckDidNotExitInTimeUpdateWas))
     } onCancel: {
-      try? Data().write(to: update.cancelled)
+      cancelHandoff(update)
     }
   }
 }

@@ -80,10 +80,8 @@ struct AppUpdateView: View {
     .onExitCommand {
       if model.working { model.cancel() } else { dismissWindow(id: "updates") }
     }
-    .onChange(of: model.phase) { _, _ in
-      showingErrorDetails = false
-      AccessibilityNotification.Announcement(title).post()
-    }
+    .onChange(of: model.phase) { _, _ in showingErrorDetails = false }
+    .onChange(of: title) { _, title in AccessibilityNotification.Announcement(title).post() }
     .onChange(of: model.errorDetails) { _, _ in showingErrorDetails = false }
     .onAppear { model.windowOpened() }
     .onDisappear { model.windowClosed() }
@@ -219,15 +217,14 @@ struct AppUpdateView: View {
   }
 
   private var fraction: Double? {
-    guard model.downloading,
-      case .downloading(let receivedBytes, let totalBytes) = model.downloadProgress, totalBytes > 0
+    guard case .downloading(let receivedBytes, let totalBytes) = model.downloadProgress,
+      totalBytes > 0
     else { return nil }
     return min(max(Double(receivedBytes) / Double(totalBytes), 0), 1)
   }
 
   private var downloadSizeText: String? {
-    guard model.downloading,
-      case .downloading(let receivedBytes, let totalBytes) = model.downloadProgress
+    guard case .downloading(let receivedBytes, let totalBytes) = model.downloadProgress
     else { return nil }
     if totalBytes > 0 { return "\(byteCount(receivedBytes)) / \(byteCount(totalBytes))" }
     return byteCount(receivedBytes)

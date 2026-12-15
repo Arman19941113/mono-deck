@@ -13,6 +13,9 @@ import time
 import unicodedata
 import uuid
 
+sys.dont_write_bytecode = True
+from process_groups import Cancelled, ProcessGroups, interrupt
+
 SCENARIO = "linked-worktree-selected"
 SESSION_FILE = "mock-session.json"
 REPOSITORIES = ["catalog-service", "inventory-service", "ios-client", "macos-client", "order-service", "payment-service", "storefront-web"]
@@ -57,7 +60,7 @@ def prepare_session(directory, build_command):
   session = read_session(directory)
   if session["ready"] or set(directory.iterdir()) != {directory / SESSION_FILE}:
     raise ValueError("Preparation requires a newly allocated, empty mock session.")
-  jobs = Jobs()
+  jobs = MockJobs()
   try:
     if build_command:
       jobs.build = jobs.start(build_command)
@@ -111,7 +114,7 @@ def generate(directory, jobs):
 
   def git(path, *arguments, date=None):
     values = environment if date is None else dict(environment, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
-    jobs.run(["/usr/bin/git", *arguments], cwd=path, environment=values)
+    jobs.run_git(arguments, cwd=path, environment=values)
 
   def commit(path, subject, date=None):
     git(path, "add", "--all")
@@ -299,27 +302,14 @@ def write_json(path, value):
   temporary.replace(path)
 
 
-def interrupt(number, _):
-  raise Cancelled(number)
-
-
-class Cancelled(Exception):
-  def __init__(self, number):
-    self.number = number
-
-
-class Jobs:
+class MockJobs(ProcessGroups):
   def __init__(self):
+    super().__init__()
     self.build = None
-    self.processes = []
 
-  def start(self, command, **options):
-    process = subprocess.Popen(command, start_new_session=True, **options)
-    self.processes.append(process)
-    return process
-
-  def run(self, command, cwd, environment):
-    process = self.start(command, cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+  def run_git(self, arguments, cwd, environment):
+    process = self.start(["/usr/bin/git", *arguments], cwd=cwd, env=environment,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     while True:
       if self.build is not None and self.build.poll() not in (None, 0):
         raise RuntimeError("Debug build failed.")
@@ -331,43 +321,6 @@ class Jobs:
     if process.returncode != 0:
       raise RuntimeError(error.strip() or "Git fixture command failed.")
     self.processes.remove(process)
-
-  def stop(self):
-    for process in self.processes:
-      self.signal_group(process, signal.SIGTERM)
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
-      alive = []
-      for process in self.processes:
-        process.poll()
-        if self.group_exists(process):
-          alive.append(process)
-      if not alive:
-        break
-      time.sleep(0.02)
-    for process in self.processes:
-      self.signal_group(process, signal.SIGKILL)
-      process.wait()
-
-  def signal_group(self, process, number):
-    try:
-      os.killpg(process.pid, number)
-    except ProcessLookupError:
-      pass
-    except PermissionError:
-      if self.group_exists(process):
-        raise
-
-  def group_exists(self, process):
-    try:
-      os.killpg(process.pid, 0)
-      return True
-    except ProcessLookupError:
-      return False
-    except PermissionError:
-      # macOS can deny signal probes after the last owned group member exits.
-      groups = subprocess.check_output(["/bin/ps", "-axo", "pgid="], text=True).split()
-      return str(process.pid) in groups
 
 
 if __name__ == "__main__":

@@ -1,0 +1,51 @@
+import AppKit
+import Foundation
+import MonoDeckCore
+import Testing
+
+@testable import MonoDeck
+
+@MainActor func eventually(
+  diagnostics: @autoclosure () -> String = "", sourceLocation: SourceLocation = #_sourceLocation,
+  _ condition: () -> Bool
+) async throws {
+  let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+  while !condition(), ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  try #require(condition(), "\(diagnostics())", sourceLocation: sourceLocation)
+}
+
+@MainActor final class QuitProbe {
+  weak var delegate: AppDelegate?
+  var replies: [NSApplication.TerminateReply] = []
+
+  func request(_ application: NSApplication) {
+    guard let delegate else {
+      Issue.record("Missing application delegate")
+      return
+    }
+    replies.append(delegate.applicationShouldTerminate(application))
+  }
+}
+
+@MainActor final class RepositoryReadClock {
+  private(set) var now = ContinuousClock.now
+  func advance(_ duration: Duration) { now = now.advanced(by: duration) }
+}
+
+final class DiskCacheTestClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = Date(timeIntervalSince1970: 1_800_000_000)
+  var now: Date { lock.withLock { value } }
+  func advance(_ seconds: TimeInterval) { lock.withLock { value.addTimeInterval(seconds) } }
+}
+
+final class RepositoryReadCounts: @unchecked Sendable {
+  private let lock = NSLock()
+  private var counts: [String: Int] = [:]
+  var diagnostics: RepositoryReadDiagnostics {
+    .init { [self] event in lock.withLock { counts[event.name, default: 0] += event.count } }
+  }
+  func count(_ name: String) -> Int { lock.withLock { counts[name, default: 0] } }
+}

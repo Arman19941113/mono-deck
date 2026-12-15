@@ -17,10 +17,8 @@ final class AppUpdateModel {
   private(set) var update: AppUpdate?
   private(set) var installerURL: URL?
   private(set) var checking = false
-  private(set) var downloading = false
   private(set) var downloadProgress: AppUpdateDownloadProgress?
   private(set) var installing = false
-  private(set) var restartPending = false
   private var checked = false
   private(set) var error: String?
   private(set) var errorDetails: String?
@@ -35,7 +33,9 @@ final class AppUpdateModel {
   private var requestID = UUID()
   private var prepared: PreparedAppUpdate?
   var supportsUpdateChecks: Bool { service.releasesURL != nil }
-  var working: Bool { checking || downloading || installing || restartPending }
+  var downloading: Bool { downloadProgress != nil }
+  var restartPending: Bool { prepared != nil }
+  var working: Bool { checking || installing || restartPending }
   var needsTerminationPreparation: Bool {
     task != nil || cleanupTask != nil || installerURL != nil || restartPending
   }
@@ -118,18 +118,14 @@ final class AppUpdateModel {
     }
     runInstallation { [self] id in
       if installerURL == nil {
-        downloading = true
         downloadProgress = .downloading(receivedBytes: 0, totalBytes: update.asset.size)
         let url = try await service.download(update) { [weak self] progress in
           Task { @MainActor [weak self] in
-            guard let self, self.requestID == id, self.downloading else { return }
             // A queued byte report must not restore the download UI after verification starts.
-            if case .verifying = self.downloadProgress { return }
-            if case .downloading(let received, _) = progress,
-              case .downloading(let previous, _) = self.downloadProgress, received < previous
-            {
-              return
-            }
+            guard let self, self.requestID == id,
+              case .downloading(let previous, _) = self.downloadProgress
+            else { return }
+            if case .downloading(let received, _) = progress, received < previous { return }
             self.downloadProgress = progress
           }
         }
@@ -138,7 +134,6 @@ final class AppUpdateModel {
           return
         }
         installerURL = url
-        downloading = false
         downloadProgress = nil
       }
       guard let installerURL else { return }
@@ -169,7 +164,6 @@ final class AppUpdateModel {
     task = Task {
       defer {
         if requestID == id {
-          downloading = false
           downloadProgress = nil
           installing = false
           task = nil
@@ -210,7 +204,6 @@ final class AppUpdateModel {
     automaticCheck = false
     automaticUpdatePending = false
     checking = false
-    downloading = false
     downloadProgress = nil
     installing = false
   }
@@ -236,7 +229,7 @@ final class AppUpdateModel {
   }
 
   func approveExit() -> Bool {
-    guard let prepared else { return !restartPending }
+    guard let prepared else { return true }
     do {
       try installer.approveExit(prepared)
       return true
@@ -249,7 +242,6 @@ final class AppUpdateModel {
   func restart(afterPreparing prepared: PreparedAppUpdate) {
     guard !restartPending else { return }
     self.prepared = prepared
-    restartPending = true
     requestRestart()
   }
 
@@ -327,7 +319,6 @@ final class AppUpdateModel {
     handoffTask?.cancel()
     handoffTask = nil
     prepared = nil
-    restartPending = false
   }
 
   private func discardInstaller() {
@@ -338,11 +329,11 @@ final class AppUpdateModel {
   private func errorText(_ error: Error) -> String {
     switch (error as? MonoDeckError)?.code {
     case "update-asset-unavailable": text.string(.uiLatestReleaseHasNoCompatibleInstallerYetCheck)
-    case "update-integrity-failed": text.string(.uiInstallerVerificationFailedPleaseDownloadAgain)
+    case "update-integrity-failed", "update-request-failed": text.message(error)
     case "update-version-invalid": text.string(.uiReleaseVersionCouldNotBeComparedPleaseCheck)
     case "update-location-unwritable": text.string(.uiMonoDeckCanTUpdateInLocationMoveWritable)
-    case "update-system-unsupported": text.string(.uiUpdateRequiresNewerVersionOfMacOS)
-    case "update-exit-timeout": text.string(.uiMonoDeckDidNotExitInTimeUpdateWas)
+    case "update-system-unsupported": text.message(.updateRequiresNewerVersionOfMacOS)
+    case "update-exit-timeout": text.message(.monoDeckDidNotExitInTimeUpdateWas)
     default:
       if update == nil {
         text.string(.uiUpdateCheckFailureDescription)

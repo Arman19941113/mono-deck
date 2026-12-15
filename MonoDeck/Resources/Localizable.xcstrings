@@ -7,13 +7,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another operation is in progress. Please try again when it finishes."
+            "value": "Another operation is in progress. Try again when it finishes."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在执行其他操作，请完成后重试。"
+            "value": "正在执行其他操作，请稍后重试。"
           }
         }
       }
@@ -24,13 +24,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The current operation is finishing cancellation. Please try again when it finishes."
+            "value": "Wait for the current operation to stop, then try again."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前操作正在取消收尾，请完成后重试。"
+            "value": "正在取消当前操作，请等操作停止后重试。"
           }
         }
       }
@@ -92,13 +92,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workspace maintenance failed. Retry maintenance before starting this operation."
+            "value": "Workspace maintenance didn’t finish. Retry to continue."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区维护失败，请重试维护后再执行此操作。"
+            "value": "工作区维护尚未完成，请重试。"
           }
         }
       }
@@ -143,13 +143,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The workspace is being prepared. Please try again when it finishes."
+            "value": "The workspace is being prepared. Try again when it’s ready."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区正在准备，请完成后重试。"
+            "value": "正在准备工作区，请稍后重试。"
           }
         }
       }
@@ -211,13 +211,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The workspace has changed. Close this form and open it again."
+            "value": "The workspace has changed. Close this form and reopen it."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区已切换，请关闭此表单后重新打开。"
+            "value": "工作区已发生变化。请关闭并重新打开此表单。"
           }
         }
       }
@@ -256,6 +256,23 @@
         }
       }
     },
+    "dialog.deleteCheckedOutBranches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local branches checked out in the selected linked worktrees will be deleted. Unmerged commits may become unreachable."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将删除所列链接工作树当前检出的本地分支。未合并的提交可能无法再访问。"
+          }
+        }
+      }
+    },
     "dialog.deleteMemberWorktrees": {
       "extractionState": "manual",
       "localizations": {
@@ -281,6 +298,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除 %lld 个工作树？"
+          }
+        }
+      }
+    },
+    "dialog.deleteWorktreeFiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleting a linked worktree permanently removes all its files, including files ignored by Git."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除链接工作树会永久移除其中的所有文件，包括被 Git 忽略的文件。"
           }
         }
       }
@@ -387,6 +421,23 @@
         }
       }
     },
+    "dialog.removeOnlyRecordEntries": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the workspace entries for the targets below will be removed. No files or branches will be deleted."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅移除以下目标的工作区登记项，不会删除文件或分支。"
+          }
+        }
+      }
+    },
     "dialog.softwareUpdate": {
       "extractionState": "manual",
       "localizations": {
@@ -410,13 +461,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app’s bundled CLI could not run."
+            "value": "The bundled CLI failed to run. Reinstall MonoDeck and try again."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "App 内置的 CLI 无法运行，请重新安装 MonoDeck。"
+            "value": "内置 CLI 运行失败，请重新安装 MonoDeck 后重试。"
           }
         }
       }
@@ -427,30 +478,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app’s bundled CLI is missing or not executable."
+            "value": "The bundled CLI is missing or can’t be executed. Reinstall MonoDeck and try again."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "App 内置的 CLI 缺失或无法执行，请重新安装 MonoDeck。"
-          }
-        }
-      }
-    },
-    "message.baseBranchIsUnavailableFixOriginHEADIn": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Base branch is unavailable. Fix origin/HEAD in an external Git tool and retry."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基准分支不可用，请使用外部 Git 工具修复 origin/HEAD 后重试。"
+            "value": "内置 CLI 缺失或无法执行，请重新安装 MonoDeck 后重试。"
           }
         }
       }
@@ -467,7 +501,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "分支 %1$@ 正由工作树 %2$@ 使用。"
+            "value": "分支“%1$@”正由工作树 %2$@ 使用。"
           }
         }
       }
@@ -495,13 +529,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Branch target: %1$@. Completed effects are retained."
+            "value": "The target branch was '%1$@'. Changes already made remain in place."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "目标分支：%1$@。已完成的效果已保留。"
+            "value": "目标分支为“%1$@”。已完成的更改仍然有效。"
           }
         }
       }
@@ -547,7 +581,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld 个更改路径将移入废纸篓。"
+            "value": "%1$lld 个有更改的路径将移入废纸篓。"
           }
         }
       }
@@ -576,7 +610,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld 个更改路径将被永久删除。"
+            "value": "%1$lld 个有更改的路径将被永久删除。"
           }
         }
       }
@@ -593,7 +627,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "改动已恢复，但找不到用于清理的临时 stash。"
+            "value": "更改已恢复，但未找到可清理的临时 stash。"
           }
         }
       }
@@ -604,13 +638,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check ~/.local/bin ownership and permissions. MonoDeck requires user-owned directories without group or world write access."
+            "value": "You must own ~/.local and ~/.local/bin and have write access to both. Neither directory can allow group or world write access."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "请检查 ~/.local/bin 的所有者和权限。MonoDeck 要求目录归当前用户所有，且用户组和其他用户没有写入权限。"
+            "value": "请检查 ~/.local 和 ~/.local/bin。两个目录都必须归当前用户所有，且只有当前用户可以写入。"
           }
         }
       }
@@ -786,7 +820,7 @@
       }
     },
     "message.context": {
-      "comment": "A file path followed by a localized underlying error.",
+      "comment": "A context label or path followed by its value or an underlying error.",
       "extractionState": "manual",
       "localizations": {
         "en-US": {
@@ -826,13 +860,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not automatically commit workspace files. Saved resources and file changes were kept; the specified files may be staged. Check your Git identity, signing configuration and repository state, then retry. %1$@"
+            "value": "Couldn’t commit workspace files automatically. Saved resources and file changes were kept. Some files may be staged. Check your Git identity, signing configuration, and repository state before retrying. %1$@"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法自动提交工作区文件。已保存的资源和文件变化已保留，指定文件可能已暂存。请检查 Git 身份、签名配置和仓库状态后重试。%1$@"
+            "value": "无法自动提交工作区文件。已保存的资源和文件更改均已保留，部分文件可能已暂存。请检查 Git 身份、签名配置和仓库状态后重试。%1$@"
           }
         }
       }
@@ -883,7 +917,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法检查工作区文件改动。"
+            "value": "无法检查工作区文件更改。"
           }
         }
       }
@@ -962,13 +996,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not finish restoring workspace changes. Stash %1$@ was kept; completed workspace commits were kept. Check the working tree and index for conflicts before restoring it manually with git stash apply --index %2$@. %3$@"
+            "value": "MonoDeck couldn’t fully restore the workspace changes. Stash %1$@ and completed workspace commits were kept. Check the working tree and index for conflicts before restoring the changes manually with git stash apply --index %2$@. %3$@"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法完成工作区改动恢复。stash %1$@ 和已完成的工作区提交均已保留。请检查工作树及暂存区冲突，再使用 git stash apply --index %2$@ 手动恢复。%3$@"
+            "value": "未能完全恢复工作区更改。stash %1$@ 和已完成的工作区提交均已保留。请先检查工作树和暂存区是否有冲突，再使用 git stash apply --index %2$@ 手动恢复更改。%3$@"
           }
         }
       }
@@ -1183,13 +1217,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not stash workspace changes before updating the workflow skill; the bundled skill was not installed.%1$@ %2$@"
+            "value": "MonoDeck couldn’t save workspace changes to a stash before updating the workflow skill. The bundled skill was not installed.%1$@ %2$@"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新工作流技能前无法将工作区改动存入 stash，内置技能未安装。%1$@ %2$@"
+            "value": "更新工作流技能前无法将工作区更改存入 stash，内置技能未安装。%1$@ %2$@"
           }
         }
       }
@@ -1207,23 +1241,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法更新 .gitignore：%1$@"
-          }
-        }
-      }
-    },
-    "message.couldNotVerifyBranchDeletion": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not verify branch deletion: %1$@"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法验证分支删除结果：%1$@"
           }
         }
       }
@@ -1262,36 +1279,19 @@
         }
       }
     },
-    "message.currentBranchIsNotBaseBranch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Current branch is not the Base branch."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前分支不是基准分支。"
-          }
-        }
-      }
-    },
     "message.currentLocalBranchWillBePermanentlyDeletedIncluding": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Current local branch '%1$@' will be permanently deleted, including unmerged commits."
+            "value": "The current local branch '%1$@' will be permanently deleted. Unmerged commits may become unreachable."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前本地分支“%1$@”将被永久删除，包括未合并的提交。"
+            "value": "将永久删除当前本地分支“%1$@”。未合并的提交可能无法再访问。"
           }
         }
       }
@@ -1387,13 +1387,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The downloaded installer is incomplete. Please try again."
+            "value": "The download is incomplete. Download the update again."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载的安装包不完整，请重试。"
+            "value": "安装包下载不完整，请重新下载。"
           }
         }
       }
@@ -1608,13 +1608,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fetched Base branch is unavailable."
+            "value": "The fetched base branch is unavailable."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "拉取的基准分支不可用。"
+            "value": "获取的基准分支不可用。"
           }
         }
       }
@@ -1954,7 +1954,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "未找到同名本地分支或远端跟踪分支，已从 %1$@ 创建。"
+            "value": "未找到同名的本地分支或远端跟踪分支，已从 %1$@ 创建分支。"
           }
         }
       }
@@ -2033,13 +2033,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The installer checksum does not match. Please try again."
+            "value": "The installer checksum doesn’t match. Download the update again."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装包校验不匹配，请重试。"
+            "value": "安装包校验值不匹配，请重新下载更新。"
           }
         }
       }
@@ -2073,7 +2073,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装包中不是预期版本的 MonoDeck。"
+            "value": "安装包中的 MonoDeck 版本与预期不符。"
           }
         }
       }
@@ -2237,13 +2237,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Linked worktrees for repositories containing submodules are not supported: %1$@"
+            "value": "Can’t create a worktree for %1$@ because the starting commit contains Git submodules."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "不支持为包含子模块的仓库创建链接工作树：%1$@"
+            "value": "仓库 %1$@ 的起始提交包含 Git 子模块，无法创建工作树。"
           }
         }
       }
@@ -2260,7 +2260,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "对应的本地主分支 %@ 不存在。"
+            "value": "本地默认分支“%@”不存在。"
           }
         }
       }
@@ -2311,7 +2311,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仓库 %1$@ 缺少可用的本地起始提交。请检查该仓库本地的 origin/HEAD 和对应的远端跟踪分支，再重试。"
+            "value": "仓库 %1$@ 没有可用的分支起点提交。请检查本地的 origin/HEAD 和对应的远端跟踪分支后重试。"
           }
         }
       }
@@ -2356,7 +2356,7 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The worktree directory and Git registration are missing; only the workspace record entry will be removed. No branch will be deleted."
+            "value": "The worktree directory and Git registration are missing. Only the workspace record entry will be removed. No branch will be deleted."
           }
         },
         "zh-Hans-CN": {
@@ -2628,13 +2628,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Operation cancelled; completed resources were kept."
+            "value": "Operation cancelled. Changes already made remain in place."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "操作已取消，已完成的资源已保留。"
+            "value": "操作已取消。已完成的更改仍然有效。"
           }
         }
       }
@@ -2673,36 +2673,19 @@
         }
       }
     },
-    "message.registeredWorktreeHEADIsUnreadable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Registered worktree HEAD is unreadable: %1$@"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取已登记工作树的 HEAD：%1$@"
-          }
-        }
-      }
-    },
     "message.reinstallMonoDeckCliLinkLocalBinMonoDeckCli": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reinstall mono-deck to link ~/.local/bin/mono-deck to this app’s bundled CLI."
+            "value": "Install or reinstall mono-deck to link ~/.local/bin/mono-deck to the CLI bundled with this app."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "请重新安装 mono-deck，将 ~/.local/bin/mono-deck 链接到当前 App 内置的 CLI。"
+            "value": "请安装或重新安装 mono-deck，将 ~/.local/bin/mono-deck 链接到此应用内置的 CLI。"
           }
         }
       }
@@ -2713,13 +2696,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The release contains an unsupported installer checksum."
+            "value": "This release uses an unsupported checksum format. Check the release page for updates."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "发布版本提供的安装包校验格式不受支持。"
+            "value": "此版本的安装包校验值格式不受支持。请前往发布页面查看更新。"
           }
         }
       }
@@ -2730,13 +2713,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The release has no installer checksum."
+            "value": "This release has no installer checksum. Check the release page for updates."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "发布版本未提供安装包校验值。"
+            "value": "此版本未提供安装包校验值。请前往发布页面查看更新。"
           }
         }
       }
@@ -2832,13 +2815,30 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The repository changed or became unavailable during the update. Completed effects were kept. Review its current state and retry."
+            "value": "The repository changed or became unavailable during the update. Changes already made remain in place. Check the repository before retrying."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新期间仓库发生变化或已不可用。已完成的效果已保留，请核对当前状态后重试。"
+            "value": "更新期间，仓库发生了变化或已不可用。已完成的更改仍然有效。请检查仓库状态后重试。"
+          }
+        }
+      }
+    },
+    "message.repositoryCloneRetainedAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local repository clone was kept at %1$@."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库的本地克隆保留在 %1$@。"
           }
         }
       }
@@ -2856,6 +2856,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "该仓库的本地克隆将移入废纸篓。"
+          }
+        }
+      }
+    },
+    "message.repositoryDirectoryChangedAndKept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original directory was replaced. MonoDeck kept the new directory.\n%1$@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原目录已被替换，MonoDeck 已保留新目录。\n%1$@"
           }
         }
       }
@@ -2917,13 +2934,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repository is still used by worktrees outside MonoDeck’s workspace record. Resolve them outside MonoDeck first. No resources were changed.\n%1$@"
+            "value": "These worktrees still use the repository and are not registered in this workspace. Manage them with Git before retrying.\n%1$@"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "MonoDeck 工作区登记之外的工作树仍在使用此仓库，请先在 MonoDeck 之外处理。资源未被修改。\n%1$@"
+            "value": "以下工作树仍在使用此仓库，但未在当前工作区登记。请先用 Git 处理这些工作树，再重试。\n%1$@"
           }
         }
       }
@@ -3155,7 +3172,7 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The update installation plan is invalid."
+            "value": "The update installation plan is invalid. Check for updates again."
           }
         },
         "zh-Hans-CN": {
@@ -3280,7 +3297,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树有更改。"
+            "value": "工作树有未提交的更改。"
           }
         }
       }
@@ -3314,7 +3331,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "丢弃工作区改动要求目标是普通文件：%1$@"
+            "value": "只能丢弃普通文件的工作区更改：%1$@"
           }
         }
       }
@@ -3325,13 +3342,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workspace changes and their index state were restored, but stash %1$@ could not be removed. Do not apply it again. %2$@"
+            "value": "Workspace changes and the index were restored. MonoDeck couldn’t remove stash %1$@. Do not apply it again. %2$@"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区改动及暂存状态已恢复，但无法移除 stash %1$@。请勿再次应用它。%2$@"
+            "value": "工作区更改和暂存区状态已恢复，但无法移除 stash %1$@。请勿再次应用此 stash。%2$@"
           }
         }
       }
@@ -3348,7 +3365,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区改动已恢复。"
+            "value": "工作区更改已恢复。"
           }
         }
       }
@@ -3416,7 +3433,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在工作区切换到分支「%1$@」，再导入工作区配置。"
+            "value": "请先将工作区切换到分支“%1$@”，再导入工作区配置。"
           }
         }
       }
@@ -3512,13 +3529,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workspace record save and verification failed. Resources were kept; inspect the workspace record before retrying."
+            "value": "Couldn’t confirm whether the workspace record was saved. Check the record and the files on disk before retrying."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区登记保存和校验失败，资源已保留。请检查工作区登记后重试。"
+            "value": "无法确认工作区登记是否已保存。请先核对工作区登记和磁盘上的文件，再重试。"
           }
         }
       }
@@ -3552,7 +3569,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区根目录与其记录不一致。"
+            "value": "工作区根目录与工作区登记不一致。"
           }
         }
       }
@@ -3614,13 +3631,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The worktree or its base changed during the update. Review its current state and retry."
+            "value": "The worktree or its base branch changed during the update. Check the current state before retrying."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新期间工作树或基准发生了变化。请检查当前状态后重试。"
+            "value": "更新期间，工作树或基准分支发生了变化。请检查当前状态后重试。"
           }
         }
       }
@@ -3790,7 +3807,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "变基后将无法以快进方式推送到 %@。"
+            "value": "变基后将无法以快进方式推送到“%@”。"
           }
         }
       }
@@ -3801,13 +3818,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rebasing would affect a protected group path or its root .gitignore."
+            "value": "Rebasing would affect a protected path in the group or the .gitignore file at the group root."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "变基会影响分组受保护的路径或组根的 .gitignore。"
+            "value": "变基会影响分组内受保护的路径或分组根目录下的 .gitignore 文件。"
           }
         }
       }
@@ -3880,36 +3897,19 @@
         }
       }
     },
-    "message.worktreeUpdateBaseUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The base branch does not identify an available local commit."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基准分支未指向可用的本地提交。"
-          }
-        }
-      }
-    },
     "message.worktreeUpdateCannotFastForward": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The current branch cannot fast-forward to the base branch."
+            "value": "The local default branch can’t be fast-forwarded to the default branch on origin."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前分支无法快进到基准分支。"
+            "value": "本地默认分支无法快进到 origin 的默认分支。"
           }
         }
       }
@@ -4487,7 +4487,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "删除目标中的工作树均已离开原路径。"
+            "value": "所有目标工作树都已从原路径移除。"
           }
         }
       }
@@ -4498,7 +4498,7 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktrees still present"
+            "value": "Worktrees still at their original paths"
           }
         },
         "zh-Hans-CN": {
@@ -5076,13 +5076,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "No workspace configuration changes needed"
+            "value": "Workspace configuration import skipped"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区配置无需变更"
+            "value": "已跳过导入工作区配置"
           }
         }
       }
@@ -5104,6 +5104,23 @@
         }
       }
     },
+    "result.workspaceImportUnchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No workspace configuration changes needed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区配置无需变更"
+          }
+        }
+      }
+    },
     "result.workspaceImportWarnings": {
       "extractionState": "manual",
       "localizations": {
@@ -5117,6 +5134,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作区配置导入完成，请查看提示"
+          }
+        }
+      }
+    },
+    "result.workspaceMaintenanceCancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace maintenance cancelled"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消工作区维护"
+          }
+        }
+      }
+    },
+    "result.workspaceMaintenanceFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace maintenance failed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区维护失败"
           }
         }
       }
@@ -5416,13 +5467,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The terminal directory is unavailable."
+            "value": "The terminal’s working directory is unavailable."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "终端的工作目录不可用。"
+            "value": "终端工作目录不可用。"
           }
         }
       }
@@ -5456,7 +5507,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "结束会话并重启"
+            "value": "结束会话并重新启动"
           }
         }
       }
@@ -5501,13 +5552,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Expand group to see terminal tasks"
+            "value": "Expand %1$@ to show %2$@ active terminals"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "展开分组查看终端任务"
+            "value": "展开“%1$@”，查看 %2$@ 个正在运行任务的终端"
           }
         }
       }
@@ -5569,13 +5620,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "These worktrees have terminal tasks running in the foreground."
+            "value": "Foreground tasks are still running in these worktrees."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "以下工作树的终端有正在运行的前台任务。"
+            "value": "以下工作树中仍有前台任务在运行。"
           }
         }
       }
@@ -5712,23 +5763,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已添加"
-          }
-        }
-      }
-    },
-    "ui.added2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Added"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新增"
           }
         }
       }
@@ -5955,13 +5989,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Comparison unavailable"
+            "value": "Behind count unavailable"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法比较基准分支"
+            "value": "无法获取落后提交数"
           }
         }
       }
@@ -5972,13 +6006,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Branch Name"
+            "value": "Initial Branch Name"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "分支名称"
+            "value": "初始分支名"
           }
         }
       }
@@ -6193,13 +6227,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restart to change language?"
+            "value": "Restart MonoDeck to change the language?"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新启动以更改语言？"
+            "value": "重新启动 MonoDeck 以切换语言？"
           }
         }
       }
@@ -6375,18 +6409,19 @@
       }
     },
     "ui.chooseTool": {
+      "comment": "The argument is a localized tool category, such as Editor.",
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose tool"
+            "value": "Choose tool (%1$@)"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择工具"
+            "value": "选择工具（%1$@）"
           }
         }
       }
@@ -6421,23 +6456,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无更改"
-          }
-        }
-      }
-    },
-    "ui.cleanedUp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cleaned up"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已清理"
           }
         }
       }
@@ -6523,6 +6541,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭"
+          }
+        }
+      }
+    },
+    "ui.collapseItem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse %1$@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折叠“%1$@”"
           }
         }
       }
@@ -6647,30 +6682,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Completed items are kept when cancelled."
+            "value": "Completed changes are kept if you cancel."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消后保留已完成项。"
-          }
-        }
-      }
-    },
-    "ui.completedWithWarnings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Completed with warnings"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已完成，有提示"
+            "value": "取消后会保留已完成的更改。"
           }
         }
       }
@@ -6726,23 +6744,6 @@
         }
       }
     },
-    "ui.conflict": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conflict"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "冲突"
-          }
-        }
-      }
-    },
     "ui.continue": {
       "extractionState": "manual",
       "localizations": {
@@ -6777,6 +6778,23 @@
         }
       }
     },
+    "ui.copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
     "ui.copyPath": {
       "extractionState": "manual",
       "localizations": {
@@ -6800,13 +6818,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t complete the operation. See Details for the diagnostic information."
+            "value": "Couldn’t complete the operation. See the details for more information."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法完成操作，请展开详细信息查看诊断信息。"
+            "value": "无法完成操作，请查看详细信息。"
           }
         }
       }
@@ -6998,6 +7016,23 @@
         }
       }
     },
+    "ui.defaultGroupBranchName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defaults to the group name"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认使用分组名称"
+          }
+        }
+      }
+    },
     "ui.delete": {
       "extractionState": "manual",
       "localizations": {
@@ -7151,6 +7186,24 @@
         }
       }
     },
+    "ui.detachedHeadAt": {
+      "comment": "The argument is the abbreviated commit ID when HEAD is detached.",
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detached at %1$@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HEAD 已分离（%1$@）"
+          }
+        }
+      }
+    },
     "ui.details": {
       "extractionState": "manual",
       "localizations": {
@@ -7197,7 +7250,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "已丢弃受管文件改动"
+            "value": "已丢弃受管文件的更改"
           }
         }
       }
@@ -7355,19 +7408,19 @@
         }
       }
     },
-    "ui.expandOrCollapse": {
+    "ui.expandItem": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Expand or collapse"
+            "value": "Expand %1$@"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "展开或折叠"
+            "value": "展开“%1$@”"
           }
         }
       }
@@ -7474,6 +7527,23 @@
         }
       }
     },
+    "ui.fileAdded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增"
+          }
+        }
+      }
+    },
     "ui.filterRepositories": {
       "extractionState": "manual",
       "localizations": {
@@ -7497,13 +7567,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finishing current item before cancellation…"
+            "value": "Finishing the current item before stopping…"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在完成当前项，随后取消…"
+            "value": "完成当前项后将停止操作…"
           }
         }
       }
@@ -7548,13 +7618,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fetch the same-name branch from origin regardless of the configured upstream, then fast-forward or rebase. If the branch is absent on origin, omit the worktree from the results."
+            "value": "Fetch the branch on origin that matches the current branch name, then fast-forward or rebase. The configured upstream is ignored. Worktrees without a matching branch and group roots without origin are skipped."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "从 origin 获取同名分支后快进或变基，与上游设置无关。远端没有同名分支时忽略该工作树。"
+            "value": "从 origin 获取与当前分支同名的分支，然后快进或变基。此操作忽略上游设置。远端没有同名分支时跳过该工作树。工作区未配置 origin 时跳过分组根工作树。"
           }
         }
       }
@@ -7593,6 +7663,23 @@
         }
       }
     },
+    "ui.gitConflictStatus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflict (%1$@)"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲突（%1$@）"
+          }
+        }
+      }
+    },
     "ui.gitDetailsRefreshFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -7606,23 +7693,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Git 详情刷新失败"
-          }
-        }
-      }
-    },
-    "ui.gitFileStatusHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@: %2$@"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@：%2$@"
           }
         }
       }
@@ -7826,7 +7896,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装并重启"
+            "value": "安装并重新启动"
           }
         }
       }
@@ -7844,23 +7914,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "安装 mono-deck"
-          }
-        }
-      }
-    },
-    "ui.installed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installed"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已安装"
           }
         }
       }
@@ -7912,23 +7965,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已安装工作流技能"
-          }
-        }
-      }
-    },
-    "ui.installerVerificationFailedPleaseDownloadAgain": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installer verification failed. Please download it again."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装包校验失败，请重新下载。"
           }
         }
       }
@@ -8137,6 +8173,23 @@
         }
       }
     },
+    "ui.messageWithDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@\n\nDetails:\n%2$@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@\n\n详细信息：\n%2$@"
+          }
+        }
+      }
+    },
     "ui.modified": {
       "extractionState": "manual",
       "localizations": {
@@ -8167,23 +8220,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法在当前位置更新 MonoDeck，请将应用移至可写入的 Applications 文件夹后重试。"
-          }
-        }
-      }
-    },
-    "ui.monoDeckDidNotExitInTimeUpdateWas": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MonoDeck did not exit in time. The update was not installed. Please try again."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MonoDeck 未能及时退出，尚未安装更新，请重试。"
           }
         }
       }
@@ -8252,23 +8288,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "移入废纸篓"
-          }
-        }
-      }
-    },
-    "ui.moved": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Moved"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移动"
           }
         }
       }
@@ -8500,13 +8519,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only saves repository and group structure, not files, history, or current branch state."
+            "value": "The configuration saves the repository and group structure. It excludes files, commit history, and current branch state."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅保存仓库与分组结构，不备份文件、历史或当前分支状态。"
+            "value": "配置仅保存仓库和分组结构，不包含文件、提交历史或当前分支状态。"
           }
         }
       }
@@ -8558,6 +8577,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在打开工作区…"
+          }
+        }
+      }
+    },
+    "ui.operationDeleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除"
           }
         }
       }
@@ -8789,13 +8825,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The update will install after MonoDeck quits, then MonoDeck will reopen."
+            "value": "MonoDeck will quit, install the update, and reopen."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "退出后将自动安装更新并重新打开。"
+            "value": "MonoDeck 将退出，安装更新后自动重新打开。"
           }
         }
       }
@@ -8993,13 +9029,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktrees already include the latest commits from their matching branches on origin"
+            "value": "No worktrees need updates from matching branches on origin"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "各工作树已包含 origin 同名分支的最新提交"
+            "value": "无需从 origin 的同名分支更新工作树"
           }
         }
       }
@@ -9016,7 +9052,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "远程默认分支"
+            "value": "远端默认分支"
           }
         }
       }
@@ -9055,19 +9091,36 @@
         }
       }
     },
+    "ui.renamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renamed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名"
+          }
+        }
+      }
+    },
     "ui.repositoriesNeedNoUpdate": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Local default branches already include the latest commits from origin"
+            "value": "Local default branches are up to date with origin"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "各仓库的本地主分支已包含 origin 默认分支的最新提交"
+            "value": "本地默认分支无需同步"
           }
         }
       }
@@ -9169,7 +9222,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "已恢复工作区改动"
+            "value": "已恢复工作区更改"
           }
         }
       }
@@ -9268,6 +9321,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "在访达中显示"
+          }
+        }
+      }
+    },
+    "ui.reverted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reverted"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤销"
           }
         }
       }
@@ -9397,13 +9467,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Select one or more folders to find Git repositories. Their remote URLs will be used to clone into this workspace."
+            "value": "Select folders to scan for Git repositories. MonoDeck clones the repositories you choose from their remotes."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择一个或多个文件夹以查找 Git 仓库，随后可选择要从远端克隆到此工作区的仓库。"
+            "value": "选择要扫描的文件夹。MonoDeck 会从远端克隆你选中的 Git 仓库。"
           }
         }
       }
@@ -9539,7 +9609,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "仍显示上次结果。"
+            "value": "当前显示的是上次的结果。"
           }
         }
       }
@@ -9635,13 +9705,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start Codex from the workspace root to discover the workflow skill."
+            "value": "Start Codex in the workspace root so it can find the workflow skill."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "从工作区根目录启动 Codex 以发现工作流技能。"
+            "value": "从工作区根目录启动 Codex，以便它找到工作流技能。"
           }
         }
       }
@@ -9658,7 +9728,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "已暂存工作区改动至 stash"
+            "value": "已将工作区更改存入 stash"
           }
         }
       }
@@ -9710,6 +9780,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "废纸篓：%1$@"
+          }
+        }
+      }
+    },
+    "ui.typeChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type changed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "类型变更"
           }
         }
       }
@@ -9845,7 +9932,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装完成后将重启 MonoDeck。"
+            "value": "安装完成后，MonoDeck 将重新启动。"
           }
         }
       }
@@ -9907,13 +9994,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default branch updated"
+            "value": "Updated origin/HEAD"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认分支已更新"
+            "value": "已更新 origin/HEAD"
           }
         }
       }
@@ -9958,13 +10045,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remote refs updated"
+            "value": "Tracking refs updated"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "远程跟踪引用已更新"
+            "value": "已更新远端跟踪引用"
           }
         }
       }
@@ -10043,30 +10130,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fetch the default branch advertised by origin, refresh origin/HEAD, and fast-forward the matching local branch in each repository."
+            "value": "Fetch each repository’s default branch from origin, update origin/HEAD, and fast-forward the local branch with the same name."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "获取各仓库 origin 的默认分支，刷新 origin/HEAD，并快进同名本地分支。"
-          }
-        }
-      }
-    },
-    "ui.updateRequiresNewerVersionOfMacOS": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This update requires a newer version of macOS."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此更新需要更高版本的 macOS。"
+            "value": "从各仓库的 origin 获取默认分支，更新 origin/HEAD，并快进同名的本地分支。"
           }
         }
       }
@@ -10100,7 +10170,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在等待当前操作结束，随后继续重启。"
+            "value": "正在等待当前操作完成，以便重新启动 MonoDeck。"
           }
         }
       }
@@ -10128,13 +10198,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Review and close the operation results to continue restarting."
+            "value": "Review and close the operation results so MonoDeck can restart."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "查看并关闭操作结果后，将继续重启。"
+            "value": "请查看并关闭操作结果，以便 MonoDeck 重新启动。"
           }
         }
       }
@@ -10145,13 +10215,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Review and close operation results"
+            "value": "Review and close the operation results"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先查看并关闭操作结果"
+            "value": "请查看并关闭操作结果"
           }
         }
       }
@@ -10179,13 +10249,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fast-forward or rebase onto the default branch from origin. Skip a rebase that would prevent a fast-forward push to the same-name branch. Group roots without an origin are skipped."
+            "value": "Fast-forward or rebase the current branch onto the default branch from origin. Skip the rebase if it would require a force push to the matching remote branch. Skip group roots when the workspace has no origin."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "获取 origin 的默认分支后快进或变基。如果变基会导致无法快进推送到远端同名分支，则跳过。没有 origin 的分组根也会跳过。"
+            "value": "将当前分支快进或变基到 origin 的默认分支。如果变基后需要强制推送到远端同名分支，则跳过变基。工作区未配置 origin 时跳过分组根工作树。"
           }
         }
       }
@@ -10343,6 +10413,23 @@
         }
       }
     },
+    "ui.workflowSkillNotEnabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workflow skill wasn’t enabled. %1$@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作流技能未启用。%1$@"
+          }
+        }
+      }
+    },
     "ui.workflowSkillUnavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -10356,23 +10443,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作流技能：不可用"
-          }
-        }
-      }
-    },
-    "ui.workflowSkillWasnTEnabled2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workflow skill wasn’t enabled. %1$@"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流技能未启用。%1$@"
           }
         }
       }
@@ -10496,36 +10566,36 @@
         }
       }
     },
-    "ui.workspaceReadOnly": {
+    "ui.workspaceMaintenanceRequired": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The workspace is read-only until maintenance succeeds. Displayed status may be out of date."
+            "value": "Retry maintenance to resume managing repositories and worktrees. The status shown may be out of date."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "维护成功前工作区仅可浏览，显示的状态可能不是最新。"
+            "value": "请重试维护，成功后即可继续管理仓库和工作树。当前显示的状态可能已过期。"
           }
         }
       }
     },
-    "ui.workspaceReadOnlyStatus": {
+    "ui.workspaceMaintenanceRequiredStatus": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workspace read-only"
+            "value": "Maintenance required"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区只读"
+            "value": "需要维护"
           }
         }
       }
@@ -10536,13 +10606,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktrees already include the latest commits from the default branches on origin"
+            "value": "No worktrees need updates from the default branches on origin"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "各工作树已包含 origin 默认分支的最新提交"
+            "value": "无需从 origin 的默认分支更新工作树"
           }
         }
       }

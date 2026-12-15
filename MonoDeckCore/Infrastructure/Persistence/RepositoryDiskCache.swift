@@ -16,7 +16,7 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
   private var detailUse = 0
   private var pendingDetails = Set<String>()
   private var invalidatedDetails = Set<String>()
-  private var invalidatedHistories = Set<RepositoryCacheRepositoryIdentity>()
+  private var invalidatedHistories = Set<RepositoryCacheIdentity>()
   private var accesses: [String: Date] = [:]
   private var persistedAccesses: [String: Date] = [:]
   private var pendingAccesses = Set<String>()
@@ -163,7 +163,7 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
     withMutation(create: false) { self.remove(self.entryURL(key: key, kind: "detail")) }
   }
 
-  public func invalidateHistory(for repository: RepositoryCacheRepositoryIdentity) async {
+  public func invalidateHistory(for repository: RepositoryCacheIdentity) async {
     guard !Task.isCancelled else { return }
     invalidatedHistories.insert(repository)
     withMutation(create: false) {
@@ -303,20 +303,17 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
   }
 
   @discardableResult private func remember(_ value: Detail, key: String) -> Bool {
-    guard maximumDetailCount > 0, value.memoryCost != Int.max,
-      value.memoryCost <= maximumMemoryBytes
-    else {
+    let cost = value.memoryCost
+    guard maximumDetailCount > 0, !exceedsMemoryBudget(cost) else {
       forgetDetail(key)
       return false
     }
-    var others = details.filter { $0.key != key }
-    while others.count >= maximumDetailCount
-      || exceedsMemoryBudget(
-        Self.addingCost(
-          others.values.reduce(0) { Self.addingCost($0, $1.memoryCost) }, value.memoryCost))
+    // Exclude the previous cost without cancelling a pending write for this key.
+    details.removeValue(forKey: key)
+    while details.count >= maximumDetailCount
+      || exceedsMemoryBudget(Self.addingCost(detailMemoryStatistics.estimatedBytes, cost))
     {
-      guard let oldest = others.min(by: { $0.value.lastUse < $1.value.lastUse }) else { break }
-      others.removeValue(forKey: oldest.key)
+      guard let oldest = details.min(by: { $0.value.lastUse < $1.value.lastUse }) else { break }
       forgetDetail(oldest.key)
     }
     var detail = value
@@ -377,7 +374,7 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
   }
 
   private func load<Value: Codable & Sendable>(
-    key: String, kind: String, repository: RepositoryCacheRepositoryIdentity,
+    key: String, kind: String, repository: RepositoryCacheIdentity,
     recordingAccess: Bool = true
   ) -> Value? {
     guard !Task.isCancelled, (try? checkDirectory(create: false)) != nil else { return nil }
@@ -453,7 +450,7 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
   }
 
   private func write<Value: Codable & Sendable>(
-    _ value: Value, key: String, kind: String, repository: RepositoryCacheRepositoryIdentity
+    _ value: Value, key: String, kind: String, repository: RepositoryCacheIdentity
   ) -> Bool {
     guard !Task.isCancelled, maximumBytes > 0, maximumEntryBytes > 0 else { return false }
     do {
@@ -684,12 +681,12 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
 
   private struct Entry<Value: Codable & Sendable>: Codable {
     let version: Int
-    let repository: RepositoryCacheRepositoryIdentity
+    let repository: RepositoryCacheIdentity
     let key: String
     let value: Value
   }
 
-  private struct Header: Decodable { let repository: RepositoryCacheRepositoryIdentity }
+  private struct Header: Decodable { let repository: RepositoryCacheIdentity }
 
   private struct File {
     let url: URL

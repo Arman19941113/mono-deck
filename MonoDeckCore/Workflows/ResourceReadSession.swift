@@ -23,16 +23,7 @@ public actor ResourceReadSession {
       repositoryProvider: nil)
   }
 
-  func prepareForInspection(
-    _ resource: Resource, in record: WorkspaceRecord, revalidateConfiguration: Bool,
-    repositoryProvider: @escaping @Sendable () async throws -> RepositoryInspection
-  ) async throws -> ResourceReadContext {
-    try await prepare(
-      resource, in: record, revalidateConfiguration: revalidateConfiguration,
-      repositoryProvider: repositoryProvider)
-  }
-
-  private func prepare(
+  func prepare(
     _ resource: Resource, in record: WorkspaceRecord,
     revalidateConfiguration: Bool,
     repositoryProvider: (@Sendable () async throws -> RepositoryInspection)?

@@ -16,7 +16,7 @@ import Testing
     _ = try await git.run(["commit", "--allow-empty", "-m", "Base advance"], at: worktree)
     _ = try await git.run(["update-ref", "refs/remotes/origin/main", "HEAD"], at: worktree)
 
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+    let defaults = try fixture.makeDefaults()
     let details = GitBrowserModel(service: fixture.service, defaults: defaults)
     details.refresh(resource, in: record)
     details.selectTab(.terminal)
@@ -45,7 +45,7 @@ import Testing
   @Test func failedReadsDoNotLookLikeEmptyPanels() {
     let summary = GitSummary(head: "feature", headOID: "head", base: "origin/main", baseOID: "base")
     var detail = GitBrowserState(summary: summary, changes: [], uniqueCommits: [])
-    detail.comparisonError = MonoDeckError("behind-failed", "Could not read behind commits.")
+    detail.behindCommitsError = MonoDeckError("behind-failed", "Could not read behind commits.")
     guard case .empty = detail.changesPanel(loading: false),
       case .empty("origin/main") = detail.commitsPanel(loading: false)
     else {

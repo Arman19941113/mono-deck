@@ -213,17 +213,4 @@ import Testing
       continuation = nil
     }
   }
-
-  @MainActor private final class QuitProbe {
-    weak var delegate: AppDelegate?
-    var replies: [NSApplication.TerminateReply] = []
-
-    func request(_ application: NSApplication) {
-      guard let delegate else {
-        Issue.record("Missing application delegate")
-        return
-      }
-      replies.append(delegate.applicationShouldTerminate(application))
-    }
-  }
 }

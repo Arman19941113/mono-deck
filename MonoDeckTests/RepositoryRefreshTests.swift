@@ -10,16 +10,10 @@ import Testing
   func cancelledBackgroundScanDrainsBeforeStopOrWrites(_ startsWrite: Bool) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
-    var record = try f.service.store.load(f.root)
-    for name in ["slow", "cached"] {
-      let repository = Repository(url: "https://mono-deck-test.invalid/\(name).git")
-      try FileManager.default.copyItem(
-        at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL(name))
-      _ = try await f.service.git.run(
-        ["config", "remote.origin.url", repository.url], at: record.repositoryDirectoryURL(name))
-      record.repositories.append(repository)
+    let copies = ["slow", "cached"].map {
+      Repository(url: "https://mono-deck-test.invalid/\($0).git")
     }
-    try f.service.store.save(record)
+    let record = try await f.prepareRepositoryCopies(copies)
     let cachedFile = record.repositoryDirectoryURL("cached").appending(path: "pending.txt")
     try Data("before cancellation".utf8).write(to: cachedFile)
     let probe = f.directory.appending(path: "preload-drain-probe")
@@ -44,16 +38,11 @@ import Testing
       """.utf8
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
-    for arguments in [
-      ["config", "core.fsmonitor", hook.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await f.service.git.run(arguments, at: record.repositoryDirectoryURL("slow"))
-    }
+    try await f.service.git.configureFSMonitor(hook, at: record.repositoryDirectoryURL("slow"))
     var runner = f.service.git.runner
     runner.environment["MONO_DECK_PRELOAD_DRAIN_PROBE"] = probe.path
     let service = WorkspaceService(store: f.service.store, git: Git(runner: runner))
-    let defaults = UserDefaults(suiteName: f.directory.lastPathComponent)!
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: service)
     model.workspace.record = record
@@ -69,7 +58,7 @@ import Testing
       model.workspace.selection = .repository("repo")
       try await eventually { !model.workspace.detailLoading }
       model.workspace.details.invalidate(resources: [.repository("slow"), .repository("cached")])
-      model.workspace.setVisibleResources(Set(service.resources(record)), in: record.root)
+      model.workspace.setVisibleResources(Set(record.registeredResources), in: record.root)
       let scanning = try #require(model.workspace.detailPreloadTask)
       background = scanning
       try await eventually {
@@ -160,13 +149,10 @@ import Testing
     let first = try #require(await f.service.git.oid("HEAD", at: path))
     let gate = HistoryReadGate(git: f.service.git)
     gate.blockedHead = blocksAhead ? first : base
-    let defaults = UserDefaults(suiteName: f.directory.lastPathComponent)!
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await gate.read(at: path, head: head, base: base)
-      })
+      readCommits: gate.read)
     details.cache(.init(resource: resource, available: true, dirty: false))
     details.refresh(resource, in: record)
     do {
@@ -238,13 +224,10 @@ import Testing
     let head = try #require(await f.service.git.oid("HEAD", at: path))
     let gate = HistoryReadGate(git: f.service.git)
     gate.blockedHead = head
-    let defaults = UserDefaults(suiteName: f.directory.lastPathComponent)!
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await gate.read(at: path, head: head, base: base)
-      })
+      readCommits: gate.read)
     details.refresh(resource, in: record)
     do {
       try await eventually { gate.started.contains(head) }
@@ -293,37 +276,11 @@ import Testing
   @Test func activationRefreshesSelectionWithoutWaitingForBackgroundInspection() async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
-    var record = try f.service.store.load(f.root)
     let slow = Repository(url: "https://mono-deck-test.invalid/slow.git")
-    try FileManager.default.copyItem(
-      at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL("slow"))
-    _ = try await f.service.git.run(
-      ["config", "remote.origin.url", slow.url], at: record.repositoryDirectoryURL("slow"))
-    record.repositories.append(slow)
-    try f.service.store.save(record)
-    let probe = f.directory.appending(path: "activation-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let hook = probe.appending(path: "fsmonitor")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_ACTIVATION_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_ACTIVATION_PROBE/release" ]; do sleep 0.02; done
-      printf 'test-token\\000/\\000'
-      """.utf8
-    ).write(to: hook)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
-    for arguments in [
-      ["config", "core.fsmonitor", hook.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await f.service.git.run(arguments, at: record.repositoryDirectoryURL("slow"))
-    }
-    var runner = f.service.git.runner
-    runner.environment["MONO_DECK_ACTIVATION_PROBE"] = probe.path
-    let service = WorkspaceService(store: f.service.store, git: Git(runner: runner))
-    let defaults = UserDefaults(suiteName: f.directory.lastPathComponent)!
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let record = try await f.prepareRepositoryCopies([slow])
+    let (git, probe) = try await f.makeBlockedFSMonitor(at: record.repositoryDirectoryURL("slow"))
+    let service = WorkspaceService(store: f.service.store, git: git)
+    let defaults = try f.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
     var now = ContinuousClock.now
     let model = AppModel(
@@ -337,7 +294,7 @@ import Testing
     do {
       try await eventually { !model.workspace.details.snapshotLoading }
       model.workspace.details.invalidate(resources: [.repository("slow")])
-      model.workspace.setVisibleResources(Set(service.resources(record)), in: record.root)
+      model.workspace.setVisibleResources(Set(record.registeredResources), in: record.root)
       try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       try Data("background".utf8).write(
         to: record.repositoryDirectoryURL("slow").appending(path: "slow.txt"))
@@ -376,8 +333,7 @@ import Testing
     var runner = f.service.git.runner
     runner.environment["MONO_DECK_REFRESH_PROBE"] = probe.path
     let service = WorkspaceService(store: f.service.store, git: Git(runner: runner))
-    let defaults = UserDefaults(suiteName: f.directory.lastPathComponent)!
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     let details = GitBrowserModel(service: service, defaults: defaults)
     details.refresh(.group("feature"), in: record)
     try await settle(details)
@@ -393,11 +349,7 @@ import Testing
       """.utf8
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
-    for arguments in [
-      ["config", "core.fsmonitor", hook.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await service.git.run(arguments, at: record.rootURL)
-    }
+    try await service.git.configureFSMonitor(hook, at: record.rootURL)
     details.refresh(.group("feature"), in: record)
     let reading = try #require(details.detailTask)
     do {
@@ -427,8 +379,7 @@ import Testing
     defer { f.remove() }
     try await f.prepareEmptyGroup("feature")
     let record = try f.service.store.load(f.root)
-    let defaults = UserDefaults(suiteName: f.directory.lastPathComponent)!
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     let details = GitBrowserModel(service: f.service, defaults: defaults)
     details.refresh(.group("feature"), in: record)
     try await settle(details)
@@ -454,13 +405,6 @@ import Testing
   private func settle(_ details: GitBrowserModel) async throws {
     try await eventually { !details.detailLoading && details.detailTask == nil }
   }
-  private func eventually(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
-  }
 }
 
 @MainActor private final class DrainWaitState {
@@ -476,7 +420,7 @@ import Testing
   var started = Set<String>()
   var completed = Set<String>()
   init(git: Git) { self.git = git }
-  func read(at path: URL, head: String, base: String) async throws -> [GitCommit] {
+  @Sendable func read(at path: URL, head: String, base: String) async throws -> [GitCommit] {
     started.insert(head)
     while blockedHead == head { try await Task.sleep(for: .milliseconds(10)) }
     let commits = try await git.commits(at: path, head: head, base: base, limit: nil)

@@ -116,10 +116,12 @@ final class TerminalModel {
     try await end(scopedSessions(in: root, resources: resources), scope: scope)
   }
 
-  func reconcile(_ record: WorkspaceRecord, resources: [Resource]) async throws {
-    let current = Set(resources)
-    let removed = scopedSessions(in: record.rootURL, resources: nil).filter {
-      !current.contains($0.resource) || !matchesDirectory($0)
+  func reconcile(_ record: WorkspaceRecord) async throws {
+    let workspaceSessions = scopedSessions(in: record.rootURL, resources: nil)
+    guard !workspaceSessions.isEmpty else { return }
+    let registered = Set(record.registeredResources)
+    let removed = workspaceSessions.filter {
+      !registered.contains($0.resource) || !matchesDirectory($0)
     }
     try await end(removed, scope: .session)
   }

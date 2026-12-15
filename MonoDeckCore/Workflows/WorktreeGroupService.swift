@@ -1,16 +1,18 @@
 import Foundation
 
-struct WorktreeCreation {
+private struct WorktreeCreation {
   var resource: Resource
   var mainWorktreeURL: URL
   var destination: URL
   var oid: String
   var branch: String
   var reused: Bool
-  var upstream: String?
+  var upstream: OriginBranch?
   var fallbackRef: String?
-  var reuseWarning: (message: String, userMessage: UserMessage?, data: [String: String])?
+  var reuseWarning: BranchReuseWarning?
 }
+
+private typealias BranchReuseWarning = (userMessage: UserMessage, data: [String: String])
 
 private struct WorktreeCreationAttempt {
   var branchAttempted = false
@@ -26,25 +28,16 @@ extension WorkspaceService {
     expectedRepositories: [Repository]? = nil, dryRun: Bool = false,
     progress: ProgressHandler = { _ in }
   ) async -> OperationResult {
-    if dryRun {
-      return await previewGroupChange(
-        groupName, repositoryIDs: repositoryIDs, root: root, change: .create,
-        branchName: branchName, expectedRepositories: expectedRepositories)
-    }
-    return await changeGroup(
-      groupName, repositoryIDs: repositoryIDs, root: root, change: .create, authorization: nil,
+    await changeGroup(
+      groupName, repositoryIDs: repositoryIDs, root: root, change: .create, dryRun: dryRun,
       branchName: branchName, expectedRepositories: expectedRepositories, progress: progress)
   }
   public func addGroupMembers(
     _ groupName: String, repositoryIDs: [String], at root: URL, dryRun: Bool = false,
     progress: ProgressHandler = { _ in }
   ) async -> OperationResult {
-    if dryRun {
-      return await previewGroupChange(
-        groupName, repositoryIDs: repositoryIDs, root: root, change: .addMembers)
-    }
-    return await changeGroup(
-      groupName, repositoryIDs: repositoryIDs, root: root, change: .addMembers, authorization: nil,
+    await changeGroup(
+      groupName, repositoryIDs: repositoryIDs, root: root, change: .addMembers, dryRun: dryRun,
       progress: progress)
   }
   public func editGroup(
@@ -52,12 +45,8 @@ extension WorkspaceService {
     authorization: [DeletionTarget]? = nil, dryRun: Bool = false,
     progress: ProgressHandler = { _ in }
   ) async -> OperationResult {
-    if dryRun {
-      return await previewGroupChange(
-        groupName, repositoryIDs: repositoryIDs, root: root, change: .edit)
-    }
-    return await changeGroup(
-      groupName, repositoryIDs: repositoryIDs, root: root, change: .edit,
+    await changeGroup(
+      groupName, repositoryIDs: repositoryIDs, root: root, change: .edit, dryRun: dryRun,
       authorization: authorization, progress: progress)
   }
 
@@ -76,7 +65,7 @@ extension WorkspaceService {
       progress(.init(resources[0].path, .checkingRepository))
       try checkCancellation()
       try validateGroupChange(.create, groupName: name, record: record)
-      try await validateMembers(
+      try await validateGroupInput(
         name, branchName: branchName, repositoryIDs: repositoryIDs, record: record)
       for (index, resource) in resources.enumerated()
       where PathSafety.exists(record.rootURL.appending(path: resource.path)) {
@@ -150,6 +139,9 @@ extension WorkspaceService {
         }
         for index in existing.keys { items[index] = reusedImportedWorktree(resources[index]) }
         fail(&items[0], failure)
+        if failure.code == "save-outcome-unknown" {
+          items[0].reportRetainedResource(.worktreeFilesRetainedAt(record.groupURL(name).path))
+        }
         items[0].effects.append(.init("save-workspace-record", resources[0].path, state: "unknown"))
         return items
       }
@@ -225,9 +217,14 @@ extension WorkspaceService {
 
   private func changeGroup(
     _ groupName: String, repositoryIDs: [String], root: URL, change: GroupChange,
-    authorization: [DeletionTarget]?, branchName: String? = nil,
+    dryRun: Bool, authorization: [DeletionTarget]? = nil, branchName: String? = nil,
     expectedRepositories: [Repository]? = nil, progress: ProgressHandler
   ) async -> OperationResult {
+    if dryRun {
+      return await previewGroupChange(
+        groupName, repositoryIDs: repositoryIDs, root: root, change: change,
+        branchName: branchName, expectedRepositories: expectedRepositories)
+    }
     let command = change.command
     let replace = change == .edit
     var result = OperationResult(command: command, workspace: root.path)
@@ -244,32 +241,25 @@ extension WorkspaceService {
         try validateRepositorySelection(
           expectedRepositories, repositoryIDs: repositoryIDs, record: record)
       }
-      try await validateMembers(
+      let branch = try await validateGroupInput(
         groupName, branchName: branchName, repositoryIDs: repositoryIDs, record: record)
       try validateGroupChange(change, groupName: groupName, record: record)
       if !replace && repositoryIDs.isEmpty {
         throw MonoDeckError("invalid-input", .chooseAtLeastOneRepository)
       }
       let existing = record.groups[groupName]?.repositoryIDs ?? []
-      let removals =
-        replace
-        ? existing.filter { !repositoryIDs.contains($0) }.map {
-          Resource.member(groupName: groupName, repositoryID: $0)
-        } : []
-      guard removals.isEmpty || authorization != nil else {
-        throw MonoDeckError(
-          "confirmation-changed", .deletionTargetsOrCheckedOutBranchesChangedNothing)
-      }
-      let deletion = try await deletionTargets(removals, record: record, readRisks: false)
-      if let authorization { try verifyAuthorization(authorization, actual: deletion) }
-      let additions = repositoryIDs.filter { !existing.contains($0) }
+      let removals = change.removals(in: groupName, existing: existing, requested: repositoryIDs)
+      // Verify the whole edit before adding members, but apply removals only after all additions.
+      let deletion = try await authorizedDeletionTargets(
+        removals, record: record, authorization: authorization)
+      let existingIDs = Set(existing)
+      let additions = repositoryIDs.filter { !existingIDs.contains($0) }
       if !replace {
-        for repositoryID in repositoryIDs where existing.contains(repositoryID) {
+        for repositoryID in repositoryIDs where existingIDs.contains(repositoryID) {
           _ = try await checked(
             .member(groupName: groupName, repositoryID: repositoryID), in: record)
         }
       }
-      let branch = branchName ?? record.groups[groupName]?.branchName ?? groupName
       let createsRoot = record.groups[groupName] == nil
       let creations =
         (createsRoot ? [Resource.group(groupName)] : [])
@@ -309,15 +299,13 @@ extension WorkspaceService {
           return result
         }
       }
-      for (index, target) in deletion.enumerated() {
-        let item = await delete(target, record: &record, cleanup: &cleanup, progress: progress)
-        result.items.append(item)
-        if item.status != .success {
-          result.items += deletion.dropFirst(index + 1).map { .notProcessed($0.resource) }
-          result.summarize(cancelled: item.status == .cancelled)
-          await cleanup.finish()
-          return result
-        }
+      let deletionItems = await deleteTargets(
+        deletion, record: &record, cleanup: &cleanup, progress: progress)
+      result.items += deletionItems
+      if let stopped = deletionItems.first(where: { $0.status != .success }) {
+        result.summarize(cancelled: stopped.status == .cancelled)
+        await cleanup.finish()
+        return result
       }
       if result.items.isEmpty {
         result.items =
@@ -335,10 +323,9 @@ extension WorkspaceService {
 
   private func previewGroupChange(
     _ groupName: String, repositoryIDs: [String], root: URL, change: GroupChange,
-    branchName: String? = nil, expectedRepositories: [Repository]? = nil
+    branchName: String?, expectedRepositories: [Repository]?
   ) async -> OperationResult {
     var result = OperationResult(command: change.command, workspace: root.path)
-    result.dryRun = true
     do {
       let record = try await read(root)
       if let expectedRepositories {
@@ -347,25 +334,22 @@ extension WorkspaceService {
       }
       let reader = inspectionService()
       try validateGroupChange(change, groupName: groupName, record: record)
-      try await reader.validateMembers(
+      let branch = try await reader.validateGroupInput(
         groupName, branchName: branchName, repositoryIDs: repositoryIDs, record: record)
       guard change == .edit || !repositoryIDs.isEmpty else {
         throw MonoDeckError("invalid-input", .chooseAtLeastOneRepository)
       }
       let existing = record.groups[groupName]?.repositoryIDs ?? []
-      for repositoryID in repositoryIDs where existing.contains(repositoryID) {
+      let existingIDs = Set(existing)
+      for repositoryID in repositoryIDs where existingIDs.contains(repositoryID) {
         _ = try await reader.checked(
           .member(groupName: groupName, repositoryID: repositoryID), in: record)
       }
       let creations = try await reader.creationPlans(
-        groupName, branchName: branchName,
-        repositoryIDs: repositoryIDs.filter { !existing.contains($0) },
+        groupName, branchName: branch,
+        repositoryIDs: repositoryIDs.filter { !existingIDs.contains($0) },
         record: record)
-      let removals =
-        change == .edit
-        ? existing.filter { !repositoryIDs.contains($0) }.map {
-          Resource.member(groupName: groupName, repositoryID: $0)
-        } : []
+      let removals = change.removals(in: groupName, existing: existing, requested: repositoryIDs)
       let targets = try await reader.deletionTargets(removals, record: record)
       var plan = deletionPlan(targets)
       plan.actions =
@@ -385,22 +369,20 @@ extension WorkspaceService {
         } + plan.actions
       result.plan = plan
     } catch {
-      result.status = .failed
-      let failure = MonoDeckError.wrap(error)
-      result.reasonCode = failure.code
-      result.message = failure.message
-      result.userMessage = failure.userMessage
-      if failure.code == "cancelled" { result.status = .cancelled }
+      result = .init(
+        command: change.command, workspace: root.path, status: .failed, error: .wrap(error))
     }
+    result.dryRun = true
     return result
   }
 
   public func validateRepositorySelection(
     _ expected: [Repository], repositoryIDs: [String], record: WorkspaceRecord
   ) throws {
+    let configured = Dictionary(grouping: record.repositories, by: \.id)
     guard Set(expected.map(\.id)) == Set(repositoryIDs),
       expected.allSatisfy({ repository in
-        record.repositories.contains { $0.id == repository.id && $0.url == repository.url }
+        configured[repository.id]?.contains { $0.url == repository.url } == true
       })
     else {
       throw MonoDeckError("repository-selection-changed", .selectedRepositoriesChanged)
@@ -420,16 +402,15 @@ extension WorkspaceService {
       }
     }
   }
-  func validateMembers(
+  @discardableResult private func validateGroupInput(
     _ groupName: String, branchName: String? = nil, repositoryIDs: [String], record: WorkspaceRecord
-  ) async throws {
+  ) async throws -> String {
     try PathSafety.groupName(groupName)
-    try await git.validateRef(
-      branchName ?? record.groups[groupName]?.branchName ?? groupName, at: record.rootURL)
-    guard Set(repositoryIDs).count == repositoryIDs.count,
-      repositoryIDs.allSatisfy({ repositoryID in
-        record.repositories.contains { $0.id == repositoryID }
-      })
+    let branch = branchName ?? record.groups[groupName]?.branchName ?? groupName
+    try await git.validateRef(branch, at: record.rootURL)
+    let requested = Set(repositoryIDs)
+    guard requested.count == repositoryIDs.count,
+      requested.isSubset(of: record.repositories.lazy.map(\.id))
     else {
       throw MonoDeckError("invalid-input", .groupMembersMustReferenceDistinctConfiguredRepositories)
     }
@@ -440,23 +421,23 @@ extension WorkspaceService {
             == PathSafety.identity(record.groupURL(groupName))
       })
     else { throw MonoDeckError("group-conflict", .groupNameConflictsWithExistingGroup) }
+    return branch
   }
-  func creationPlans(
-    _ groupName: String, branchName: String? = nil, repositoryIDs: [String], record: WorkspaceRecord
+  private func creationPlans(
+    _ groupName: String, branchName: String, repositoryIDs: [String], record: WorkspaceRecord
   ) async throws -> [WorktreeCreation] {
-    let branch = branchName ?? record.groups[groupName]?.branchName ?? groupName
     var plans: [WorktreeCreation] = []
     if record.groups[groupName] == nil {
       plans.append(
         try await rootCreationPlan(
-          groupName, branchName: branch, repositoryIDs: repositoryIDs, record: record))
+          groupName, branchName: branchName, repositoryIDs: repositoryIDs, record: record))
     } else if !repositoryIDs.isEmpty {
       try await validateGroupRootForMembers(groupName, repositoryIDs: repositoryIDs, record: record)
     }
     for repositoryID in repositoryIDs {
       plans.append(
         try await memberCreationPlan(
-          groupName, branchName: branch, repositoryID: repositoryID, record: record))
+          groupName, branchName: branchName, repositoryID: repositoryID, record: record))
     }
     return plans
   }
@@ -508,42 +489,29 @@ extension WorkspaceService {
     guard !PathSafety.exists(destination) else {
       throw MonoDeckError("path-conflict", .worktreePathAlreadyExists(destination.path))
     }
-    guard
-      !repository.registrations.contains(where: {
-        PathSafety.identity(URL(fileURLWithPath: $0.path)) == PathSafety.identity(destination)
-      })
-    else { throw MonoDeckError("path-conflict", .worktreePathIsAlreadyRegistered) }
-    try await git.checkBranchNotInUse(
-      branchName, registrations: repository.registrations, at: repository.mainWorktreeURL,
-      commonDirectory: repository.commonDirectory)
+    guard worktreeRegistration(at: destination, in: repository.registrations) == nil else {
+      throw MonoDeckError("path-conflict", .worktreePathIsAlreadyRegistered)
+    }
+    try repository.checkBranchNotInUse(branchName)
+    let target = OriginBranch(name: branchName)
     let isGroupRoot = resource.kind == .group
     let mayUseRemote = !isGroupRoot || preferRemoteBranch
     let references =
       mayUseRemote
       ? try await git.creationReferences(
-        branchName, at: repository.mainWorktreeURL, commonDirectory: repository.commonDirectory)
+        target, at: repository.mainWorktreeURL, commonDirectory: repository.commonDirectory)
       : nil
-    let local: String?
-    if let references {
-      local = references["refs/heads/\(branchName)"]
-    } else {
-      local = try await git.oid("refs/heads/\(branchName)", at: repository.mainWorktreeURL)
+    func oid(_ ref: String) async throws -> String? {
+      if let references { return references[ref] }
+      return try await git.oid(ref, at: repository.mainWorktreeURL)
     }
-    var upstream: String?
+    let local = try await oid(target.ref)
+    var upstream: OriginBranch?
     var fallbackRef: String?
     var start = local
-    if start == nil && mayUseRemote {
-      let remote: String?
-      if let references {
-        remote = references["refs/remotes/origin/\(branchName)"]
-      } else {
-        remote = try await git.oid(
-          "refs/remotes/origin/\(branchName)", at: repository.mainWorktreeURL)
-      }
-      if let remote {
-        start = remote
-        upstream = "origin/\(branchName)"
-      }
+    if start == nil, mayUseRemote, let remote = try await oid(target.trackingRef) {
+      start = remote
+      upstream = target
     }
     if start == nil {
       fallbackRef = isGroupRoot ? "HEAD" : "origin/HEAD"
@@ -556,12 +524,7 @@ extension WorkspaceService {
       } else if let references {
         start = references["refs/remotes/origin/HEAD"]
       } else {
-        let base = try await git.run(
-          ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: repository.mainWorktreeURL,
-          allowFailure: true)
-        if base.status == 0, base.text.hasPrefix("refs/remotes/origin/") {
-          start = try await git.oid(base.text, at: repository.mainWorktreeURL)
-        }
+        start = try await git.localOriginHEAD(at: repository.mainWorktreeURL)?.oid
       }
     }
     guard let start else {
@@ -570,7 +533,7 @@ extension WorkspaceService {
         .memberRepositoryStartingCommitUnavailable(
           resource.repositoryID ?? resource.groupName!))
     }
-    let warning: (message: String, userMessage: UserMessage?, data: [String: String])?
+    let warning: BranchReuseWarning?
     if let local {
       warning = try await branchReuseWarning(
         branchName, oid: local, isGroupRoot: isGroupRoot, at: repository.mainWorktreeURL)
@@ -585,7 +548,7 @@ extension WorkspaceService {
   }
   private func create(
     _ plan: WorktreeCreation, record: inout WorkspaceRecord, progress: ProgressHandler,
-    completed: Int = 0, total: Int = 0
+    completed: Int, total: Int
   ) async -> ItemResult {
     var item = ItemResult(plan.resource)
     var attempt = WorktreeCreationAttempt()
@@ -611,53 +574,12 @@ extension WorkspaceService {
           snapshot: record))
     } catch {
       fail(&item, error)
-      if attempt.worktreeAttempted || attempt.branchAttempted {
-        if item.reasonCode == "save-outcome-unknown" {
-          recordUnknownCreation(plan, attempt: attempt, item: &item)
-        } else {
-          progress(.init(plan.resource.path, .cleaningUp, cancellable: false))
-          var worktreePending = attempt.worktreeAttempted
-          var branchPending = attempt.branchAttempted
-          do {
-            if worktreePending {
-              let registrations = try await git.run(
-                ["worktree", "list", "--porcelain", "-z"], at: plan.mainWorktreeURL,
-                cancellable: false)
-              let registered = registrations.stdout.split(separator: 0).contains {
-                String(decoding: $0, as: UTF8.self) == "worktree \(plan.destination.path)"
-              }
-              if registered || PathSafety.exists(plan.destination) {
-                _ = try await git.run(
-                  ["worktree", "remove", "--force", "--", plan.destination.path],
-                  at: plan.mainWorktreeURL, cancellable: false)
-                item.effects.append(
-                  .init("create-worktree", plan.destination.path, state: "reverted"))
-              }
-              worktreePending = false
-            }
-            if branchPending {
-              if try await removeCreatedBranch(plan) {
-                item.effects.append(.init("create-branch", plan.branch, state: "reverted"))
-              }
-              branchPending = false
-            }
-          } catch {
-            item.causeCode = item.reasonCode
-            item.reasonCode = "cleanup-failed"
-            item.status = .failed
-            item.userMessage = .joined(
-              [item.userMessage, .cleanupFailed(MonoDeckError.wrap(error).userMessage)].compactMap {
-                $0
-              }, separator: " ")
-            item.message = "\(item.message ?? "") Cleanup failed: \(error.localizedDescription)"
-            if worktreePending {
-              item.effects.append(.init("create-worktree", plan.destination.path, state: "unknown"))
-            }
-            if branchPending {
-              item.effects.append(.init("create-branch", plan.branch, state: "unknown"))
-            }
-          }
-        }
+      if item.reasonCode == "save-outcome-unknown" {
+        item.reportRetainedResource(.worktreeFilesRetainedAt(plan.destination.path))
+        recordUnknownCreation(plan, attempt: attempt, item: &item)
+      } else if attempt.worktreeAttempted || attempt.branchAttempted {
+        progress(.init(plan.resource.path, .cleaningUp, cancellable: false))
+        await cleanUpFailedCreation(plan, attempt: attempt, item: &item)
       }
     }
     return item
@@ -697,7 +619,7 @@ extension WorkspaceService {
     if let upstream = plan.upstream {
       let tracking = [
         ("branch.\(plan.branch).remote", "origin"),
-        ("branch.\(plan.branch).merge", "refs/heads/\(upstream.dropFirst(7))"),
+        ("branch.\(plan.branch).merge", upstream.ref),
       ]
       if forImport {
         try await setImportedBranchTracking(tracking, plan: plan)
@@ -717,13 +639,7 @@ extension WorkspaceService {
       let existing = try await git.run(
         ["config", "--local", "--get-all", key], at: plan.mainWorktreeURL, allowFailure: true)
       if existing.status == 0 { return }
-      guard existing.status == 1 else {
-        throw MonoDeckError(
-          "git-failed",
-          .gitFailed(
-            "config", Int(existing.status),
-            .diagnostic(Git.sanitize(String(decoding: existing.stderr, as: UTF8.self)))))
-      }
+      guard existing.status == 1 else { throw Git.failure("config", existing) }
     }
     try checkCancellation()
     // Finish both tracking settings before honoring a later cancellation.
@@ -738,9 +654,27 @@ extension WorkspaceService {
     item.effects = [.init("create-worktree", plan.destination.path)]
     if !plan.reused { item.effects.append(.init("create-branch", plan.branch)) }
     item.data = plan.reuseWarning?.data
-    item.message = plan.reuseWarning?.message
     item.userMessage = plan.reuseWarning?.userMessage
+    item.message = item.userMessage?.englishDescription
     return item
+  }
+
+  private func cleanUpFailedCreation(
+    _ plan: WorktreeCreation, attempt: WorktreeCreationAttempt, item: inout ItemResult
+  ) async {
+    var pending = attempt
+    do {
+      if attempt.worktreeAttempted, try await removeCreatedWorktree(plan) {
+        item.effects.append(.init("create-worktree", plan.destination.path, state: "reverted"))
+      }
+      pending.worktreeAttempted = false
+      if attempt.branchAttempted, try await removeCreatedBranch(plan) {
+        item.effects.append(.init("create-branch", plan.branch, state: "reverted"))
+      }
+    } catch {
+      item.recordCleanupFailure(error, causeCode: item.reasonCode)
+      recordUnknownCreation(plan, attempt: pending, item: &item)
+    }
   }
 
   private func recordUnknownCreation(
@@ -752,6 +686,19 @@ extension WorkspaceService {
     if attempt.branchAttempted {
       item.effects.append(.init("create-branch", plan.branch, state: "unknown"))
     }
+  }
+
+  private func removeCreatedWorktree(_ plan: WorktreeCreation) async throws -> Bool {
+    let registrations = try await git.run(
+      ["worktree", "list", "--porcelain", "-z"], at: plan.mainWorktreeURL, cancellable: false)
+    let registered = registrations.stdout.split(separator: 0).contains {
+      String(decoding: $0, as: UTF8.self) == "worktree \(plan.destination.path)"
+    }
+    guard registered || PathSafety.exists(plan.destination) else { return false }
+    _ = try await git.run(
+      ["worktree", "remove", "--force", "--", plan.destination.path],
+      at: plan.mainWorktreeURL, cancellable: false)
+    return true
   }
 
   private func removeCreatedBranch(_ plan: WorktreeCreation) async throws -> Bool {
@@ -776,7 +723,7 @@ extension WorkspaceService {
 
   private func branchReuseWarning(
     _ branch: String, oid: String, isGroupRoot: Bool, at repository: URL
-  ) async throws -> (message: String, userMessage: UserMessage?, data: [String: String])? {
+  ) async throws -> BranchReuseWarning? {
     var data = ["reused-branch": branch, "comparison-base": isGroupRoot ? "HEAD" : "origin/HEAD"]
     var base = isGroupRoot ? "workspace HEAD" : "origin/HEAD"
     do {
@@ -785,16 +732,11 @@ extension WorkspaceService {
         guard let head = try await git.oid("HEAD", at: repository) else { return nil }
         baseOID = head
       } else {
-        let ref = try await git.run(
-          ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: repository,
-          allowFailure: true)
-        guard ref.status == 0, ref.text.hasPrefix("refs/remotes/origin/"),
-          let oid = try await git.oid(ref.text, at: repository)
-        else {
+        guard let head = try await git.localOriginHEAD(at: repository) else {
           throw MonoDeckError("base-unavailable", .originHEADDoesNotIdentifyValidComparisonCommit)
         }
-        baseOID = oid
-        base = String(ref.text.dropFirst("refs/remotes/".count))
+        baseOID = head.oid
+        base = head.branch.trackingName
         data["comparison-base"] = base
       }
       let count = try await git.run(
@@ -806,18 +748,15 @@ extension WorkspaceService {
       guard behind > 0 else { return nil }
       data["warning-code"] = "branch-behind-base"
       data["behind-count"] = String(behind)
-      return (
-        "Reused branch '\(branch)' is \(behind) \(behind == 1 ? "commit" : "commits") behind '\(base)'. Its commits were kept.",
-        .branchReuseBehind(branch, behind, base, isWorkspace: isGroupRoot), data
-      )
+      return (.branchReuseBehind(branch, behind, base, isWorkspace: isGroupRoot), data)
     } catch let error as MonoDeckError where error.code == "cancelled" { throw error } catch {
       try checkCancellation()
+      let failure = MonoDeckError.wrap(error)
       data["warning-code"] = "branch-comparison-unavailable"
-      data["comparison-error"] = MonoDeckError.wrap(error).message
+      data["comparison-error"] = failure.message
       return (
-        "Reused branch '\(branch)', but its comparison with '\(base)' is unavailable. \(MonoDeckError.wrap(error).message)",
         .branchReuseComparisonUnavailable(
-          branch, base, MonoDeckError.wrap(error).userMessage, isWorkspace: isGroupRoot), data
+          branch, base, failure.userMessage, isWorkspace: isGroupRoot), data
       )
     }
   }
@@ -830,13 +769,12 @@ extension WorkspaceService {
     do {
       let record = try await read(root)
       let reader = inspectionService()
-      try await reader.validateMembers(groupName, repositoryIDs: repositoryIDs, record: record)
+      try await reader.validateGroupInput(groupName, repositoryIDs: repositoryIDs, record: record)
       guard let group = record.groups[groupName] else {
         throw MonoDeckError("target-not-configured", .groupIsNotConfigured)
       }
-      let removals = group.repositoryIDs.filter { !repositoryIDs.contains($0) }.map {
-        Resource.member(groupName: groupName, repositoryID: $0)
-      }
+      let removals = GroupChange.edit.removals(
+        in: groupName, existing: group.repositoryIDs, requested: repositoryIDs)
       let targets = try await reader.deletionTargets(removals, record: record)
       var result = OperationResult(
         command: "group.edit", workspace: root.path,
@@ -857,6 +795,14 @@ private enum GroupChange {
     case .create: "group.create"
     case .edit: "group.edit"
     case .addMembers: "group.member.add"
+    }
+  }
+
+  func removals(in groupName: String, existing: [String], requested: [String]) -> [Resource] {
+    guard self == .edit else { return [] }
+    let retained = Set(requested)
+    return existing.compactMap {
+      retained.contains($0) ? nil : .member(groupName: groupName, repositoryID: $0)
     }
   }
 }

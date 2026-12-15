@@ -9,17 +9,14 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let resource = Resource.repository("repo")
     let path = record.repositoryDirectoryURL("repo")
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     let cache = RepositoryDiskCache(directory: fixture.directory.appending(path: "detail-cache"))
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      }, cache: cache)
+      readCommits: reader.read, cache: cache)
     do {
       details.setPreloadScope(in: record, including: [resource])
       details.drainPreload()
@@ -68,8 +65,7 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareEmptyGroup("foreground")
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let resource = Resource.repository("repo")
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     reader.blocked = true
@@ -77,9 +73,7 @@ import Testing
     let now = ContinuousClock.now
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      }, cache: cache, now: { now })
+      readCommits: reader.read, cache: cache, now: { now })
     do {
       details.setPreloadScope(in: record, including: [resource])
       details.drainPreload()
@@ -135,8 +129,7 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareGroup("cached", repositoryIDs: ["repo"])
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let cache = RepositoryDiskCache(directory: fixture.directory.appending(path: "detail-cache"))
     let first = GitBrowserModel(service: fixture.service, defaults: defaults, cache: cache)
     first.refresh(resource, in: record)
@@ -195,8 +188,7 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let directory = fixture.directory.appending(path: "detail-cache")
     let initialCache = RepositoryDiskCache(directory: directory)
     _ = try await fixture.service.git.run(
@@ -226,9 +218,7 @@ import Testing
       saved?.uniqueCommits?.map(\.subject) == ["preloaded head"] && saved?.changes.isEmpty == true)
     let reopened = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      }, cache: reopenedCache)
+      readCommits: reader.read, cache: reopenedCache)
     reopened.refresh(.repository("repo"), in: record)
     await reopened.detailTask?.value
     #expect(reader.calls == 0 && reopened.pendingFailure == nil)
@@ -244,8 +234,7 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let directory = fixture.directory.appending(path: "detail-cache")
     let first = GitBrowserModel(
       service: fixture.service, defaults: defaults,
@@ -266,9 +255,7 @@ import Testing
     reader.failuresRemaining = failures
     let reopened = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      }, cache: RepositoryDiskCache(directory: directory))
+      readCommits: reader.read, cache: RepositoryDiskCache(directory: directory))
     do {
       reopened.refresh(.repository("repo"), in: record)
       await reopened.detailTask?.value
@@ -293,21 +280,37 @@ import Testing
     }
   }
 
+  @Test func unbornHeadKeepsFreshChangesWhenSummaryFails() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    let record = try fixture.service.store.load(fixture.root)
+    let defaults = try fixture.makeDefaults()
+    let path = record.repositoryDirectoryURL("repo")
+    _ = try await fixture.service.git.run(["switch", "--orphan", "unborn"], at: path)
+    try Data("new".utf8).write(to: path.appending(path: "new.txt"))
+    let details = GitBrowserModel(service: fixture.service, defaults: defaults)
+    details.refresh(.repository("repo"), in: record)
+    await details.detailTask?.value
+    #expect(details.detail.summaryError?.userMessage == .headDoesNotIdentifyCommit)
+    #expect(
+      details.detail.changesError == nil && details.detail.changes?.map(\.path) == ["new.txt"])
+    #expect(details.state(for: .repository("repo"))?.dirty == true)
+    details.stop()
+    await details.waitForReads()
+  }
+
   @Test func failedHistoryKeepsOneCoherentSuccessAndRetryReplacesIt() async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let path = record.repositoryDirectoryURL("repo")
     _ = try await fixture.service.git.run(["commit", "--allow-empty", "-m", "old head"], at: path)
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     let cache = RepositoryDiskCache(directory: fixture.directory.appending(path: "detail-cache"))
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      }, cache: cache)
+      readCommits: reader.read, cache: cache)
     details.refresh(.repository("repo"), in: record)
     await details.detailTask?.value
     let original = try #require(details.detail.summary?.headOID)
@@ -344,15 +347,12 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     reader.failure = MonoDeckError("history-failed", "History temporarily unavailable.")
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      })
+      readCommits: reader.read)
     let resource = Resource.repository("repo")
     details.refresh(resource, in: record)
     #expect(details.detailLoading && details.failureForPresentation == nil)
@@ -405,15 +405,12 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     reader.failure = MonoDeckError("history-failed", "History temporarily unavailable.")
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      })
+      readCommits: reader.read)
     let resource = Resource.repository("repo")
     details.refresh(resource, in: record)
     await details.detailTask?.value
@@ -451,22 +448,7 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
-    let path = record.repositoryDirectoryURL("repo")
-    let head = try #require(await fixture.service.git.oid("HEAD", at: path))
-    let cache = SuspendedDetailCache(
-      snapshot: .init(
-        summary: .init(head: "main", headOID: head, base: "origin/main", baseOID: head),
-        changes: [], uniqueCommits: [], behindCommits: [], observedAt: Date()))
-    let details = GitBrowserModel(service: fixture.service, defaults: defaults, cache: cache)
-    do {
-      details.refresh(.repository("repo"), in: record)
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while await !cache.started, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(await cache.started)
+    try await withSuspendedHydration(fixture, in: record) { details, cache in
       details.refresh(nil, in: record)
       var drainStarted = false
       var drained = false
@@ -481,13 +463,6 @@ import Testing
       await drain.value
       #expect(drained && details.detail.summary == nil && details.pendingFailure == nil)
       #expect(await cache.writes == 0)
-      details.stop()
-      await details.waitForReads()
-    } catch {
-      await cache.release()
-      details.stop()
-      await details.waitForReads()
-      throw error
     }
   }
 
@@ -495,8 +470,7 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let details = GitBrowserModel(service: fixture.service, defaults: defaults)
     details.refresh(.repository("repo"), in: record)
     await details.detailTask?.value
@@ -517,23 +491,8 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
-    let path = record.repositoryDirectoryURL("repo")
-    let head = try #require(await fixture.service.git.oid("HEAD", at: path))
-    let cache = SuspendedDetailCache(
-      snapshot: .init(
-        summary: .init(head: "main", headOID: head, base: "origin/main", baseOID: head),
-        changes: [], uniqueCommits: [], behindCommits: [], observedAt: Date()))
-    let details = GitBrowserModel(service: fixture.service, defaults: defaults, cache: cache)
-    do {
-      details.refresh(.repository("repo"), in: record)
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while await !cache.started, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(await cache.started)
-      let gitDirectory = path.appending(path: ".git")
+    try await withSuspendedHydration(fixture, in: record) { details, cache in
+      let gitDirectory = record.repositoryDirectoryURL("repo").appending(path: ".git")
       try FileManager.default.moveItem(
         at: gitDirectory, to: fixture.directory.appending(path: "original-git"))
       try FileManager.default.createDirectory(at: gitDirectory, withIntermediateDirectories: false)
@@ -542,22 +501,14 @@ import Testing
       #expect(details.detail.summary == nil && details.detail.summaryError != nil)
       #expect(details.failureForPresentation?.keepsPreviousResult == false)
       #expect(await cache.writes == 0)
-      details.stop()
-      await details.waitForReads()
-    } catch {
-      await cache.release()
-      details.stop()
-      await details.waitForReads()
-      throw error
     }
   }
 
-  @Test func shallowHistoryBypassesCachedRanges() async throws {
+  @Test func shallowHistoryBypassesCacheAndRetriesWhenTheBoundaryChangesDuringARead() async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try preferences(fixture)
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let path = record.repositoryDirectoryURL("repo")
     let base = try #require(await fixture.service.git.oid("HEAD", at: path))
     _ = try await fixture.service.git.run(["commit", "--allow-empty", "-m", "local"], at: path)
@@ -566,9 +517,7 @@ import Testing
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await reader.read(at: path, head: head, base: base)
-      }, cache: cache)
+      readCommits: reader.read, cache: cache)
     do {
       details.refresh(.repository("repo"), in: record)
       await details.detailTask?.value
@@ -586,18 +535,23 @@ import Testing
       await details.detailTask?.value
       #expect(reader.calls == 6)
 
-      try FileManager.default.removeItem(at: context.commonDirectory.appending(path: "shallow"))
+      reader.blocked = true
       details.refresh(.repository("repo"), in: record)
+      try await eventually { reader.calls == 8 }
+      try FileManager.default.removeItem(at: context.commonDirectory.appending(path: "shallow"))
+      reader.blocked = false
       await details.detailTask?.value
-      #expect(reader.calls == 8)
+      #expect(reader.calls == 10 && details.pendingFailure == nil)
+      #expect(details.detail.uniqueCommits?.map(\.subject) == ["local"])
       #expect(await cache.loadHistory(for: key) != nil)
       details.refresh(.repository("repo"), in: record)
       await details.detailTask?.value
-      #expect(reader.calls == 8)
+      #expect(reader.calls == 10)
       details.stop()
       await details.waitForReads()
       await details.flushCache()
     } catch {
+      reader.blocked = false
       details.stop()
       await details.waitForReads()
       await details.flushCache()
@@ -605,16 +559,34 @@ import Testing
     }
   }
 
-  private func preferences(_ fixture: Fixture) throws -> UserDefaults {
-    try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-  }
-
-  private func eventually(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+  private func withSuspendedHydration(
+    _ fixture: Fixture, in record: WorkspaceRecord,
+    _ body: (GitBrowserModel, SuspendedDetailCache) async throws -> Void
+  ) async throws {
+    let defaults = try fixture.makeDefaults()
+    let path = record.repositoryDirectoryURL("repo")
+    let head = try #require(await fixture.service.git.oid("HEAD", at: path))
+    let cache = SuspendedDetailCache(
+      snapshot: .init(
+        summary: .init(head: "main", headOID: head, base: "origin/main", baseOID: head),
+        changes: [], uniqueCommits: [], behindCommits: [], observedAt: Date()))
+    let details = GitBrowserModel(service: fixture.service, defaults: defaults, cache: cache)
+    do {
+      details.refresh(.repository("repo"), in: record)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      while await !cache.started, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      try #require(await cache.started)
+      try await body(details, cache)
+      details.stop()
+      await details.waitForReads()
+    } catch {
+      await cache.release()
+      details.stop()
+      await details.waitForReads()
+      throw error
     }
-    try #require(condition())
   }
 }
 
@@ -631,7 +603,7 @@ enum CompletePreloadCancellation: CaseIterable {
 
   init(git: Git) { self.git = git }
 
-  func read(at path: URL, head: String, base: String) async throws -> [GitCommit] {
+  @Sendable func read(at path: URL, head: String, base: String) async throws -> [GitCommit] {
     calls += 1
     while blocked { try await Task.sleep(for: .milliseconds(10)) }
     if let failure, failuresRemaining.map({ $0 > 0 }) ?? true {
@@ -695,5 +667,5 @@ private actor SuspendedDetailCache: RepositoryDetailCaching {
     writes += 1
   }
   func invalidateDetail(for identity: ResourceDetailCacheIdentity) async {}
-  func invalidateHistory(for repository: RepositoryCacheRepositoryIdentity) async {}
+  func invalidateHistory(for repository: RepositoryCacheIdentity) async {}
 }

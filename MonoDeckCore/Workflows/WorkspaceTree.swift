@@ -17,15 +17,16 @@ extension WorkspaceService {
     }
     if hasTreeDirectory("worktrees", in: record) {
       var groups: [WorkspaceTreeNode] = []
-      for name in record.groups.keys.sorted() {
-        guard try hasTreeWorktree(.group(name), in: record) else { continue }
+      for (groupName, group) in record.groupsSortedByName {
+        guard try hasTreeWorktree(.group(groupName), in: record) else { continue }
         var members: [WorkspaceTreeNode] = []
-        for repository in record.groups[name]!.repositoryIDs.sorted() {
-          if try hasTreeWorktree(.member(groupName: name, repositoryID: repository), in: record) {
-            members.append(.init(.linkedWorktree, path: repository))
+        for repositoryID in group.repositoryIDs.sorted() {
+          let member = Resource.member(groupName: groupName, repositoryID: repositoryID)
+          if try hasTreeWorktree(member, in: record) {
+            members.append(.init(.linkedWorktree, path: repositoryID))
           }
         }
-        groups.append(.init(.group, path: name, children: members))
+        groups.append(.init(.group, path: groupName, children: members))
       }
       children.append(.init(.auxiliaryDirectory, path: "worktrees", children: groups))
     }

@@ -6,7 +6,6 @@ import SwiftUI
 struct WorkspaceSidebar: View {
   @Bindable var workspace: WorkspaceModel
   var management: ManagementModel
-  var operations: OperationLifecycle
   var preferences: AppPreferences
   let terminal: TerminalModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,12 +15,11 @@ struct WorkspaceSidebar: View {
   private var expansionAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.16) }
 
   init(
-    workspace: WorkspaceModel, management: ManagementModel, operations: OperationLifecycle,
+    workspace: WorkspaceModel, management: ManagementModel,
     preferences: AppPreferences, terminal: TerminalModel
   ) {
     self.workspace = workspace
     self.management = management
-    self.operations = operations
     self.preferences = preferences
     self.terminal = terminal
     _repositoriesExpanded = AppStorage(
@@ -91,14 +89,14 @@ struct WorkspaceSidebar: View {
       in: workspace.record?.rootURL, expandedGroups: workspace.expandedGroups)
     func row(_ resource: Resource, title: String) -> some View {
       WorkspaceSidebarRow(
-        workspace: workspace, management: management, operations: operations,
+        workspace: workspace, management: management,
         preferences: preferences, resource: resource, title: title,
         sidebarFocused: $sidebarFocused, terminalSessions: sessions[resource] ?? [],
         showTerminal: showTerminal)
     }
     return VStack(spacing: 8) {
       VStack(spacing: 0) {
-        sectionHeader("repositories", expanded: $repositoriesExpanded, add: .add)
+        sectionHeader("repositories", expanded: $repositoriesExpanded, add: .addRepository)
         if repositoriesExpanded {
           VStack(spacing: 1) {
             ForEach(structure.repositories) { repo in
@@ -108,7 +106,7 @@ struct WorkspaceSidebar: View {
         }
       }.clipped()
       VStack(spacing: 0) {
-        sectionHeader("worktrees", expanded: $groupsExpanded, add: .create)
+        sectionHeader("worktrees", expanded: $groupsExpanded, add: .createGroup)
         if groupsExpanded {
           VStack(spacing: 1) {
             ForEach(structure.groups) { group in
@@ -141,10 +139,12 @@ struct WorkspaceSidebar: View {
     session.process.focus()
   }
 
-  private func sectionHeader(_ title: String, expanded: Binding<Bool>, add: ManagementSheet)
+  private func sectionHeader(_ title: String, expanded: Binding<Bool>, add: ManagementFormAction)
     -> some View
   {
-    HStack(spacing: 4) {
+    let addTitle = preferences.text.string(
+      add == .addRepository ? .uiAddRepository2 : .uiCreateWorktreeGroup2)
+    return HStack(spacing: 4) {
       Button {
         expanded.wrappedValue.toggle()
       } label: {
@@ -157,24 +157,14 @@ struct WorkspaceSidebar: View {
       }.accessibilityLabel(title).accessibilityValue(
         expanded.wrappedValue
           ? preferences.text.string(.uiExpanded) : preferences.text.string(.uiCollapsed))
-      if add == .add {
-        updateButton(
-          .uiUpdateRepositories, help: .uiUpdateRepositoriesHelp, symbol: "arrow.clockwise"
-        ) {
-          management.updateRepositories()
-        }
+      if add == .addRepository {
+        updateButton(.syncDefaultBranch)
       } else {
-        updateButton(
-          .uiFollowRemoteBranch, help: .uiFollowRemoteBranchHelp, symbol: "arrow.down.to.line"
-        ) {
-          management.pullWorktrees()
-        }
-        updateButton(.uiUpdateWorktrees, help: .uiUpdateWorktreesHelp, symbol: "arrow.clockwise") {
-          management.updateWorktrees()
-        }
+        updateButton(.followRemoteBranch)
+        updateButton(.followDefaultBranch)
       }
       Button {
-        management.requestForm(add == .add ? .addRepository : .createGroup)
+        management.requestForm(add)
       } label: {
         Image(systemName: "plus")
           .font(.system(size: 13, weight: .semibold)).frame(width: 24, height: 24)
@@ -185,26 +175,18 @@ struct WorkspaceSidebar: View {
           shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
         )
       )
-      .help(
-        add == .add
-          ? preferences.text.string(.uiAddRepository2)
-          : preferences.text.string(.uiCreateWorktreeGroup2)
-      )
-      .accessibilityLabel(
-        add == .add
-          ? preferences.text.string(.uiAddRepository2)
-          : preferences.text.string(.uiCreateWorktreeGroup2))
+      .help(addTitle)
+      .accessibilityLabel(addTitle)
     }.frame(height: 32)
   }
 
-  private func updateButton(
-    _ title: LocalizedStringResource, help: LocalizedStringResource, symbol: String,
-    action: @escaping () -> Void
-  ) -> some View {
-    let title = preferences.text.string(title)
-    let hint = preferences.text.string(help)
-    return Button(action: action) {
-      Image(systemName: symbol)
+  private func updateButton(_ command: BranchUpdateCommand) -> some View {
+    let title = preferences.text.string(command.title)
+    let hint = preferences.text.string(command.help)
+    return Button {
+      management.updateBranches(command)
+    } label: {
+      Image(systemName: command == .followRemoteBranch ? "arrow.down.to.line" : "arrow.clockwise")
         .font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
         .accessibilityHidden(true)
     }

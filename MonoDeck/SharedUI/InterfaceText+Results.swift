@@ -2,13 +2,17 @@ import Foundation
 import MonoDeckCore
 
 extension InterfaceText {
-  func resultTitle(_ result: OperationResult) -> String {
+  func resultTitle(_ result: OperationResult, isWorkspaceMaintenance: Bool = false) -> String {
+    if isWorkspaceMaintenance, result.command == "workspace.open" {
+      if result.status == .failed { return string(.resultWorkspaceMaintenanceFailed) }
+      if result.status == .cancelled { return string(.resultWorkspaceMaintenanceCancelled) }
+    }
     if result.command == "workspace.configuration.import", result.status == .success,
       result.items.allSatisfy({
         $0.status == .skipped && $0.data?["disposition"] == "already-exists"
       })
     {
-      return string(.resultWorkspaceImportSkipped)
+      return string(.resultWorkspaceImportUnchanged)
     }
     if result.command == "repo.add", result.status == .failed,
       result.items.first?.data?["disposition"] == "added"
@@ -26,13 +30,111 @@ extension InterfaceText {
     return string(title)
   }
 
+  func resultSummaryText(_ result: OperationResult) -> String? {
+    // The import summary includes completed repositories even when the list only shows issues.
+    let items = result.command == "repo.import" ? result.items : resultDisplayItems(result)
+    guard items.count > 1 else { return nil }
+    var counts: [String: Int] = [:]
+    for item in items {
+      let status: String
+      if item.reasonCode == "not-processed" {
+        status = "not-processed"
+      } else if item.status == .success, item.hasWarning {
+        status = "warning"
+      } else {
+        status = item.status.rawValue
+      }
+      counts[status, default: 0] += 1
+    }
+    return ["warning", "success", "skipped", "failed", "cancelled", "not-processed"].compactMap {
+      status in
+      guard let count = counts[status], count > 0 else { return nil }
+      let label = status == "warning" ? string(.uiWarnings) : statusText(status)
+      return label + " " + number(count)
+    }.joined(separator: " · ")
+  }
+
+  func resultDiagnostics(_ result: OperationResult) -> String {
+    let messages = [result.message].compactMap { $0 } + result.items.compactMap(\.message)
+    return Git.sanitize(messages.joined(separator: "\n"))
+  }
+
+  func resultDisplayItems(_ result: OperationResult) -> [ItemResult] {
+    if result.command == "workspace.configuration.import" {
+      return result.items
+    }
+    if result.branchUpdateCommand != nil {
+      return result.items.filter {
+        $0.status != .success || $0.hasWarning || !$0.effects.isEmpty
+          || $0.data?["disposition"] != "up-to-date"
+      }
+    }
+    guard result.status != .success || result.hasWarnings else { return result.items }
+    return result.items.filter { $0.status != .success || $0.hasWarning }
+  }
+
+  func resultStatus(_ item: ItemResult) -> String {
+    if item.reasonCode == "not-processed" { return statusText("not-processed") }
+    if item.reasonCode == "rebase-conflict" { return string(.uiRebaseConflictNeedsAttention) }
+    guard let disposition = item.data?["disposition"], disposition != item.status.rawValue else {
+      return statusText(item.status.rawValue)
+    }
+    if item.status == .failed, disposition == "added" {
+      return string(.uiRepositoryAddedWithIssue)
+    }
+    if item.status == .success {
+      let applied = item.effects.filter { $0.state == "applied" }.map(\.action)
+      if disposition == "up-to-date" {
+        if applied.contains("update-default-branch") { return string(.uiUpdatedDefaultBranch) }
+        if applied.contains("update-refs") { return string(.uiUpdatedRemoteRefs) }
+      }
+      if disposition == "updated", applied.contains("fast-forward") {
+        return string(.uiFastForwarded)
+      }
+      return statusText(disposition)
+    }
+    return statusText(item.status.rawValue) + " · " + statusText(disposition)
+  }
+
+  func resultMessage(_ item: ItemResult, overallMessage: String?) -> String? {
+    guard let raw = item.message, !raw.isEmpty,
+      ![overallMessage, item.status.rawValue, item.data?["disposition"]].contains(raw)
+    else { return nil }
+    if item.userMessage == nil, item.status == .success, let data = item.data,
+      data["warning-code"] == "branch-behind-base", let branch = data["reused-branch"],
+      let base = data["comparison-base"], let value = data["behind-count"], let count = Int(value)
+    {
+      return message(
+        .branchReuseBehind(branch, count, base, isWorkspace: item.resource.kind == .group))
+    }
+    return message(item)
+  }
+
+  func effectSummaries(_ item: ItemResult, workspace: String?) -> [String] {
+    let fullPath = workspace.map {
+      URL(fileURLWithPath: $0).appending(path: item.resource.path).path
+    }
+    let separator = locale == .simplifiedChinese ? "；" : "; "
+    return Dictionary(grouping: item.effects, by: \.state).sorted { $0.key < $1.key }.map {
+      state, effects in
+      let actions = effects.map { effect in
+        let repeatsPath =
+          !effect.action.hasSuffix("-branch")
+          && (effect.target == item.resource.path || effect.target == fullPath)
+        let action = statusText(effect.action)
+        return repeatsPath ? action : string(.messageContext(action, effect.target))
+      }
+      return string(.messageContext(statusText(state), actions.joined(separator: separator)))
+    }
+  }
+
   private static let resultTitles: [String: [OperationStatus: LocalizedStringResource]] = [
     "repo.add": [
       .success: .resultRepoAddSuccess,
       .failed: .resultRepoAddFailed,
       .cancelled: .resultRepoAddCancelled,
     ],
-    "repo.update": [
+    BranchUpdateCommand.syncDefaultBranch.rawValue: [
       .success: .resultRepoUpdateSuccess,
       .partialSuccess: .resultRepoUpdatePartialSuccess,
       .failed: .resultRepoUpdateFailed,
@@ -40,14 +142,14 @@ extension InterfaceText {
       .cancelled: .resultRepoUpdateCancelled,
       .confirmationRequired: .resultRepoUpdateConfirmationRequired,
     ],
-    "worktree.update": [
+    BranchUpdateCommand.followDefaultBranch.rawValue: [
       .success: .resultWorktreeUpdateComplete,
       .partialSuccess: .resultWorktreeUpdatePartial,
       .failed: .resultWorktreeUpdateFailed,
       .skipped: .resultWorktreeUpdateSkipped,
       .cancelled: .resultWorktreeUpdateCancelled,
     ],
-    "worktree.pull": [
+    BranchUpdateCommand.followRemoteBranch.rawValue: [
       .success: .resultWorktreePullComplete,
       .partialSuccess: .resultWorktreePullPartial,
       .failed: .resultWorktreePullFailed,
@@ -124,7 +226,7 @@ extension InterfaceText {
   ]
 
   private static let resultWarningTitles: [String: LocalizedStringResource] = [
-    "repo.update": .resultRepoUpdateWarnings,
+    BranchUpdateCommand.syncDefaultBranch.rawValue: .resultRepoUpdateWarnings,
     "repo.delete": .resultRepoDeleteWarnings,
     "repo.import": .resultRepoImportWarnings,
     "workspace.configuration.import": .resultWorkspaceImportWarnings,

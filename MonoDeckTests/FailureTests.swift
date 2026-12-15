@@ -52,12 +52,16 @@ struct FailureTests {
           : stage == "save" ? "workspace-record-write-failed" : "git-failed"))
     #expect(!item.effects.contains { $0.action == "update-ignore" })
     #expect(try Data(contentsOf: ignoreFile) == before)
+    let target = f.root.appending(path: "repositories/repo")
     if stage == "save-unknown" {
-      #expect(PathSafety.exists(f.root.appending(path: "repositories/repo")))
+      #expect(PathSafety.exists(target))
+      #expect(item.message?.contains(target.path) == true)
+      let localized = await InterfaceText(locale: .simplifiedChinese).message(item)
+      #expect(localized.contains(target.path))
       #expect(item.effects.contains { $0.action == "clone" && $0.state == "unknown" })
     } else {
       #expect(try f.service.store.load(f.root).repositories.isEmpty)
-      #expect(!PathSafety.exists(f.root.appending(path: "repositories/repo")))
+      #expect(!PathSafety.exists(target))
     }
   }
 
@@ -648,7 +652,10 @@ struct FailureTests {
     #expect(try String(contentsOf: skill.appending(path: "SKILL.md"), encoding: .utf8) == "updated")
     #expect(try String(contentsOf: extra, encoding: .utf8) == "keep me")
   }
-  @Test(arguments: ["file", "link", "file-link", "policy-link", "agents-link"])
+  @Test(arguments: [
+    "file", "link", "file-link", "policy-link", "agents-link", "workspace-agents-link",
+    "workspace-skills-link",
+  ])
   func skillConflictDoesNotOverwriteWorkspaceFile(_ kind: String) throws {
     let directory = TestEnvironment.temporaryDirectory.appending(
       path: "mono-deck-skill-tests-\(UUID().uuidString)")
@@ -665,6 +672,13 @@ struct FailureTests {
     let existing = skills.appending(path: "mono-deck-workflow")
     let userFile: URL
     switch kind {
+    case "workspace-agents-link", "workspace-skills-link":
+      try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: false)
+      let parent = kind == "workspace-agents-link" ? skills.deletingLastPathComponent() : skills
+      let target = directory.appending(path: "user-directory")
+      try FileManager.default.moveItem(at: parent, to: target)
+      try FileManager.default.createSymbolicLink(at: parent, withDestinationURL: target)
+      userFile = existing.appending(path: "SKILL.md")
     case "policy-link", "agents-link":
       let target = directory.appending(path: "user-agents")
       try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
@@ -916,39 +930,11 @@ struct FailureTests {
   }
   @Test(arguments: ["cancelled", "network-timeout"])
   func closedOutputPipesStillHonorCancellationAndTimeout(_ reason: String) async throws {
-    let directory = TestEnvironment.temporaryDirectory.appending(
-      path: "mono-deck-closed-command-output-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let pidFile = directory.appending(path: "pid")
-    let task = Task {
-      try await CommandRunner().run(
-        "/bin/sh",
-        [
-          "-c",
-          "exec 1>&- 2>&-; echo $$ > \"$1.tmp\"; /bin/mv \"$1.tmp\" \"$1\"; trap 'exit 143' TERM INT; while :; do sleep 0.02; done",
-          "mono-deck-closed-output-test", pidFile.path,
-        ], timeout: reason == "network-timeout" ? 1 : 30)
-    }
-    do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(pidFile), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(
-        in: .whitespacesAndNewlines)
-      let pid = try #require(pid_t(text))
-      if reason == "cancelled" { task.cancel() }
-      do {
-        _ = try await task.value
-        Issue.record("Expected the command to stop.")
-      } catch { #expect((error as? MonoDeckError)?.code == reason) }
-      #expect(kill(pid, 0) == -1 && errno == ESRCH)
-    } catch {
-      task.cancel()
-      _ = try? await task.value
-      throw error
-    }
+    try await expectCommandToStop(
+      reason: reason,
+      script:
+        "exec 1>&- 2>&-; echo $$ > \"$1.tmp\"; /bin/mv \"$1.tmp\" \"$1\"; trap 'exit 143' TERM INT; while :; do sleep 0.02; done"
+    )
   }
   @Test func parentExitDoesNotWaitForAHelpersOutputPipe() async throws {
     let directory = TestEnvironment.temporaryDirectory.appending(

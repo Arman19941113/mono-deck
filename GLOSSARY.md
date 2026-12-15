@@ -102,7 +102,7 @@ Sources: [workspace UI](MonoDeck/Features/Workspace/), [Git Browser UI](MonoDeck
 
 ## Operations and boundaries
 
-Sources: [workspace workflows](MonoDeckCore/Workflows/WorkspaceService.swift), [repository workflows](MonoDeckCore/Workflows/RepositoryService.swift), [group workflows](MonoDeckCore/Workflows/WorktreeGroupService.swift), [deletion](MonoDeckCore/Workflows/DeletionService.swift), and [YAML workflows](MonoDeckCore/Workflows/YAMLService.swift).
+Sources: [workspace workflows](MonoDeckCore/Workflows/WorkspaceService.swift), [repository registration](MonoDeckCore/Workflows/RepositoryService.swift), [repository updates](MonoDeckCore/Workflows/RepositoryUpdate.swift), [worktree updates](MonoDeckCore/Workflows/WorktreeUpdate.swift), [group workflows](MonoDeckCore/Workflows/WorktreeGroupService.swift), [deletion](MonoDeckCore/Workflows/DeletionService.swift), and [YAML workflows](MonoDeckCore/Workflows/YAMLService.swift).
 
 | English term | Chinese name | Meaning and boundary | Current code / UI / command |
 | --- | --- | --- | --- |
@@ -142,7 +142,7 @@ Sources: [operation statuses](MonoDeckCore/Models/OperationStatus.swift), [opera
 | Failed / Cancelled | 失败／已取消 | Failure reports an error; cancellation reports a stopped operation. Neither guarantees a rollback of completed effects. | `OperationStatus.failed`, `.cancelled` |
 | Warning | 提示 | Additional information attached to a successful item, such as a reused branch being behind the base. It does not by itself change success into failure. | Item data `warning-code`; UI `Warnings`, `Completed with warnings` |
 | Confirmation required | 需要确认 | A plan has been produced and destructive execution still requires authorization. No part of the pending mutation has executed. | `OperationStatus.confirmationRequired`; JSON `confirmation-required` |
-| Effect | 操作效果 | A reported action and target with an observed state: applied, reverted, or unknown. Unknown means the outcome could not be confirmed; retained paths and completed effects must be reported accurately. | `Effect`; UI `Applied`, `Cleaned up`, `Unconfirmed` |
+| Effect | 操作效果 | The observed state of one action on one target. Reverted means that action was undone. Other changes may remain. Unknown means the outcome could not be confirmed. Report retained paths and completed effects accurately. | `Effect`; UI `Applied`, `Paused`, `Reverted`, `Unconfirmed` |
 
 ## External data and CLI contract
 

@@ -20,10 +20,16 @@ import Testing
         == (locale == .english ? "Opening the workspace was partially completed" : "打开工作区的操作部分完成"))
     #expect(text.resultTitle(cancelled) != text.resultTitle(failed))
     #expect(text.resultTitle(partial) != text.resultTitle(failed))
+    #expect(
+      text.resultTitle(failed, isWorkspaceMaintenance: true)
+        == text.string(.resultWorkspaceMaintenanceFailed))
+    #expect(
+      text.resultTitle(cancelled, isWorkspaceMaintenance: true)
+        == text.string(.resultWorkspaceMaintenanceCancelled))
   }
 
   @Test(arguments: [AppLocale.english, .simplifiedChinese])
-  func repositoryAdditionTitlePreservesTheCompletedAddition(_ locale: AppLocale) {
+  func repositoryResultsDistinguishRetainedAdditionsFromCompletedSetup(_ locale: AppLocale) {
     let text = InterfaceText(locale: locale)
     var added = ItemResult(.repository("repo"), status: .failed)
     added.data = ["disposition": "added"]
@@ -34,6 +40,14 @@ import Testing
       text.resultTitle(retained)
         == (locale == .english ? "Repository added, but setup is incomplete" : "仓库已添加，但后续设置未完成"))
     #expect(text.resultTitle(retained) != text.resultTitle(failed))
+    #expect(text.resultStatus(added) == text.resultTitle(retained))
+    let batch = OperationResult(
+      command: "repo.import", workspace: nil, status: .partialSuccess,
+      items: [ItemResult(.repository("other")), added])
+    #expect(text.resultDisplayItems(batch).map(\.resource) == [added.resource])
+    #expect(
+      text.resultSummaryText(batch)
+        == (locale == .english ? "Completed 1 · Failed 1" : "已完成 1 · 失败 1"))
   }
 
   @Test(arguments: ["repo.update", "worktree.update", "worktree.pull"])
@@ -137,9 +151,11 @@ import Testing
       item.effects = [.init("create-worktree", item.resource.path)]
       item.data = [
         "warning-code": "branch-behind-base", "reused-branch": "feature",
-        "comparison-base": "origin/main",
+        "comparison-base": "origin/main", "behind-count": "1",
       ]
-      item.message = "Reused branch needs attention."
+      let warning = UserMessage.branchReuseBehind("feature", 1, "origin/main", isWorkspace: false)
+      item.userMessage = warning
+      item.message = warning.englishDescription
       let outcome = OperationResult(
         command: "group.create", workspace: try #require(model.workspace.record).root, items: [item]
       )
@@ -148,8 +164,14 @@ import Testing
       #expect(model.management.sheet == nil && !model.busy)
       let result = try #require(model.presentation.result)
       #expect(result.status == .success && result.exitCode == 0)
-      #expect(result.items.first?.data == item.data && result.items.first?.message == item.message)
-      #expect(result.items.first?.effects == item.effects)
+      let displayed = try #require(result.items.first)
+      #expect(displayed.data == item.data && displayed.message == item.message)
+      #expect(displayed.effects == item.effects)
+      let decoded = try JSONDecoder().decode(ItemResult.self, from: JSONEncoder().encode(displayed))
+      let text = InterfaceText(locale: .simplifiedChinese)
+      #expect(displayed.userMessage == warning && decoded.userMessage == nil)
+      #expect(text.resultMessage(displayed, overallMessage: nil) == text.message(warning))
+      #expect(text.resultMessage(decoded, overallMessage: nil) == text.message(warning))
     }
   }
 
@@ -158,8 +180,7 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
@@ -224,7 +245,7 @@ import Testing
     try await withModel { model in
       for (status, effects, quitting, presentsResult) in [
         ("success", true, false, true), ("success", false, false, true),
-        ("failed", false, false, true),
+        ("skipped", false, false, true), ("failed", false, false, true),
         ("partial-success", true, false, true),
         ("cancelled", false, false, false), ("cancelled", true, false, true),
         ("success", true, true, true),
@@ -253,6 +274,10 @@ import Testing
         #expect((model.presentation.result != nil) == presentsResult)
         #expect(model.presentation.resultHost == (presentsResult ? .settings : .main))
         if status == "success", !effects {
+          let result = try #require(model.presentation.result)
+          #expect(
+            model.text.resultTitle(result) == model.text.string(.resultWorkspaceImportUnchanged))
+        } else if status == "skipped" {
           let result = try #require(model.presentation.result)
           #expect(
             model.text.resultTitle(result) == model.text.string(.resultWorkspaceImportSkipped))

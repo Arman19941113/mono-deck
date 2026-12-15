@@ -35,7 +35,7 @@ struct RepositoryReadPerformanceTests {
 
     let events = PerformanceReadEvents()
     let service = fixture.service.withDiagnostics(events.diagnostics)
-    let resources = Set(service.resources(record))
+    let resources = Set(record.registeredResources)
     let legacy = await measure(events) {
       await service.inspect(
         record, content: .workingTreeOnly, visibility: .application, concurrency: 2,

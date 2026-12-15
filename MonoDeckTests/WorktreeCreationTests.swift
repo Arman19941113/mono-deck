@@ -8,14 +8,8 @@ struct WorktreeCreationTests {
   func newMembersUseSavedBranchAfterExternalSwitches(_ editing: Bool) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
-    var record = try f.service.store.load(f.root)
     let other = Repository(url: "https://mono-deck-test.invalid/other.git")
-    try FileManager.default.copyItem(
-      at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL(other.id))
-    _ = try await f.service.git.run(
-      ["config", "remote.origin.url", other.url], at: record.repositoryDirectoryURL(other.id))
-    record.repositories.append(other)
-    try f.service.store.save(record)
+    let record = try await f.prepareRepositoryCopies([other])
     _ = try await f.service.git.ensureIgnore([other.id], at: f.root)
     try await f.commitWorkspace()
     #expect(
@@ -26,10 +20,19 @@ struct WorktreeCreationTests {
     let member = record.memberURL("task", "repo")
     _ = try await f.service.git.run(["switch", "-c", "external/root"], at: root)
     _ = try await f.service.git.run(["switch", "-c", "external/member"], at: member)
-    let result =
+    func addMember(dryRun: Bool) async -> OperationResult {
       editing
-      ? await f.service.editGroup("task", repositoryIDs: ["repo", other.id], at: f.root)
-      : await f.service.addGroupMembers("task", repositoryIDs: [other.id], at: f.root)
+        ? await f.service.editGroup(
+          "task", repositoryIDs: ["repo", other.id], at: f.root, dryRun: dryRun)
+        : await f.service.addGroupMembers(
+          "task", repositoryIDs: [other.id], at: f.root, dryRun: dryRun)
+    }
+    let preview = await addMember(dryRun: true)
+    #expect(preview.status == .success && preview.dryRun)
+    let actions = try #require(preview.plan?.actions)
+    #expect(actions.map(\.action) == ["create-branch", "create-worktree", "save-workspace-record"])
+    #expect(actions.first?.target == "feature/task")
+    let result = await addMember(dryRun: false)
     #expect(result.status == .success, "\(result)")
     #expect(try f.service.store.load(f.root).groups["task"]?.branchName == "feature/task")
     for (path, branch) in [
@@ -49,20 +52,14 @@ struct WorktreeCreationTests {
   {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
-    var record = try f.service.store.load(f.root)
-    for id in ["blocked", "untouched"] {
-      let repository = Repository(url: "https://mono-deck-test.invalid/\(id).git")
-      try FileManager.default.copyItem(
-        at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL(id))
-      _ = try await f.service.git.run(
-        ["config", "remote.origin.url", repository.url], at: record.repositoryDirectoryURL(id))
-      record.repositories.append(repository)
+    let copies = ["blocked", "untouched"].map {
+      Repository(url: "https://mono-deck-test.invalid/\($0).git")
     }
-    try f.service.store.save(record)
+    try await f.prepareRepositoryCopies(copies)
     _ = try await f.service.git.ensureIgnore(["blocked", "untouched"], at: f.root)
     try await f.commitWorkspace()
     if addingMembers { try await f.prepareEmptyGroup("feature", branchName: "feature/task") }
-    record = try f.service.store.load(f.root)
+    let record = try f.service.store.load(f.root)
     let repository = record.repositoryDirectoryURL("blocked")
     let expectedCode: String
     switch failure {
@@ -202,17 +199,7 @@ struct WorktreeCreationTests {
       await f.service.createGroup(
         "feature", branchName: "feature/task", repositoryIDs: ["repo"], at: f.root)
     }
-    let result: OperationResult
-    do {
-      try await waitFor(probe.started)
-      task.cancel()
-      result = await task.value
-    } catch {
-      task.cancel()
-      try? Data().write(to: probe.release)
-      _ = await task.value
-      throw error
-    }
+    let result = try await cancelCreation(task, at: probe)
     #expect(result.status == .cancelled, "\(result.items)")
     let resource: Resource =
       kind == "root" ? .group("feature") : .member(groupName: "feature", repositoryID: "repo")
@@ -261,17 +248,7 @@ struct WorktreeCreationTests {
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
     let task = Task { await f.service.createGroup("feature", repositoryIDs: ["repo"], at: f.root) }
-    let result: OperationResult
-    do {
-      try await waitFor(started)
-      task.cancel()
-      result = await task.value
-    } catch {
-      task.cancel()
-      try? Data().write(to: release)
-      _ = await task.value
-      throw error
-    }
+    let result = try await cancelCreation(task, at: (started, release))
     #expect(result.status == .cancelled, "\(result.items)")
     #expect(try await f.service.git.oid("refs/heads/feature", at: repository) == oid)
     let resource: Resource =
@@ -289,17 +266,7 @@ struct WorktreeCreationTests {
     let probe = try installReferenceHook(
       at: f.root, fixture: f, phase: "committed", rejectDeletion: true)
     let task = Task { await f.service.createGroup("feature", repositoryIDs: ["repo"], at: f.root) }
-    let result: OperationResult
-    do {
-      try await waitFor(probe.started)
-      task.cancel()
-      result = await task.value
-    } catch {
-      task.cancel()
-      try? Data().write(to: probe.release)
-      _ = await task.value
-      throw error
-    }
+    let result = try await cancelCreation(task, at: probe)
     #expect(result.status == .failed && result.exitCode == 1)
     let item = try #require(result.items.first)
     #expect(item.reasonCode == "cleanup-failed" && item.causeCode == "cancelled")
@@ -364,7 +331,9 @@ struct WorktreeCreationTests {
     #expect(result.status == .success && result.hasWarnings)
     let member = try #require(result.items.first { $0.resource.kind == .member })
     #expect(member.data?["warning-code"] == "branch-comparison-unavailable")
-    #expect(member.data?["behind-count"] == nil && member.data?["comparison-error"] != nil)
+    #expect(member.data?["behind-count"] == nil)
+    let diagnostic = try #require(member.data?["comparison-error"])
+    #expect(!diagnostic.isEmpty && member.message?.contains(diagnostic) == true)
     #expect(try await f.service.git.oid("HEAD", at: record.memberURL("feature", "repo")) == oid)
   }
 
@@ -428,12 +397,23 @@ struct WorktreeCreationTests {
     return (started, release)
   }
 
-  private func waitFor(_ path: URL) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !PathSafety.exists(path), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+  private func cancelCreation(
+    _ task: Task<OperationResult, Never>, at probe: (started: URL, release: URL)
+  ) async throws -> OperationResult {
+    do {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      while !PathSafety.exists(probe.started), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      try #require(PathSafety.exists(probe.started))
+    } catch {
+      task.cancel()
+      try? Data().write(to: probe.release)
+      _ = await task.value
+      throw error
     }
-    try #require(PathSafety.exists(path))
+    task.cancel()
+    return await task.value
   }
 
   private func commit(after parent: String, message: String, at repository: URL, git: Git)

@@ -91,8 +91,9 @@ final class OperationPresentation {
 
   func presentMessage(_ error: Error, title: String, host: ResultHost = .main) {
     presentMessage(
-      text.message(error) + "\n\n" + text.string(.uiDetails) + ":\n"
-        + Git.sanitize(error.localizedDescription), title: title, host: host)
+      text.string(
+        .uiMessageWithDetails(text.message(error), Git.sanitize(error.localizedDescription))),
+      title: title, host: host)
   }
 
   func enqueueActionError(_ error: Error, title: String, contextID: UUID, target: String? = nil) {
@@ -100,7 +101,7 @@ final class OperationPresentation {
     if !(error is WorkspaceActionIssue) {
       let diagnostic = Git.sanitize(error.localizedDescription)
       if !diagnostic.isEmpty, diagnostic != body {
-        body += "\n\n" + text.string(.uiDetails) + ":\n" + diagnostic
+        body = text.string(.uiMessageWithDetails(body, diagnostic))
       }
     }
     if let target { body = target + "\n\n" + body }
@@ -139,10 +140,6 @@ final class OperationPresentation {
     if quitPending, result == nil { terminate() }
   }
 
-  var operationProgressPhaseText: String {
-    operationProgressPhaseText(for: progress)
-  }
-
   func operationProgressPhaseText(for progress: OperationProgress?) -> String {
     if cancelling {
       if progress?.cancellable == false {
@@ -150,15 +147,15 @@ final class OperationPresentation {
       }
       return text.string(.uiCancelling)
     }
-    return progress.map { text.statusText($0.phase.rawValue) } ?? text.string(.uiWorking)
+    return progress.map { text.phaseText($0.phase) } ?? text.string(.uiWorking)
   }
 
   func operationProgressSummaryText(for progress: OperationProgress?) -> String? {
     guard let progress, progress.total > 0 else { return nil }
-    var parts = [text.string(.uiOfProcessed(Int(progress.completed), Int(progress.total)))]
+    var parts = [text.string(.uiOfProcessed(progress.completed, progress.total))]
     if let counts = progress.counts {
-      if counts.skipped > 0 { parts.append(text.string(.uiSkipped("\(counts.skipped)"))) }
-      if counts.failed > 0 { parts.append(text.string(.uiFailed("\(counts.failed)"))) }
+      if counts.skipped > 0 { parts.append(text.string(.uiSkipped(text.number(counts.skipped)))) }
+      if counts.failed > 0 { parts.append(text.string(.uiFailed(text.number(counts.failed)))) }
     }
     return parts.joined(separator: " · ")
   }
@@ -170,12 +167,12 @@ final class OperationPresentation {
     } else if openingWorkspace {
       title = text.string(.uiReloadingWorkspace)
     } else if let phase = progress?.phase {
-      title = text.statusText(phase.rawValue)
+      title = text.phaseText(phase)
     } else {
       title = text.string(.uiUpdatingRepositories)
     }
     guard let progress, progress.total > 0 else { return title }
-    return "\(title) · \(progress.completed)/\(progress.total)"
+    return "\(title) · \(text.number(progress.completed))/\(text.number(progress.total))"
   }
 
 }

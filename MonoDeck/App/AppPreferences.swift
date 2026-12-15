@@ -52,3 +52,10 @@ final class AppPreferences {
     language.resolve(preferredLanguages: preferredLanguages) != activeLocale
   }
 }
+
+extension UserDefaults {
+  var savedWorkspacePath: String? {
+    get { string(forKey: "workspace") }
+    set { set(newValue, forKey: "workspace") }
+  }
+}

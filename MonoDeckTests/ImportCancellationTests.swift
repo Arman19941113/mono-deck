@@ -11,9 +11,8 @@ import Testing
   func repositoryImportWaitsForConfirmation(_ source: String, _ action: String) async throws {
     let fixture = try await Fixture()
     defer { fixture.remove() }
-    _ = try await prepare(fixture)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    try await fixture.prepareWorkspace()
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     let record = try fixture.service.store.load(fixture.root)
     model.workspace.record = record
@@ -26,11 +25,7 @@ import Testing
     } else {
       let first = fixture.directory.appending(path: "source")
       let second = fixture.directory.appending(path: "other")
-      _ = try await fixture.service.git.run(
-        [
-          "config", "--global", "--add",
-          "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", unselected,
-        ], at: fixture.root)
+      try await fixture.mapRemote(unselected)
       _ = try await fixture.service.git.run(
         ["remote", "add", "origin", fixture.remoteURL], at: first)
       try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
@@ -76,9 +71,8 @@ import Testing
   func cancelledLocalScanDoesNotPublishASelection(_ action: String) async throws {
     let fixture = try await Fixture()
     defer { fixture.remove() }
-    _ = try await prepare(fixture)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    try await fixture.prepareWorkspace()
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     let record = try fixture.service.store.load(fixture.root)
     model.workspace.record = record
@@ -107,7 +101,7 @@ import Testing
   {
     let fixture = try await Fixture()
     defer { fixture.remove() }
-    let other = try await prepare(fixture)
+    let other = try await fixture.prepareWorkspaceWithRemoteAlias()
     let pause = ImportPause(directory: fixture.directory)
     let store = WorkspaceStore(support: fixture.service.store.support) { data, url in
       try data.write(to: url, options: .atomic)
@@ -115,8 +109,7 @@ import Testing
     }
     let service = WorkspaceService(
       store: store, git: fixture.service.git, trash: fixture.service.trashDirectory)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: service)
     model.workspace.record = try store.load(fixture.root)
@@ -199,10 +192,9 @@ import Testing
   @Test func workspaceImportRestoresCancellationBeforeGroupPreflight() async throws {
     let fixture = try await Fixture()
     defer { fixture.remove() }
-    _ = try await prepare(fixture)
+    try await fixture.prepareWorkspace()
     let pause = ImportPause(directory: fixture.directory)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = try fixture.service.store.load(fixture.root)
@@ -248,10 +240,9 @@ import Testing
   func cancellationDuringWorkspaceValidationIsNotReportedAsFailure(_ kind: String) async throws {
     let fixture = try await Fixture()
     defer { fixture.remove() }
-    _ = try await prepare(fixture)
+    try await fixture.prepareWorkspace()
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
@@ -297,17 +288,6 @@ import Testing
         && model.management.sheet == nil)
     #expect(try fixture.service.store.load(fixture.root) == record)
     #expect(!PathSafety.exists(record.repositoryDirectoryURL("repo")))
-  }
-
-  private func prepare(_ fixture: Fixture) async throws -> String {
-    try await fixture.prepareWorkspace()
-    let other = "https://mono-deck-test.invalid/other.git"
-    _ = try await fixture.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", other,
-      ], at: fixture.root)
-    return other
   }
 
   private func workspaceYAML(_ fixture: Fixture, other: String?, group: Bool = false) -> String {

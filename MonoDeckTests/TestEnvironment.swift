@@ -15,7 +15,7 @@ enum TestEnvironment {
     let prefixes = [
       "mono-deck-tests-", "mono-deck-fixture-template-", "mono-deck update tests ",
       "mono-deck-presentation-", "MonoDeckTests.SplitView.", "WorkspaceActionTests.",
-      "MonoDeckLoadingTests.", "MonoDeckTests.", "MonoDeckMock.",
+      "MonoDeckTests.", "MonoDeckMock.",
     ]
     guard
       prefixes.contains(where: { prefix in

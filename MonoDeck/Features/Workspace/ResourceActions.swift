@@ -5,7 +5,6 @@ import SwiftUI
 struct ResourceActions: View {
   var workspace: WorkspaceModel
   var management: ManagementModel
-  var operations: OperationLifecycle
   var text: InterfaceText
   var resource: Resource?
   var body: some View {
@@ -21,11 +20,9 @@ struct ResourceActions: View {
         if let path { NSWorkspace.shared.activateFileViewerSelecting([path]) }
       }.disabled(path == nil)
       Divider()
-      if resource.kind == .group {
+      if case .group(let groupName) = resource {
         Button(text.string(.uiEditWorktreeGroup)) {
-          workspace.selection = resource
-          management.pendingEdit = nil
-          management.sheet = .edit
+          management.beginEditingGroup(groupName)
         }.disabled(!workspace.canManage)
       }
       if let request = DeleteRequest(resource) {

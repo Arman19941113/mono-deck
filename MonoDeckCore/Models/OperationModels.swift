@@ -40,6 +40,19 @@ public struct ItemResult: Codable, Sendable {
       resource, status: .skipped,
       error: MonoDeckError("not-processed", .notProcessedBecauseOperationStopped))
   }
+  mutating func reportRetainedResource(_ detail: UserMessage) {
+    userMessage = .joined([detail, userMessage].compactMap { $0 }, separator: " ")
+    message = userMessage?.englishDescription
+  }
+  mutating func recordCleanupFailure(_ error: Error, causeCode: String?) {
+    self.causeCode = causeCode
+    reasonCode = "cleanup-failed"
+    status = .failed
+    userMessage = .joined(
+      [userMessage, .cleanupFailed(MonoDeckError.wrap(error).userMessage)].compactMap { $0 },
+      separator: " ")
+    message = "\(message ?? "") Cleanup failed: \(error.localizedDescription)"
+  }
   public var hasWarning: Bool { data?["warning-code"] != nil }
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
@@ -113,6 +126,7 @@ public struct OperationResult: Codable, Sendable {
     return 1
   }
   public var hasWarnings: Bool { items.contains { $0.hasWarning } }
+  public var hasEffects: Bool { items.contains { !$0.effects.isEmpty } }
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encode(schemaVersion, forKey: .schemaVersion)

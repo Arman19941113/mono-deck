@@ -10,7 +10,7 @@ struct ContentView: View {
   var body: some View {
     WorkspaceSplitView(
       sidebar: WorkspaceSidebar(
-        workspace: model.workspace, management: model.management, operations: model.operations,
+        workspace: model.workspace, management: model.management,
         preferences: model.preferences, terminal: model.terminal
       ).id(model.workspace.record?.root),
       detail: detail.frame(maxWidth: .infinity, maxHeight: .infinity),
@@ -54,7 +54,7 @@ struct ContentView: View {
             Text(model.text.string(.uiPreparingWorkspace))
           }
         } else if model.workspace.record != nil, model.workspace.maintenanceState == .failed {
-          workspaceReadOnlyStatus
+          maintenanceRequiredStatus
         } else if let completion = model.presentation.updateCompletion {
           InlineStatusLabel(
             title: completion, symbol: "checkmark.circle", iconColor: .green, font: .body
@@ -82,8 +82,8 @@ struct ContentView: View {
             retry: model.presentation.isMaintenanceFailure && !model.presentation.quitPending
               ? { Task { await model.retryWorkspaceMaintenance() } } : nil,
             retryTitle: model.text.string(.uiRetryMaintenance),
-            context: model.presentation.isMaintenanceFailure && model.workspace.record != nil
-              ? model.text.string(.uiWorkspaceReadOnly) : nil,
+            isWorkspaceMaintenance: model.presentation.isMaintenanceFailure
+              && model.workspace.record != nil,
             dismissTitle: model.presentation.isMaintenanceFailure
               ? model.text.string(.uiClose) : nil,
             deletionInterruption: model.presentation.deletionInterruption
@@ -130,7 +130,7 @@ struct ContentView: View {
     .onAppear { if !NSApp.isActive { model.workspace.setActive(false) } }
   }
 
-  private var workspaceReadOnlyStatus: some View {
+  private var maintenanceRequiredStatus: some View {
     HStack(spacing: 6) {
       Image(systemName: "exclamationmark.triangle")
         .foregroundStyle(.orange).accessibilityHidden(true)
@@ -142,7 +142,7 @@ struct ContentView: View {
         }
         .disabled(!model.canShowMaintenanceFailure)
       } label: {
-        Text(model.text.string(.uiWorkspaceReadOnlyStatus)).foregroundStyle(.primary)
+        Text(model.text.string(.uiWorkspaceMaintenanceRequiredStatus)).foregroundStyle(.primary)
       }.menuStyle(.borderlessButton)
     }.fixedSize()
   }

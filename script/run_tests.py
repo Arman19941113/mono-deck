@@ -16,7 +16,7 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True
-from prepare_mock_workspace import Cancelled, Jobs, interrupt
+from process_groups import Cancelled, ProcessGroups, interrupt
 
 ROOT = Path(__file__).resolve().parent.parent
 STYLES = {"muted": "2", "active": "1;34", "success": "32", "warning": "33", "failure": "1;31"}
@@ -40,15 +40,17 @@ def main():
   return run_tests(arguments.filter, extra, verbose)
 
 
-def run_tests(test_filter, extra, verbose=False):
+def run_tests(test_filter, extra, verbose):
   started = time.monotonic()
   derived = Path(os.environ.get("MONO_DECK_DERIVED_DATA_PATH", str(Path(tempfile.gettempdir()) / "mono-deck-derived-data")))
   # Keep the log outside the disposable test environment, including on failure.
   log = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="mono-deck-tests-", suffix=".log", delete=False)
   directory = Path(tempfile.mkdtemp(prefix="mono-deck-test-run-"))
   suite = f"MonoDeckTests.{uuid.uuid4()}"
-  jobs = Jobs()
-  progress = TestProgress(enabled=not verbose and "-enumerate-tests" not in extra, started=started)
+  jobs = ProcessGroups()
+  enumerating = "-enumerate-tests" in extra
+  stream_output = verbose or enumerating
+  progress = TestProgress(enabled=not stream_output, started=started)
   status = 1
   progress.message(f"Test log: {log.name}", "muted")
   log.write(f"Test environment: {directory}\nTest preferences: {suite}\n")
@@ -65,14 +67,14 @@ def run_tests(test_filter, extra, verbose=False):
     if not explicit_results:
       command += ["-resultBundlePath", str(results)]
     progress.start()
-    progress.message("Running Xcode tests..." if "-enumerate-tests" not in extra else "Enumerating tests...", "active")
+    progress.message("Enumerating tests..." if enumerating else "Running Xcode tests...", "active")
     xcode_started = time.monotonic()
     process = jobs.start(command + extra, cwd=ROOT, env=environment,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     testing = False
     with process.stdout:
       for line in process.stdout:
-        write_output(log, line, verbose or "-enumerate-tests" in extra)
+        write_output(log, line, stream_output)
         progress.observe(line)
         if not testing and ("Test Suite 'Selected tests' started" in line or "Test run started" in line):
           testing = True
@@ -83,7 +85,7 @@ def run_tests(test_filter, extra, verbose=False):
     progress.message(f"Xcode finished in {time.monotonic() - xcode_started:.1f}s.", "muted")
     if status < 0:
       status = 128 - status
-    if status == 0 and "-enumerate-tests" not in extra:
+    if status == 0 and not enumerating:
       report = jobs.start(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(results), "--compact"],
                           cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
       output, error = report.communicate()
@@ -154,7 +156,7 @@ def console_message(text, style=None):
 
 
 class TestProgress:
-  def __init__(self, enabled, started, interval=None):
+  def __init__(self, enabled, started):
     self.enabled = enabled
     self.started = started
     self.stage = "Building"
@@ -170,7 +172,7 @@ class TestProgress:
     self.cursor_hidden = False
     self.spinner_frame = 0
     self.terminal = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
-    self.interval = interval if interval is not None else (0.1 if self.terminal else 10)
+    self.interval = 0.1 if self.terminal else 10
 
   def start(self):
     if self.enabled:
@@ -306,7 +308,7 @@ class TestProgress:
         self.cursor_hidden = False
 
 
-def print_failure_summary(path, reported=()):
+def print_failure_summary(path, reported):
   diagnostics = []
   tail = deque(maxlen=10)
   found = False

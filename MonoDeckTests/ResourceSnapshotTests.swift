@@ -13,16 +13,10 @@ struct ResourceSnapshotTests {
     let path = try await submoduleRepository(f)
     try Data("ignored child edit".utf8).write(to: path.appending(path: "submodule/README"))
     try Data("parent edit".utf8).write(to: path.appending(path: "parent.txt"))
-    var record = try f.service.store.load(f.root)
-    for name in ["second", "third"] {
-      let repository = Repository(url: "https://mono-deck-test.invalid/\(name).git")
-      try FileManager.default.copyItem(
-        at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL(name))
-      _ = try await f.service.git.run(
-        ["config", "remote.origin.url", repository.url], at: record.repositoryDirectoryURL(name))
-      record.repositories.append(repository)
+    let copies = ["second", "third"].map {
+      Repository(url: "https://mono-deck-test.invalid/\($0).git")
     }
-    try f.service.store.save(record)
+    let record = try await f.prepareRepositoryCopies(copies)
     let probe = f.directory.appending(path: "inspection-probe")
     try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
     let hook = probe.appending(path: "fsmonitor")
@@ -38,19 +32,14 @@ struct ResourceSnapshotTests {
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
     for name in ["repo", "second", "third"] {
-      for arguments in [
-        ["config", "core.fsmonitor", hook.path], ["config", "core.fsmonitorHookVersion", "2"],
-      ] {
-        _ = try await f.service.git.run(arguments, at: record.repositoryDirectoryURL(name))
-      }
+      try await f.service.git.configureFSMonitor(hook, at: record.repositoryDirectoryURL(name))
     }
     var runner = f.service.git.runner
     runner.environment["MONO_DECK_INSPECTION_PROBE"] = probe.path
     runner.environment["GIT_TRACE"] = probe.appending(path: "trace").path
     let service = WorkspaceService(store: f.service.store, git: Git(runner: runner))
-    let saved = record
     let inspection = Task {
-      await service.inspect(saved, content: content, visibility: .application, concurrency: 2) {
+      await service.inspect(record, content: content, visibility: .application, concurrency: 2) {
         snapshot in
         #expect(snapshot.changes?.map(\.path) == ["parent.txt"])
         if case .workingTreeOnly = content {
@@ -127,7 +116,12 @@ struct ResourceSnapshotTests {
     #expect(state.headOID == (try await f.service.git.oid("HEAD", at: path)))
     #expect(state.branch == (resource.groupName ?? "main"))
     _ = try await f.service.git.run(["checkout", "--detach"], at: path)
-    #expect(try await f.service.workingState(context).branch == nil)
+    let detached = try await f.service.workingState(context)
+    #expect(detached.branch == nil)
+    let summary = try await f.service.summary(context, workingState: detached)
+    let shortOID = String(summary.headOID.prefix(8))
+    #expect(summary.head == "Detached at \(shortOID)")
+    #expect(summary.detachedHeadShortOID == shortOID)
     _ = try await f.service.git.run(
       ["config", "remote.origin.url", "https://mono-deck-test.invalid/replaced.git"], at: path)
     #expect(!context.isValid(in: record))

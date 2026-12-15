@@ -15,6 +15,12 @@ public struct WorkspaceService: Sendable {
     self.worktreeRemoval = .init(runner: git.runner)
   }
 
+  public func withDiagnostics(_ diagnostics: RepositoryReadDiagnostics) -> WorkspaceService {
+    var reader = git
+    reader.runner.diagnostics = diagnostics
+    return WorkspaceService(store: store, git: reader, trash: trashDirectory)
+  }
+
   public func candidate(
     _ url: URL, requireExistingRecord: Bool = false, recoverUnregisteredResources: Bool = false
   ) async throws -> URL {
@@ -87,15 +93,13 @@ public struct WorkspaceService: Sendable {
         if let skill {
           do { updatingSkill = try installer.skillNeedsUpdate(from: skill, workspace: root) } catch
           { skillError = .wrap(error) }
-          let directory = root.appending(path: ".agents/skills/mono-deck-workflow")
+          let directory = root.appending(path: InstallationService.workspaceSkillDirectory)
           // Legacy managed links are replaced by the installer without modifying their targets.
           if skillError == nil,
             (try? FileManager.default.attributesOfItem(atPath: directory.path)[.type]
               as? FileAttributeType) != .typeSymbolicLink
           {
-            for path in installer.skillPaths(from: skill).map({
-              ".agents/skills/mono-deck-workflow/\($0)"
-            }) {
+            for path in installer.workspaceSkillPaths(from: skill) {
               if try await git.discardWorkspaceFileChanges(path, at: root) {
                 item.effects.append(
                   .init("discard-workspace-file-changes", root.appending(path: path).path))
@@ -139,12 +143,11 @@ public struct WorkspaceService: Sendable {
         var paths = [".gitignore"]
         if let skill {
           do {
-            let directory = ".agents/skills/mono-deck-workflow"
             if try installer.installSkill(from: skill, workspace: root) {
-              item.effects.append(
-                .init("install-skill", root.appending(path: "\(directory)/SKILL.md").path))
+              let entry = root.appending(path: InstallationService.workspaceSkillEntryPath)
+              item.effects.append(.init("install-skill", entry.path))
             }
-            paths += installer.skillPaths(from: skill).map { "\(directory)/\($0)" }
+            paths += installer.workspaceSkillPaths(from: skill)
           } catch { skillError = .wrap(error) }
         }
         let message =
@@ -194,166 +197,7 @@ public struct WorkspaceService: Sendable {
     _ = try await validateAndClean(&record)
     return record
   }
-  public func inspect(
-    _ root: URL, scope: InspectionScope = .all, excluding excluded: Resource? = nil,
-    content: InspectionContent = .withSummary
-  ) async -> OperationResult {
-    do {
-      return await inspect(
-        try await read(root), scope: scope, excluding: excluded, content: content)
-    } catch {
-      return .init(
-        command: "workspace.inspect", workspace: root.path, status: .failed, error: .wrap(error))
-    }
-  }
-  public func inspect(
-    _ record: WorkspaceRecord, scope: InspectionScope = .all, excluding excluded: Resource? = nil,
-    content: InspectionContent = .withSummary, visibility: GitChangeVisibility = .all,
-    concurrency: Int = 1, including included: Set<Resource>? = nil,
-    publish: @Sendable (ResourceSnapshot) async -> Void = { _ in }
-  ) async -> OperationResult {
-    await inspectConcurrent(
-      record, scope: scope, excluding: excluded, content: content, visibility: visibility,
-      concurrency: max(1, min(concurrency, 6)), including: included, publish: publish)
-  }
-  func applyInspectionSnapshot(
-    _ snapshot: ResourceSnapshot, content: InspectionContent, to item: inout ItemResult,
-    at path: URL
-  ) throws {
-    item.data = ["path": path.path]
-    if let error = snapshot.changesError { throw error }
-    item.data?["working-tree"] = snapshot.changes?.isEmpty == true ? "clean" : "dirty"
-    guard case .withSummary = content else { return }
-    if let error = snapshot.summaryError { throw error }
-    guard let summary = snapshot.summary else {
-      throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
-    }
-    item.data?["head"] = summary.head
-    item.data?["head-oid"] = summary.headOID
-    item.data?["base"] = summary.base
-    item.data?["base-oid"] = summary.baseOID
-    item.data?["base-error"] = summary.baseError
-  }
-  public func resources(_ record: WorkspaceRecord) -> [Resource] {
-    record.repositories.map { .repository($0.id) }
-      + record.groups.keys.sorted().flatMap { name in
-        [Resource.group(name)]
-          + record.groups[name]!.repositoryIDs.map { .member(groupName: name, repositoryID: $0) }
-      }
-  }
-  public func checked(_ resource: Resource, in record: WorkspaceRecord) async throws -> URL {
-    let repository = try await checkedRepository(for: resource, in: record)
-    let path = try PathSafety.child(resource.path, of: record.rootURL, allowMissing: false)
-    try await checkWorktree(resource, at: path, repository: repository)
-    return path
-  }
-  func checkedRepository(
-    for resource: Resource, in record: WorkspaceRecord, forBranchUpdate: Bool = false
-  ) async throws
-    -> RepositoryInspection
-  {
-    try store.checkBoundary(record.rootURL)
-    let repository = resource.repositoryID.flatMap { id in record.repositories.first { $0.id == id }
-    }
-    let configured: Bool
-    switch resource {
-    case .repository: configured = repository != nil
-    case .group(let name): configured = record.groups[name] != nil
-    case .member(let group, let repo):
-      configured = record.groups[group]?.repositoryIDs.contains(repo) == true
-    case .workspace, .cli: configured = false
-    }
-    guard configured else { throw MonoDeckError("target-not-configured", .resourceIsNotConfigured) }
-    let mainWorktreeURL: URL
-    let origin: String?
-    if let repo = resource.repositoryID {
-      guard let repository else {
-        throw MonoDeckError("target-not-configured", .repositoryIsNotConfigured)
-      }
-      mainWorktreeURL = try PathSafety.child(
-        "repositories/\(repo)", of: record.rootURL, allowMissing: false)
-      origin = repository.url
-    } else {
-      mainWorktreeURL = record.rootURL
-      origin = nil
-    }
-    if forBranchUpdate, let origin {
-      var inspection = try await inspectRepository(atMainWorktree: mainWorktreeURL)
-      try await git.checkFetchOrigin(origin, at: mainWorktreeURL)
-      inspection.origin = origin
-      return inspection
-    }
-    return try await inspectRepository(atMainWorktree: mainWorktreeURL, origin: origin)
-  }
-  func inspectRepository(atMainWorktree mainWorktreeURL: URL, origin: String? = nil) async throws
-    -> RepositoryInspection
-  {
-    let metadata = try await git.repositoryMetadata(at: mainWorktreeURL)
-    if let metadata {
-      try await git.checkRepository(
-        mainWorktreeURL, origin: origin, main: true, topLevel: metadata.topLevel)
-    } else {
-      try await git.checkRepository(mainWorktreeURL, origin: origin, main: true)
-    }
-    let registrations = try await git.registrations(at: mainWorktreeURL)
-    let common: String
-    if let metadata {
-      common = metadata.commonDirectory
-    } else {
-      common = try await git.run(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"], at: mainWorktreeURL
-      ).text
-    }
-    return .init(
-      mainWorktreeURL: mainWorktreeURL, origin: origin, registrations: registrations,
-      commonDirectory: common)
-  }
-  func checkWorktree(
-    _ resource: Resource, at path: URL, repository: RepositoryInspection, validateHEAD: Bool = true
-  ) async throws {
-    guard
-      repository.registrations.contains(where: {
-        PathSafety.identity(URL(fileURLWithPath: $0.path)) == PathSafety.identity(path)
-      })
-    else {
-      throw MonoDeckError(
-        "resource-unavailable",
-        resource.repositoryID == nil
-          ? .groupRootRegistrationIsMissing : .worktreeRegistrationIsMissing(path.path))
-    }
-    var headValidated = false
-    if resource.kind != .repository {
-      let metadata = try await git.repositoryMetadata(at: path, validateHEAD: validateHEAD)
-      if let metadata {
-        try await git.checkRepository(path, origin: repository.origin, topLevel: metadata.topLevel)
-      } else {
-        try await git.checkRepository(path, origin: repository.origin)
-      }
-      let actual: String
-      if let metadata {
-        actual = metadata.commonDirectory
-        headValidated = validateHEAD
-      } else {
-        actual = try await git.run(
-          ["rev-parse", "--path-format=absolute", "--git-common-dir"], at: path
-        ).text
-      }
-      guard
-        PathSafety.identity(URL(fileURLWithPath: repository.commonDirectory))
-          == PathSafety.identity(URL(fileURLWithPath: actual))
-      else {
-        throw MonoDeckError(
-          "resource-unavailable",
-          resource.repositoryID == nil
-            ? .groupRootBelongsAnotherRepository : .worktreeBelongsAnotherRepository)
-      }
-    }
-    if validateHEAD && !headValidated {
-      guard try await git.oid("HEAD", at: path) != nil else {
-        throw MonoDeckError("resource-unavailable", .worktreeHEADIsUnavailable)
-      }
-    }
-  }
+
   private func checkCandidate(_ root: URL, hasRecord: Bool, recoverUnregisteredResources: Bool)
     async throws -> WorkspaceRecord?
   {
@@ -445,11 +289,4 @@ public struct WorkspaceService: Sendable {
       throw MonoDeckError("cancelled", .operationCancelledCompletedResourcesWereKept)
     }
   }
-}
-
-struct RepositoryInspection: Sendable {
-  var mainWorktreeURL: URL
-  var origin: String?
-  var registrations: [WorktreeRegistration]
-  var commonDirectory: String
 }

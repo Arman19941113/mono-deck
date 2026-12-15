@@ -3,13 +3,10 @@ import Darwin
 import Foundation
 
 extension WorkspaceService {
-  public func historyCacheState(_ context: ResourceReadContext, session: ResourceReadSession? = nil)
+  func historyCacheState(_ context: ResourceReadContext, session: ResourceReadSession)
     async throws -> RepositoryHistoryCacheState
   {
-    try store.checkBoundary(context.workspace.rootURL)
-    guard context.isValid(in: context.workspace) else {
-      throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
-    }
+    try validateReadContext(context)
     try Task.checkCancellation()
     let reader = inspectionService()
     let environment = reader.git.runner.environment
@@ -21,7 +18,7 @@ extension WorkspaceService {
       ?? context.commonDirectory.appending(path: "info/grafts")
     let shallow = try historyFileState(shallowPath)
     let grafts = try historyFileState(graftsPath)
-    let prefix = reader.git.runner.environment["GIT_REPLACE_REF_BASE"] ?? "refs/replace/"
+    let prefix = environment["GIT_REPLACE_REF_BASE"] ?? "refs/replace/"
     let replacements: Data
     if try await replacementQueryIsNeeded(
       prefix: prefix, commonDirectory: context.commonDirectory, session: session)
@@ -50,12 +47,12 @@ extension WorkspaceService {
   }
 
   private func replacementQueryIsNeeded(
-    prefix: String, commonDirectory: URL, session: ResourceReadSession?
+    prefix: String, commonDirectory: URL, session: ResourceReadSession
   ) async throws -> Bool {
     if PathSafety.exists(commonDirectory.appending(path: "reftable")) { return true }
     let components = prefix.split(separator: "/", omittingEmptySubsequences: false)
     guard prefix.hasPrefix("refs/"), prefix.hasSuffix("/"), !prefix.contains("\0"),
-      components.dropLast(prefix.hasSuffix("/") ? 1 : 0).allSatisfy({
+      components.dropLast().allSatisfy({
         !$0.isEmpty && $0 != "." && $0 != ".."
       })
     else { return true }
@@ -63,7 +60,7 @@ extension WorkspaceService {
     let packed = commonDirectory.appending(path: "packed-refs")
     guard PathSafety.exists(packed) else { return false }
     let before = try historyFileState(packed)
-    if let cached = await session?.cachedReplacementDecision(
+    if let cached = await session.cachedReplacementDecision(
       for: commonDirectory, namespace: prefix, fingerprint: before.fingerprint)
     {
       return before == (try historyFileState(packed)) ? cached : true
@@ -76,7 +73,7 @@ extension WorkspaceService {
     let needed = bytes.range(of: Data((" " + prefix).utf8)) != nil
     guard before == (try historyFileState(packed)) else { return true }
     try Task.checkCancellation()
-    await session?.cacheReplacementDecision(
+    await session.cacheReplacementDecision(
       needed, for: commonDirectory, namespace: prefix, fingerprint: before.fingerprint)
     return needed
   }
@@ -93,4 +90,9 @@ extension WorkspaceService {
       "\(metadata.st_dev):\(metadata.st_ino):\(metadata.st_size):\(metadata.st_mtimespec.tv_sec):\(metadata.st_mtimespec.tv_nsec):\(metadata.st_ctimespec.tv_sec):\(metadata.st_ctimespec.tv_nsec)"
     return (true, fingerprint)
   }
+}
+
+struct RepositoryHistoryCacheState: Equatable, Sendable {
+  let reusable: Bool
+  let fingerprint: String
 }

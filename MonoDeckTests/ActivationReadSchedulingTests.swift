@@ -13,8 +13,7 @@ import Testing
     defer { f.remove() }
     try await f.prepareGroup("feature", repositoryIDs: ["repo"])
     let record = try f.service.store.load(f.root)
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     let installer = try f.makeCLIInstaller()
     let initial = AppModel(defaults: defaults, service: f.service, installer: installer)
     defaults.set(record.root, forKey: "workspace")
@@ -27,7 +26,7 @@ import Testing
       try FileManager.default.removeItem(at: f.root.appending(path: ".gitignore"))
     }
 
-    let counts = ActivationReadCounts()
+    let counts = RepositoryReadCounts()
     let reopened = AppModel(
       defaults: defaults, service: f.service, installer: installer, diagnostics: counts.diagnostics)
     #expect(await reopened.start() == false)
@@ -48,9 +47,8 @@ import Testing
     let record = try f.service.store.load(f.root)
     let resource = Resource.repository("repo")
     let path = record.repositoryDirectoryURL("repo")
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
-    let counts = ActivationReadCounts()
+    let defaults = try f.makeDefaults()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults, diagnostics: counts.diagnostics)
     details.refresh(resource, in: record)
@@ -86,10 +84,9 @@ import Testing
     try await f.prepareEmptyGroup("other")
     let record = try f.service.store.load(f.root)
     let resource = Resource.repository("repo")
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
-    let clock = ActivationReadClock()
-    let counts = ActivationReadCounts()
+    let defaults = try f.makeDefaults()
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
       now: { clock.now }, diagnostics: counts.diagnostics)
@@ -108,14 +105,14 @@ import Testing
       details.refresh(.group("other"), in: record)
       await details.detailTask?.value
       let reads = counts.count("detail.read")
-      clock.now = clock.now.advanced(by: .milliseconds(9_999))
+      clock.advance(.milliseconds(9_999))
       details.refresh(resource, in: record)
       #expect(details.detailTask == nil && !details.snapshotLoading)
       #expect(details.detail.summary != nil && details.detail.uniqueCommits != nil)
       #expect(counts.count("detail.read") == reads && counts.count("detail.selection.hit") == 1)
 
       details.refresh(nil, in: record)
-      clock.now = clock.now.advanced(by: .milliseconds(1))
+      clock.advance(.milliseconds(1))
       details.refresh(resource, in: record)
       let expired = try #require(details.detailTask)
       await expired.value
@@ -134,10 +131,9 @@ import Testing
     defer { f.remove() }
     let record = try f.service.store.load(f.root)
     let resource = Resource.repository("repo")
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
-    let clock = ActivationReadClock()
-    let counts = ActivationReadCounts()
+    let defaults = try f.makeDefaults()
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
       now: { clock.now }, diagnostics: counts.diagnostics)
@@ -173,27 +169,26 @@ import Testing
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     let record = try f.service.store.load(f.root)
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
-    let clock = ActivationReadClock()
-    let counts = ActivationReadCounts()
+    let defaults = try f.makeDefaults()
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
       now: { clock.now }, diagnostics: counts.diagnostics)
     details.refresh(.repository("repo"), in: record)
     await details.detailTask?.value
     #expect(counts.count("detail.read") == 1)
-    clock.advance(9)
+    clock.advance(.seconds(9))
     details.activate(.repository("repo"), in: record)
     #expect(details.detailTask == nil && counts.count("detail.read") == 1)
-    clock.advance(1)
+    clock.advance(.seconds(1))
     details.activate(.repository("repo"), in: record)
     await details.detailTask?.value
     #expect(counts.count("detail.read") == 2)
     details.refresh(.repository("repo"), in: record, userInitiated: true)
     await details.detailTask?.value
     #expect(counts.count("detail.read") == 3)
-    clock.advance(120)
+    clock.advance(.seconds(120))
     await Task.yield()
     #expect(details.detailTask == nil && counts.count("detail.read") == 3)
     details.stop()
@@ -204,10 +199,9 @@ import Testing
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     let record = try f.service.store.load(f.root)
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
-    let clock = ActivationReadClock()
-    let counts = ActivationReadCounts()
+    let defaults = try f.makeDefaults()
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
       now: { clock.now }, diagnostics: counts.diagnostics)
@@ -218,10 +212,10 @@ import Testing
     details.drainPreload()
     await details.snapshotPreloadTask?.value
     #expect(counts.count("sidebar.completed") == 1)
-    clock.advance(9)
+    clock.advance(.seconds(9))
     details.activatePreload(in: record, including: [resource])
     #expect(details.detailPreloadTask == nil)
-    clock.advance(1)
+    clock.advance(.seconds(1))
     details.activatePreload(in: record, including: [resource])
     await details.detailPreloadTask?.value
     #expect(counts.count("sidebar.completed") == 2)
@@ -231,7 +225,7 @@ import Testing
     details.refresh(nil, in: record)
     details.activatePreload(in: record, including: [resource])
     #expect(details.detailPreloadTask == nil)
-    clock.advance(120)
+    clock.advance(.seconds(120))
     details.drainPreload()
     #expect(details.detailPreloadTask == nil && counts.count("sidebar.completed") == 2)
     details.stop()
@@ -244,10 +238,9 @@ import Testing
     var record = try f.service.store.load(f.root)
     record.groups["missing"] = WorktreeGroup(branchName: "missing")
     try f.service.store.save(record)
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
-    let clock = ActivationReadClock()
-    let counts = ActivationReadCounts()
+    let defaults = try f.makeDefaults()
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
       now: { clock.now }, diagnostics: counts.diagnostics)
@@ -255,10 +248,10 @@ import Testing
     details.refresh(resource, in: record)
     await details.detailTask?.value
     #expect(details.detail.summaryError != nil && counts.count("detail.read") == 1)
-    clock.advance(9)
+    clock.advance(.seconds(9))
     details.activate(resource, in: record)
     #expect(details.detailTask == nil)
-    clock.advance(1)
+    clock.advance(.seconds(1))
     details.activate(resource, in: record)
     await details.detailTask?.value
     #expect(counts.count("detail.read") == 2)
@@ -275,10 +268,9 @@ import Testing
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     let record = try f.service.store.load(f.root)
-    let defaults = try #require(UserDefaults(suiteName: f.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: f.directory.lastPathComponent) }
+    let defaults = try f.makeDefaults()
     let gate = ActivationHistoryGate()
-    let counts = ActivationReadCounts()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: f.service, defaults: defaults,
       readCommits: { _, _, _ in
@@ -311,20 +303,6 @@ import Testing
     }
     try #require(await condition())
   }
-}
-
-@MainActor private final class ActivationReadClock {
-  var now = ContinuousClock.now
-  func advance(_ seconds: Int) { now = now.advanced(by: .seconds(seconds)) }
-}
-
-private final class ActivationReadCounts: @unchecked Sendable {
-  private let lock = NSLock()
-  private var counts: [String: Int] = [:]
-  var diagnostics: RepositoryReadDiagnostics {
-    .init { [self] event in lock.withLock { counts[event.name, default: 0] += event.count } }
-  }
-  func count(_ name: String) -> Int { lock.withLock { counts[name, default: 0] } }
 }
 
 private actor ActivationHistoryGate {

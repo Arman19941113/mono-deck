@@ -12,7 +12,7 @@ struct LocalRepositoryScanTests {
       "https://example.invalid/nested.git", "https://example.invalid/dependency.git",
       "https://example.invalid/outside.git",
     ] {
-      try await mapRemote(url, fixture: f)
+      try await f.mapRemote(url)
     }
     let projects = f.directory.appending(path: "projects")
     let alpha = try await repository("projects/alpha", url: f.remoteURL, fixture: f)
@@ -45,10 +45,10 @@ struct LocalRepositoryScanTests {
   @Test func readsWorktreesBareRepositoriesAndRemoteAliases() async throws {
     let f = try await Fixture()
     defer { f.remove() }
-    try await mapRemote("https://example.invalid/alias.git", fixture: f)
-    try await mapRemote("https://example.invalid/sole.git", fixture: f)
-    try await mapRemote("https://example.invalid/secondary.git", fixture: f)
-    try await mapRemote("https://example.invalid/last.git", fixture: f)
+    try await f.mapRemote("https://example.invalid/alias.git")
+    try await f.mapRemote("https://example.invalid/sole.git")
+    try await f.mapRemote("https://example.invalid/secondary.git")
+    try await f.mapRemote("https://example.invalid/last.git")
     let source = f.directory.appending(path: "source")
     _ = try await f.service.git.run(["remote", "add", "origin", f.remoteURL], at: source)
     let linked = f.directory.appending(path: "linked")
@@ -78,11 +78,11 @@ struct LocalRepositoryScanTests {
     let noRemote = try await repository("projects/no-remote", fixture: f)
     let nestedURL = "https://example.invalid/nested.git"
     _ = try await repository("projects/no-remote/nested", url: nestedURL, fixture: f)
-    try await mapRemote(nestedURL, fixture: f)
+    try await f.mapRemote(nestedURL)
     let multipleURL = "https://example.invalid/multiple.git"
     let multiple = try await repository(
       "projects/multiple", url: multipleURL, remote: "first", fixture: f)
-    try await mapRemote(multipleURL, fixture: f)
+    try await f.mapRemote(multipleURL)
     _ = try await f.service.git.run(
       ["config", "remote.second.fetch", "+refs/heads/*:refs/remotes/second/*"], at: multiple)
     let unsupported = try await repository(
@@ -90,19 +90,19 @@ struct LocalRepositoryScanTests {
     let multilineURL = "https://example.invalid/multiline.git"
     let multiline = try await repository(
       "projects/multiline", url: multilineURL + "\ninvalid", fixture: f)
-    try await mapRemote(multilineURL, fixture: f)
+    try await f.mapRemote(multilineURL)
     let broken = f.directory.appending(path: "projects/broken")
     try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
     try Data("invalid gitfile\n".utf8).write(to: broken.appending(path: ".git"))
     let missing = f.directory.appending(path: "missing")
     let unavailableURL = "https://example.invalid/unavailable.git"
     let unavailable = try await repository("projects/unavailable", url: unavailableURL, fixture: f)
-    try await mapRemote(unavailableURL, to: f.directory.appending(path: "missing.git"), fixture: f)
+    try await f.mapRemote(unavailableURL, to: f.directory.appending(path: "missing.git"))
     let emptyRemote = f.directory.appending(path: "empty.git")
     _ = try await f.service.git.run(["init", "--bare", emptyRemote.path], at: f.directory)
     let emptyURL = "https://example.invalid/empty.git"
     let empty = try await repository("projects/empty", url: emptyURL, fixture: f)
-    try await mapRemote(emptyURL, to: emptyRemote, fixture: f)
+    try await f.mapRemote(emptyURL, to: emptyRemote)
     let scan = try await self.scan(
       [noRemote, multiple, unsupported, multiline, broken, missing, unavailable, empty, valid],
       fixture: f)
@@ -196,12 +196,6 @@ struct LocalRepositoryScanTests {
       store: fixture.service.store, git: git, trash: fixture.service.trashDirectory)
     return try await service.scanLocalRepositories(
       in: directories, at: fixture.root, progress: progress)
-  }
-
-  private func mapRemote(_ url: String, to destination: URL? = nil, fixture: Fixture) async throws {
-    let remote = destination ?? fixture.directory.appending(path: "repo.git")
-    _ = try await fixture.service.git.run(
-      ["config", "--global", "--add", "url.\(remote.path).insteadOf", url], at: fixture.directory)
   }
 
   private func repository(

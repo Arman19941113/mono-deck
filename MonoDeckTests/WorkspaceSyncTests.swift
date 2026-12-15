@@ -11,7 +11,6 @@ import Testing
     try await fixture.prepareEmptyGroup("current")
     let trace = fixture.directory.appending(path: "record-events-trace")
     let model = try makeModel(fixture, trace: trace)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     model.workspace.selection = .group("current")
     do {
       try await eventually {
@@ -46,7 +45,6 @@ import Testing
     defer { fixture.remove() }
     let monitor = WorkspaceRecordMonitorStub()
     let model = try makeModel(fixture, monitor: monitor)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     let operation = busy ? model.operations.begin(.management) : nil
     if busy { #expect(operation != nil) }
@@ -73,10 +71,9 @@ import Testing
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
     for group in ["current", "sidebar"] { try await fixture.prepareEmptyGroup(group) }
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let monitor = WorkspaceRecordMonitorStub()
     let model = try makeModel(fixture, monitor: monitor, now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = try #require(model.workspace.record)
     let current = Resource.group("current")
     let sidebar = Resource.group("sidebar")
@@ -102,7 +99,7 @@ import Testing
       for group in ["current", "sidebar"] {
         try Data("new change".utf8).write(to: record.groupURL(group).appending(path: "new.txt"))
       }
-      clock.now = clock.now.advanced(by: .seconds(31))
+      clock.advance(.seconds(31))
       model.workspace.setVisibleResources([current], in: record.root)
       model.workspace.setVisibleResources([current, sidebar], in: record.root)
       model.workspace.refreshDetail(userInitiated: true)
@@ -134,7 +131,6 @@ import Testing
     try await fixture.prepareEmptyGroup("visible")
     let monitor = WorkspaceRecordMonitorStub()
     let model = try makeModel(fixture, monitor: monitor)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     let resource = Resource.group("visible")
     var changed = original
@@ -197,7 +193,6 @@ import Testing
     let delay = WorkspaceRecordDebounceGate()
     let model = try makeModel(
       fixture, monitor: monitor, waitForRecordDebounce: { _ in await delay.wait() })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     var latest = original
     latest.groups["external"] = WorktreeGroup(branchName: "external")
@@ -236,7 +231,6 @@ import Testing
     let nextRecord = try fixture.service.store.load(next)
     let monitor = WorkspaceRecordMonitorStub()
     let model = try makeModel(fixture, monitor: monitor)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let oldCallback = try #require(monitor.callback)
     do {
       try await model.switchTo(next, loaded: nextRecord)
@@ -270,10 +264,9 @@ import Testing
   {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let monitor = WorkspaceRecordMonitorStub()
     let model = try makeModel(fixture, monitor: monitor, now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     var changed = try #require(model.workspace.record)
     do {
       if fails { try Data("invalid".utf8).write(to: fixture.service.store.recordURL(fixture.root)) }
@@ -284,10 +277,10 @@ import Testing
       changed.groups["external"] = WorktreeGroup(branchName: "external")
       try fixture.service.store.save(changed)
 
-      clock.now = clock.now.advanced(by: .milliseconds(9_999))
+      clock.advance(.milliseconds(9_999))
       await model.activate()
       #expect(model.workspace.record == previous)
-      clock.now = clock.now.advanced(by: .milliseconds(1))
+      clock.advance(.milliseconds(1))
       await model.activate()
       #expect(model.workspace.record == changed && model.workspace.blocked == nil)
       #expect(model.workspace.canManage && model.workspace.notice == nil)
@@ -314,9 +307,8 @@ import Testing
   {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let model = try makeModel(fixture, monitor: WorkspaceRecordMonitorStub(), now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     var changed = try #require(model.workspace.record)
     changed.groups["first"] = WorktreeGroup(branchName: "first")
     try fixture.service.store.save(changed)
@@ -343,7 +335,7 @@ import Testing
 
       await model.activate()
       #expect(model.workspace.record == (cancels ? changed : first))
-      clock.now = clock.now.advanced(by: .seconds(10))
+      clock.advance(.seconds(10))
       await model.activate()
       #expect(model.workspace.record == changed)
       await model.workspace.stopReads()
@@ -360,9 +352,8 @@ import Testing
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
     try await fixture.prepareEmptyGroup("visible")
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let model = try makeModel(fixture, monitor: WorkspaceRecordMonitorStub(), now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     let resource = Resource.group("visible")
     var changed = original
@@ -395,7 +386,7 @@ import Testing
       #expect(
         model.workspace.record == original && model.workspace.state(for: resource)?.dirty == false)
 
-      clock.now = clock.now.advanced(by: .seconds(20))
+      clock.advance(.seconds(20))
       model.workspace.setActive(true, refresh: false)
       try await eventually {
         model.workspace.record == changed && model.workspace.state(for: resource)?.dirty == true
@@ -404,10 +395,10 @@ import Testing
       let retried = changed
       changed.groups["latest"] = WorktreeGroup(branchName: "latest")
       try fixture.service.store.save(changed)
-      clock.now = clock.now.advanced(by: .milliseconds(9_999))
+      clock.advance(.milliseconds(9_999))
       await model.activate()
       #expect(model.workspace.record == retried)
-      clock.now = clock.now.advanced(by: .milliseconds(1))
+      clock.advance(.milliseconds(1))
       await model.activate()
       #expect(model.workspace.record == changed)
       await model.workspace.stopReads()
@@ -428,9 +419,8 @@ import Testing
     let next = fixture.directory.appending(path: "next-workspace")
     try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
     #expect(await fixture.service.openWorkspace(next).status == .success)
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let model = try makeModel(fixture, monitor: WorkspaceRecordMonitorStub(), now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let original = try #require(model.workspace.record)
     do {
       await model.activate()
@@ -452,10 +442,9 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let monitor = WorkspaceRecordMonitorStub()
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let trace = fixture.directory.appending(path: "activation-once-trace")
     let model = try makeModel(fixture, monitor: monitor, trace: trace, now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     model.workspace.selection = .repository("repo")
     model.workspace.setVisibleResources(
       [.repository("repo")], in: try #require(model.workspace.record?.root))
@@ -466,7 +455,7 @@ import Testing
       model.workspace.setActive(false)
       try Data("latest".utf8).write(
         to: fixture.root.appending(path: "repositories/repo/latest.txt"))
-      clock.now = clock.now.advanced(by: .seconds(10))
+      clock.advance(.seconds(10))
       try Data().write(to: trace)
       await model.activate()
       try await eventually {
@@ -486,10 +475,9 @@ import Testing
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
     for name in ["visible", "folded"] { try await fixture.prepareEmptyGroup(name) }
-    let clock = WorkspaceSyncClock()
+    let clock = RepositoryReadClock()
     let monitor = WorkspaceRecordMonitorStub()
     let model = try makeModel(fixture, monitor: monitor, now: { clock.now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let visible = Resource.group("visible")
     let folded = Resource.group("folded")
     let root = try #require(model.workspace.record)
@@ -501,7 +489,7 @@ import Testing
       let visibleFile = root.groupURL("visible").appending(path: "new.txt")
       try Data("visible change".utf8).write(to: visibleFile)
       try Data("folded change".utf8).write(to: root.groupURL("folded").appending(path: "new.txt"))
-      clock.now = clock.now.advanced(by: .seconds(31))
+      clock.advance(.seconds(31))
       model.workspace.startDetailPreload()
       #expect(
         model.workspace.detailPreloadTask == nil
@@ -514,7 +502,7 @@ import Testing
       try await eventually { model.workspace.state(for: folded)?.dirty == true }
       await model.workspace.detailPreloadTask?.value
       try FileManager.default.removeItem(at: visibleFile)
-      clock.now = clock.now.advanced(by: .seconds(31))
+      clock.advance(.seconds(31))
       model.workspace.startDetailPreload()
       #expect(model.workspace.detailPreloadTask == nil)
       #expect(model.workspace.state(for: visible)?.dirty == true)
@@ -543,14 +531,9 @@ import Testing
       """.utf8
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
-    for arguments in [
-      ["config", "core.fsmonitor", hook.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await fixture.service.git.run(arguments, at: record.groupURL("slow"))
-    }
+    try await fixture.service.git.configureFSMonitor(hook, at: record.groupURL("slow"))
     let trace = fixture.directory.appending(path: "sidebar-join-trace")
     let model = try makeModel(fixture, monitor: WorkspaceRecordMonitorStub(), trace: trace)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     model.workspace.setVisibleResources([.group("slow")], in: record.root)
     do {
       try await eventually { PathSafety.exists(started) }
@@ -578,7 +561,7 @@ import Testing
     now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
     waitForRecordDebounce: (@MainActor (ContinuousClock.Instant) async throws -> Void)? = nil
   ) throws -> AppModel {
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+    let defaults = try fixture.makeDefaults()
     var git = fixture.service.git
     if let trace { git.runner.environment["GIT_TRACE"] = trace.path }
     let service = WorkspaceService(
@@ -599,18 +582,6 @@ import Testing
     return text.components(separatedBy: "\n").filter { $0.contains("built-in: git " + command) }
       .count
   }
-
-  private func eventually(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
-  }
-}
-
-@MainActor private final class WorkspaceSyncClock {
-  var now = ContinuousClock.now
 }
 
 @MainActor private final class WorkspaceRecordDebounceGate {

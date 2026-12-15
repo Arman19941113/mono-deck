@@ -28,8 +28,7 @@ import Testing
   @Test func cyclingSelectionWrapsWithinTheCurrentVisibleSection() async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     let workspace = model.workspace
     let record = record(root: fixture.root.path)
@@ -65,8 +64,7 @@ import Testing
   @Test func workspaceReusesDisplayStructureWhileBusinessDataStaysCurrent() async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(defaults: defaults, service: fixture.service)
     var record = record(root: fixture.root.path)
     model.workspace.record = record

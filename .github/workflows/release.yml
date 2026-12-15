@@ -46,26 +46,30 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Checkout
+      - &checkout_release
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
 
-      - name: Show toolchain
+      - &show_toolchain
+        name: Show toolchain
         run: |
           echo "MONO_DECK_DERIVED_DATA_PATH=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
           xcodebuild -version
           sw_vers
 
-      - name: Install Task
+      - &install_task
+        name: Install Task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: '3.48.0'
 
-      - name: Restore Swift packages
+      - &restore_packages
+        name: Restore Swift packages
         uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-        with: &package_cache
+        with:
           path: ${{ runner.temp }}/DerivedData/SourcePackages
           key: ${{ runner.os }}-${{ runner.arch }}-macos-26-swiftpm-${{ hashFiles('MonoDeck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
@@ -90,29 +94,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.validate.outputs.commit }}
-          persist-credentials: false
+      - *checkout_release
 
       - name: Run Python script tests on macOS
         run: python3 -B -m unittest discover -s script/tests -v
 
-      - name: Show toolchain
-        run: |
-          echo "MONO_DECK_DERIVED_DATA_PATH=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
-          xcodebuild -version
-          sw_vers
+      - *show_toolchain
 
-      - name: Restore Swift packages
-        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-        with: *package_cache
+      - *restore_packages
 
-      - name: Install Task
-        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: '3.48.0'
+      - *install_task
 
       - name: Run tests
         id: tests

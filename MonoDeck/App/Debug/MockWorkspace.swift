@@ -3,8 +3,6 @@
   import MonoDeckCore
 
   final class MockWorkspace {
-    enum Scenario: String { case linkedWorktreeSelected = "linked-worktree-selected" }
-
     let fixture: MockWorkspaceFixture
     var directory: URL { fixture.directory }
     let defaults: UserDefaults
@@ -12,7 +10,7 @@
       groupName: "feature-store-pickup", repositoryID: "order-service")
     let suite: String
 
-    init(scenario: Scenario, workspace: URL) throws {
+    init(workspace: URL) throws {
       let fixture = try MockWorkspaceFixture(workspace: workspace)
       self.fixture = fixture
       suite = "MonoDeckMock.\(fixture.identifier)"
@@ -20,7 +18,7 @@
         throw MonoDeckError("mock-unavailable", .couldNotCreateMockPreferences)
       }
       self.defaults = defaults
-      defaults.set(fixture.root.path, forKey: "workspace")
+      defaults.savedWorkspacePath = fixture.root.path
       let selectionKey = "sidebar.\(fixture.root.path).selection"
       if defaults.object(forKey: selectionKey) == nil {
         defaults.set(try JSONEncoder().encode(initialSelection), forKey: selectionKey)
@@ -34,12 +32,10 @@
       }
     }
 
-    func makeModel(
-      toolService: ExternalTools? = nil,
-      diagnostics: RepositoryReadDiagnostics? = RepositoryReadDiagnostics.fromEnvironment()
-    ) -> AppModel {
+    func makeModel() -> AppModel {
+      let diagnostics = RepositoryReadDiagnostics.fromEnvironment()
       let model = AppModel(
-        defaults: defaults, service: fixture.service, toolService: toolService,
+        defaults: defaults, service: fixture.service,
         installer: InstallationService(
           support: fixture.service.store.support, runner: fixture.service.git.runner,
           home: directory.appending(path: "home"), shell: "/bin/sh", shellArguments: ["-c"],

@@ -4,7 +4,6 @@ import SwiftUI
 struct WorkspaceSidebarRow: View {
   var workspace: WorkspaceModel
   var management: ManagementModel
-  var operations: OperationLifecycle
   var preferences: AppPreferences
   let resource: Resource
   let title: String
@@ -24,7 +23,7 @@ struct WorkspaceSidebarRow: View {
           sidebarFocused.wrappedValue = true
         } label: {
           DisclosureIcon(expanded: expanded)
-        }.accessibilityLabel(preferences.text.string(.uiExpandOrCollapse) + " " + title)
+        }.accessibilityLabel(preferences.text.disclosureLabel(title, expanded: expanded))
       }
       Button {
         workspace.selectSidebarRow(resource)
@@ -72,7 +71,7 @@ struct WorkspaceSidebarRow: View {
     .id(resource.id)
     .contextMenu {
       ResourceActions(
-        workspace: workspace, management: management, operations: operations,
+        workspace: workspace, management: management,
         text: preferences.text, resource: resource)
     }
   }
@@ -82,7 +81,7 @@ struct WorkspaceSidebarRow: View {
     let expandsGroup = terminalSessions.count > 1
     let label =
       expandsGroup
-      ? text.string(.terminalExpandGroup) + " (\(text.number(terminalSessions.count)))"
+      ? text.string(.terminalExpandGroup(title, text.number(terminalSessions.count)))
       : text.string(.terminalOpen)
     return Button {
       if expandsGroup {

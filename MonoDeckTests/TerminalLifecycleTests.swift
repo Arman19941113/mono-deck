@@ -201,6 +201,25 @@ import Testing
     }
   }
 
+  @Test func failedQuitRestoresAnInterruptedDeletionPreview() async throws {
+    try await withModel { model, fixture in
+      let process = try await startSession(in: fixture, model: model)
+      process.stopError = TerminalProcessStopError.timedOut
+      let quit = TerminalQuitProbe()
+      let delegate = quit.attach(to: model)
+      model.management.prepareDelete(.group("feature"))
+      let preview = try #require(model.management.deletePreviewTask)
+
+      #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+      await (try #require(delegate.terminationTask)).value
+      #expect(preview.isCancelled && process.stopCount == 1)
+      #expect(quit.replies.isEmpty && !model.presentation.quitPending)
+      await model.management.deletePreviewTask?.value
+      #expect(model.management.canConfirmDelete)
+      #expect(model.management.deletionPresentation.terminalPaths == ["worktrees/feature"])
+    }
+  }
+
   @Test func quitOnlyPromptsForTerminalSessionsWithForegroundTasks() async throws {
     try await withModel(groups: ["feature", "idle"]) { model, fixture in
       let process = try await startSession(in: fixture, model: model)
@@ -209,11 +228,16 @@ import Testing
       let quit = TerminalQuitProbe()
       let delegate = quit.attach(to: model)
 
+      model.management.prepareDelete(.group("feature"))
+      let preview = try #require(model.management.deletePreviewTask)
       #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
       await (try #require(delegate.terminationTask)).value
       #expect(quit.promptedPaths == [["worktrees/feature"]])
       #expect(process.stopCount == 0 && idle.stopCount == 0 && !model.presentation.quitPending)
       #expect(quit.replies.isEmpty)
+      await preview.value
+      #expect(!preview.isCancelled && model.management.canConfirmDelete)
+      model.management.sheet = nil
 
       quit.confirmed = true
       process.holdStop = true
@@ -241,9 +265,7 @@ import Testing
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
     for group in groups { try await fixture.prepareEmptyGroup(group) }
-    let suite = "MonoDeckTests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { TestEnvironment.removePreferences(named: suite) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(
       defaults: defaults, service: fixture.service, installer: try fixture.makeCLIInstaller(),
       terminal: TerminalModel(makeProcess: { TerminalProcessStub() }))

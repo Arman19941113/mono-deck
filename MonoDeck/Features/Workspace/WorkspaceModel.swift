@@ -61,20 +61,6 @@ final class WorkspaceModel {
     hasActiveReads || recordMonitoring || recordDebounceTask != nil || details.needsCacheTermination
   }
   private var readsAllowed = true
-  private struct MaintenanceOptions {
-    var showProgress: Bool
-    var cancellable: Bool
-
-    init(showProgress: Bool, cancellable: Bool) {
-      self.showProgress = showProgress
-      self.cancellable = cancellable
-    }
-    init(_ trigger: MaintenanceTrigger) {
-      showProgress = trigger == .manual
-      // The toolbar hides cancellation; startup still needs it for quit and workspace switches.
-      cancellable = trigger == .startup
-    }
-  }
   @MainActor private final class ReloadCompletion {
     var afterLoad: (() -> Void)?
     var continuation: CheckedContinuation<Void, Never>?
@@ -94,34 +80,30 @@ final class WorkspaceModel {
   }
   @MainActor private final class ReloadBatch {
     let path: String
-    var maintenance: MaintenanceOptions?
-    var completions: [ReloadCompletion]
+    var maintenance: MaintenanceTrigger?
+    var completions: [ReloadCompletion] = []
     var operationID: Int?
     var result: OperationResult?
     var intent: RefreshIntent
-    var recordActivation = false
+    var recordActivation: Bool
 
     init(
-      path: String, maintenance: MaintenanceOptions?, intent: RefreshIntent,
-      completion: ReloadCompletion? = nil
+      path: String, maintenance: MaintenanceTrigger?, intent: RefreshIntent, recordActivation: Bool
     ) {
       self.path = path
       self.maintenance = maintenance
       self.intent = intent
-      completions = completion.map { [$0] } ?? []
+      self.recordActivation = recordActivation
+    }
+    func canJoin(_ active: ReloadBatch) -> Bool {
+      guard path == active.path else { return false }
+      if active.maintenance != nil { return maintenance != nil }
+      return recordActivation && active.recordActivation
     }
     func merge(_ request: ReloadBatch) {
       intent.formUnion(request.intent)
       recordActivation = recordActivation || request.recordActivation
-      if let options = request.maintenance {
-        if let current = maintenance {
-          maintenance = .init(
-            showProgress: current.showProgress || options.showProgress,
-            cancellable: current.cancellable && options.cancellable)
-        } else {
-          maintenance = options
-        }
-      }
+      if let trigger = request.maintenance, maintenance != .manual { maintenance = trigger }
       completions += request.completions
     }
     func finish() {
@@ -171,7 +153,7 @@ final class WorkspaceModel {
       if defaults.stringArray(forKey: key) != expanded { defaults.set(expanded, forKey: key) }
     }
   }
-  var showsReloadProgress: Bool { activeReload?.maintenance?.showProgress ?? true }
+  var showsReloadProgress: Bool { activeReload?.maintenance != .startup }
   var isReloading: Bool { activeReload?.maintenance != nil }
   private var refreshGeneration = 0
   private var defaults: UserDefaults { preferences.defaults }
@@ -180,14 +162,7 @@ final class WorkspaceModel {
   var detail: GitBrowserState { details.detail }
   var detailLoading: Bool { details.detailLoading }
   var detailPreloadTask: Task<Void, Never>? { details.detailPreloadTask }
-  var sortedRepositories: [Repository] {
-    record?.repositories.sorted {
-      $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
-    } ?? []
-  }
-  var sortedGroups: [String] {
-    record?.groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } ?? []
-  }
+  var sortedRepositories: [Repository] { record?.sortedRepositories ?? [] }
   var currentURL: URL? {
     guard let record else { return nil }
     if let selection {
@@ -234,7 +209,7 @@ final class WorkspaceModel {
   }
 
   func sidebarPreferenceKey(_ name: String) -> String {
-    "sidebar.\(record?.root ?? defaults.string(forKey: "workspace") ?? "").\(name)"
+    "sidebar.\(record?.root ?? defaults.savedWorkspacePath ?? "").\(name)"
   }
 
   var visibleResources: [Resource] {
@@ -284,7 +259,7 @@ final class WorkspaceModel {
     let token = refreshGeneration
     let saved = try await service.read(root)
     try Task.checkCancellation()
-    guard token == refreshGeneration, defaults.string(forKey: "workspace") == root.path else {
+    guard token == refreshGeneration, defaults.savedWorkspacePath == root.path else {
       throw CancellationError()
     }
     readsAllowed = true
@@ -303,8 +278,7 @@ final class WorkspaceModel {
 
   func maintainWorkspace(_ trigger: MaintenanceTrigger = .manual) async {
     await requestReload(
-      maintenance: MaintenanceOptions(trigger),
-      intent: trigger == .startup ? [.record, .sidebar] : .all)
+      maintenance: trigger, intent: trigger == .startup ? [.record, .sidebar] : .all)
   }
 
   func showMaintenanceFailure() {
@@ -314,21 +288,21 @@ final class WorkspaceModel {
   }
 
   private func requestReload(
-    maintenance: MaintenanceOptions?, intent: RefreshIntent, afterLoad: (() -> Void)? = nil,
+    maintenance: MaintenanceTrigger?, intent: RefreshIntent, afterLoad: (() -> Void)? = nil,
     wait: Bool = true,
     recordActivation: Bool = false
   ) async {
     guard !Task.isCancelled, !presentation.quitPending,
-      let path = defaults.string(forKey: "workspace")
+      let path = defaults.savedWorkspacePath
     else { return }
-    let completion = ReloadCompletion(afterLoad)
     let request = ReloadBatch(
-      path: path, maintenance: maintenance, intent: intent, completion: completion)
-    request.recordActivation = recordActivation
+      path: path, maintenance: maintenance, intent: intent, recordActivation: recordActivation)
     let waitsForBatch =
       wait && (active || maintenance != nil)
       && (!busy || activeReload?.operationID.map(operations.isCurrent) == true)
     if waitsForBatch {
+      let completion = ReloadCompletion(afterLoad)
+      request.completions.append(completion)
       await withTaskCancellationHandler {
         await withCheckedContinuation { continuation in
           guard !Task.isCancelled else {
@@ -343,23 +317,15 @@ final class WorkspaceModel {
         Task { @MainActor in completion.finish() }
       }
     } else {
+      if let afterLoad { request.completions.append(ReloadCompletion(afterLoad)) }
       enqueueReload(request)
       startPendingReloadIfPossible()
     }
   }
 
   private func enqueueReload(_ request: ReloadBatch) {
-    if request.recordActivation, let active = activeReload, active.recordActivation,
-      active.maintenance == nil,
-      active.path == request.path, reloadTask?.generation == refreshGeneration,
-      reloadTask?.task.isCancelled == false
-    {
-      active.completions += request.completions
-      return
-    }
-    if request.maintenance != nil, let active = activeReload, active.maintenance != nil,
-      active.path == request.path, reloadTask?.generation == refreshGeneration,
-      reloadTask?.task.isCancelled == false
+    if let active = activeReload, request.canJoin(active), let reloadTask,
+      reloadTask.generation == refreshGeneration, !reloadTask.task.isCancelled
     {
       active.completions += request.completions
       return
@@ -377,7 +343,7 @@ final class WorkspaceModel {
       !presentation.quitPending,
       let pending = pendingReload, active || pending.maintenance != nil
     else { return }
-    guard defaults.string(forKey: "workspace") == pending.path else {
+    guard defaults.savedWorkspacePath == pending.path else {
       pending.finish()
       pendingReload = nil
       return
@@ -395,11 +361,12 @@ final class WorkspaceModel {
     while generation == refreshGeneration, !Task.isCancelled, !reloadStopped, !busy,
       !presentation.quitPending,
       let batch = pendingReload, active || batch.maintenance != nil,
-      defaults.string(forKey: "workspace") == batch.path
+      defaults.savedWorkspacePath == batch.path
     {
       activeReload = batch
-      if let options = batch.maintenance {
-        guard let operationID = operations.begin(.workspace, cancellable: options.cancellable)
+      if let trigger = batch.maintenance {
+        // Startup maintenance must be cancellable for quit and workspace switches.
+        guard let operationID = operations.begin(.workspace, cancellable: trigger == .startup)
         else {
           activeReload = nil
           return
@@ -411,7 +378,7 @@ final class WorkspaceModel {
       pendingReload = nil
       await loadWorkspace(batch, generation: generation)
       if batch.maintenance != nil, reloadTask?.generation == generation,
-        defaults.string(forKey: "workspace") == batch.path, maintenanceState == .maintaining
+        defaults.savedWorkspacePath == batch.path, maintenanceState == .maintaining
       {
         maintenanceState = .failed
         notice = text.message(MonoDeckError("cancelled", .operationCancelled))
@@ -427,7 +394,7 @@ final class WorkspaceModel {
 
   private func finishMaintenance(_ batch: ReloadBatch, generation: Int) {
     guard batch.maintenance != nil, reloadTask?.generation == generation,
-      defaults.string(forKey: "workspace") == batch.path, maintenanceState == .failed
+      defaults.savedWorkspacePath == batch.path, maintenanceState == .failed
     else { return }
     let error = MonoDeckError("cancelled", .operationCancelled)
     var result =
@@ -439,7 +406,7 @@ final class WorkspaceModel {
     maintenanceFailure = result
     maintenanceFailurePending =
       !presentation.quitPending
-      && (result.status != .cancelled || result.items.contains { !$0.effects.isEmpty })
+      && (result.status != .cancelled || result.hasEffects)
     onMaintenanceFailure?()
   }
 
@@ -463,18 +430,20 @@ final class WorkspaceModel {
 
   private func isCurrent(_ batch: ReloadBatch, generation: Int) -> Bool {
     generation == refreshGeneration && activeReload === batch
-      && defaults.string(forKey: "workspace") == batch.path
+      && defaults.savedWorkspacePath == batch.path
   }
 
   private func loadWorkspace(_ batch: ReloadBatch, generation: Int) async {
     let path = batch.path
     let maintainingWorkspace = batch.maintenance != nil
+    var isActive: Bool {
+      isCurrent(batch, generation: generation) && !Task.isCancelled && !presentation.quitPending
+    }
+    var canApply: Bool {
+      isActive && (!busy || batch.operationID.map(operations.isCurrent) == true)
+    }
     defer {
-      if batch.recordActivation, isCurrent(batch, generation: generation), !Task.isCancelled,
-        !presentation.quitPending,
-        batch.result?.status != .cancelled,
-        !busy || batch.operationID.map(operations.isCurrent) == true
-      {
+      if batch.recordActivation, canApply, batch.result?.status != .cancelled {
         lastRecordActivation = (path, now())
       }
     }
@@ -482,9 +451,7 @@ final class WorkspaceModel {
       let root = URL(fileURLWithPath: path)
       guard let record = try await recordForReload(root, batch: batch, generation: generation)
       else { return }
-      guard isCurrent(batch, generation: generation), !Task.isCancelled, !presentation.quitPending,
-        !busy || batch.operationID.map(operations.isCurrent) == true
-      else { return }
+      guard canApply else { return }
       let previousSelection = selection
       if !readsAllowed, !maintainingWorkspace {
         notice = nil
@@ -505,13 +472,10 @@ final class WorkspaceModel {
       }
       readsAllowed = true
       for completion in batch.completions {
-        guard isCurrent(batch, generation: generation), !Task.isCancelled, !presentation.quitPending
-        else { return }
+        guard isActive else { return }
         completion.apply()
       }
-      guard isCurrent(batch, generation: generation), !Task.isCancelled, !presentation.quitPending,
-        !busy || batch.operationID.map(operations.isCurrent) == true
-      else { return }
+      guard canApply else { return }
       if batch.recordActivation, let current = self.record, current.root == path {
         details.activatePreload(in: current, including: sidebarResources)
       }
@@ -523,9 +487,7 @@ final class WorkspaceModel {
           resources: sidebarResources.subtracting(selection.map { [$0] } ?? []))
       }
     } catch {
-      guard isCurrent(batch, generation: generation), !Task.isCancelled, !presentation.quitPending,
-        !busy || batch.operationID.map(operations.isCurrent) == true
-      else { return }
+      guard canApply else { return }
       if maintainingWorkspace { maintenanceState = .failed }
       if record?.root == path {
         notice = text.message(error)
@@ -533,9 +495,7 @@ final class WorkspaceModel {
         readsAllowed = false
         details.pause()
         if maintainingWorkspace, let actual = try? await service.read(URL(fileURLWithPath: path)) {
-          guard isCurrent(batch, generation: generation), !Task.isCancelled,
-            !presentation.quitPending
-          else { return }
+          guard isActive else { return }
           self.record = actual
           readsAllowed = true
           refreshDetail()
@@ -573,15 +533,11 @@ final class WorkspaceModel {
         self.operations.report(value, for: operationID)
       }
     }
-    let skill = Bundle.main.url(
-      forResource: "SKILL", withExtension: "md", subdirectory: "mono-deck-workflow")
-    let opened = await service.openWorkspaceWithRecord(
-      root, skill: skill, installer: installer, requireExistingRecord: true, progress: report)
+    let opened = await openWorkspace(root, requireExistingRecord: true, progress: report)
     batch.result = opened.result
     guard isCurrent(batch, generation: generation) else { return nil }
-    let noEffects = opened.result.items.allSatisfy { $0.effects.isEmpty }
     if presentation.quitPending {
-      presentation.result = noEffects ? nil : opened.result
+      presentation.result = opened.result.hasEffects ? opened.result : nil
       presentation.resultHost = .main
       return nil
     }
@@ -598,18 +554,36 @@ final class WorkspaceModel {
       }
       throw MonoDeckError(code, .joined(overall + items, separator: "\n"))
     }
-    let skillFailure =
-      opened.skillError
-      ?? (skill == nil ? MonoDeckError("skill-unavailable", .bundledSkillIsUnavailable) : nil)
-    noticeDetails = skillFailure.map { Git.sanitize($0.message) }
-    notice = skillFailure.map {
-      text.string(.uiWorkflowSkillWasnTEnabled2(presentation.text.message($0)))
-    }
+    setWorkflowSkillNotice(opened.skillError)
     return record
   }
+
+  func openWorkspace(
+    _ root: URL, requireExistingRecord: Bool = false, recoverUnregisteredResources: Bool = false,
+    installWorkflowSkill: Bool = true, progress: ProgressHandler = { _ in }
+  ) async -> (record: WorkspaceRecord?, result: OperationResult, skillError: MonoDeckError?) {
+    let skill =
+      installWorkflowSkill
+      ? Bundle.main.url(
+        forResource: "SKILL", withExtension: "md", subdirectory: "mono-deck-workflow")
+      : nil
+    var opened = await service.openWorkspaceWithRecord(
+      root, skill: skill, installer: installer, requireExistingRecord: requireExistingRecord,
+      recoverUnregisteredResources: recoverUnregisteredResources, progress: progress)
+    if installWorkflowSkill, skill == nil, opened.skillError == nil {
+      opened.skillError = MonoDeckError("skill-unavailable", .bundledSkillIsUnavailable)
+    }
+    return opened
+  }
+
+  func setWorkflowSkillNotice(_ error: MonoDeckError?) {
+    noticeDetails = error.map { Git.sanitize($0.message) }
+    notice = error.map { text.string(.uiWorkflowSkillNotEnabled(text.message($0))) }
+  }
+
   func switchTo(
-    _ root: URL, loaded: WorkspaceRecord? = nil, waitingFor previousEdit: Task<Void, Never>? = nil,
-    authorize: @MainActor (WorkspaceRecord) throws -> Void = { _ in }
+    _ root: URL, loaded: WorkspaceRecord?, waitingFor previews: [Task<Void, Never>],
+    authorize: @MainActor (WorkspaceRecord) throws -> Void
   ) async throws {
     cancelDetailPreload()
     let previous = reloadTask?.task
@@ -626,7 +600,7 @@ final class WorkspaceModel {
         resumeReadsIfAllowed()
       }
     }
-    await previousEdit?.value
+    for preview in previews { await preview.value }
     await previous?.value
     try Task.checkCancellation()
     let record: WorkspaceRecord
@@ -641,7 +615,7 @@ final class WorkspaceModel {
     try authorize(record)
     pendingReload?.finish()
     pendingReload = nil
-    defaults.set(record.root, forKey: "workspace")
+    defaults.savedWorkspacePath = record.root
     lastRecordActivation = nil
     let previousSelection = selection
     self.record = record
@@ -671,7 +645,7 @@ final class WorkspaceModel {
   func activate() async {
     setActive(true, refresh: false)
     details.activate(selection, in: record)
-    if let lastRecordActivation, lastRecordActivation.path == defaults.string(forKey: "workspace"),
+    if let lastRecordActivation, lastRecordActivation.path == defaults.savedWorkspacePath,
       lastRecordActivation.completedAt.duration(to: now()) < .seconds(10)
     {
       if let record { details.activatePreload(in: record, including: sidebarResources) }
@@ -693,13 +667,13 @@ final class WorkspaceModel {
         activeReload?.finish()
         pendingReload?.finish()
         if let interrupted, !reloadStopped, switchingGeneration == nil, !presentation.quitPending,
-          defaults.string(forKey: "workspace") == interrupted.path
+          defaults.savedWorkspacePath == interrupted.path
         {
           // The cancelled task still owns its batch; only its refresh intent survives.
-          let retry = ReloadBatch(
-            path: interrupted.path, maintenance: nil, intent: interrupted.intent)
-          retry.recordActivation = interrupted.recordActivation
-          enqueueReload(retry)
+          enqueueReload(
+            ReloadBatch(
+              path: interrupted.path, maintenance: nil, intent: interrupted.intent,
+              recordActivation: interrupted.recordActivation))
         }
       }
     } else {
@@ -762,14 +736,14 @@ final class WorkspaceModel {
 
   func setVisibleResources(_ resources: Set<Resource>, in root: String) {
     guard let record, record.root == root else { return }
-    sidebarResources = resources.intersection(service.resources(record))
+    sidebarResources = resources.intersection(record.registeredResources)
     details.setPreloadScope(in: record, including: sidebarResources)
     startDetailPreload()
   }
 
   private func ensureRecordMonitoring() {
     guard !reloadStopped, !presentation.quitPending,
-      let root = record?.root ?? defaults.string(forKey: "workspace")
+      let root = record?.root ?? defaults.savedWorkspacePath
     else { return }
     guard recordWatchRoot != root || !recordMonitoring || recordWatchNeedsRestart else { return }
     // Rebinding must not discard an event whose refresh has not entered the queue yet.
@@ -826,7 +800,7 @@ final class WorkspaceModel {
     let repositories = Set(changed.compactMap(\.repositoryID))
     let workspaceGitChanged = changed.contains { $0.repositoryID == nil }
     let affected = Set(
-      service.resources(record).filter { resource in
+      record.registeredResources.filter { resource in
         resource.repositoryID.map(repositories.contains) ?? workspaceGitChanged
       })
     details.invalidate(resources: affected)
@@ -866,7 +840,7 @@ final class WorkspaceModel {
     }
     if rootChanged {
       restoreSelection(in: record)
-    } else if let selection, !service.resources(record).contains(selection) {
+    } else if let selection, !record.contains(selection) {
       self.selection = nil
     }
     ensureRecordMonitoring()
@@ -876,7 +850,14 @@ final class WorkspaceModel {
     let saved = defaults.data(forKey: sidebarPreferenceKey("selection")).flatMap {
       try? JSONDecoder().decode(Resource.self, from: $0)
     }
-    selection = saved.flatMap { service.resources(record).contains($0) ? $0 : nil }
+    selection = saved.flatMap { record.contains($0) ? $0 : nil }
   }
+}
 
+extension WorkspaceRecord {
+  var sortedRepositories: [Repository] {
+    repositories.sorted {
+      $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+    }
+  }
 }

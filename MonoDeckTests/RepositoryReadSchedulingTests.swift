@@ -12,10 +12,9 @@ import Testing
     defer { fixture.remove() }
     try await fixture.prepareEmptyGroup("cached")
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let clock = RepositoryReadClock()
-    let counts = SchedulingReadCounts()
+    let counts = RepositoryReadCounts()
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
       now: { clock.now }, diagnostics: counts.diagnostics)
@@ -27,12 +26,12 @@ import Testing
       details.drainPreload()
       await details.snapshotPreloadTask?.value
       #expect(counts.count("detail.preload.read") == 1)
-      clock.now = clock.now.advanced(by: .seconds(29))
+      clock.advance(.seconds(29))
       details.setPreloadScope(in: record, including: [])
       details.setPreloadScope(in: record, including: [resource])
       details.drainPreload()
       #expect(details.detailPreloadTask == nil && details.snapshotPreloadTask == nil)
-      clock.now = clock.now.advanced(by: .seconds(1))
+      clock.advance(.seconds(1))
       details.activatePreload(in: record, including: [resource])
       await details.detailPreloadTask?.value
       details.drainPreload()
@@ -67,34 +66,25 @@ import Testing
       try await fixture.prepareGroup(name, repositoryIDs: ["repo"])
     }
     let record = try fixture.service.store.load(fixture.root)
-    for resource in [
-      Resource.repository("repo"), .member(groupName: "first", repositoryID: "repo"),
+    let resources: [Resource] = [
+      .repository("repo"), .member(groupName: "first", repositoryID: "repo"),
       .member(groupName: "second", repositoryID: "repo"),
-    ] {
+    ]
+    for resource in resources {
       _ = try await fixture.service.git.run(
         ["commit", "--allow-empty", "-m", resource.id],
         at: record.rootURL.appending(path: resource.path))
     }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
-    let history = SchedulingHistoryReader(git: fixture.service.git, blocked: true)
+    let defaults = try fixture.makeDefaults()
+    let history = SchedulingHistoryReader(git: fixture.service.git)
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await history.read(at: path, head: head, base: base)
-      })
+      readCommits: history.read)
     do {
       details.refresh(.repository("repo"), in: record)
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while await history.started < 2, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
+      try await history.waitForBothReads()
       try #require(await history.started == 2)
-      let resources: Set<Resource> = [
-        .repository("repo"), .member(groupName: "first", repositoryID: "repo"),
-        .member(groupName: "second", repositoryID: "repo"),
-      ]
-      details.setPreloadScope(in: record, including: resources)
+      details.setPreloadScope(in: record, including: Set(resources))
       details.drainPreload()
       #expect(details.detailLoading && !details.snapshotLoading)
       #expect(details.detailPreloadTask == nil && details.snapshotPreloadTask == nil)
@@ -129,8 +119,7 @@ import Testing
     let resource = Resource.group("missing")
     record.groups["missing"] = WorktreeGroup(branchName: "missing")
     try fixture.service.store.save(record)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let clock = RepositoryReadClock()
     let details = GitBrowserModel(service: fixture.service, defaults: defaults, now: { clock.now })
     do {
@@ -138,12 +127,12 @@ import Testing
       details.drainPreload()
       await details.detailPreloadTask?.value
       #expect(details.state(for: resource)?.available == false)
-      clock.now = clock.now.advanced(by: .seconds(29))
+      clock.advance(.seconds(29))
       details.setPreloadScope(in: record, including: [])
       details.setPreloadScope(in: record, including: [resource])
       details.drainPreload()
       #expect(details.detailPreloadTask == nil && details.state(for: resource)?.available == false)
-      clock.now = clock.now.advanced(by: .seconds(2))
+      clock.advance(.seconds(2))
       details.setPreloadScope(in: record, including: [])
       details.setPreloadScope(in: record, including: [resource])
       details.drainPreload()
@@ -186,36 +175,22 @@ import Testing
       """.utf8
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
-    for arguments in [
-      ["config", "core.fsmonitor", hook.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await fixture.service.git.run(arguments, at: path)
-    }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    try await fixture.service.git.configureFSMonitor(hook, at: path)
+    let defaults = try fixture.makeDefaults()
     let clock = RepositoryReadClock()
-    let history = SchedulingHistoryReader(git: fixture.service.git, blocked: true)
+    let history = SchedulingHistoryReader(git: fixture.service.git)
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await history.read(at: path, head: head, base: base)
-      }, now: { clock.now })
+      readCommits: history.read, now: { clock.now })
     do {
       details.refresh(resource, in: record)
-      let historyDeadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while await history.started < 2, ContinuousClock.now < historyDeadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
+      try await history.waitForBothReads()
       try #require(await history.started == 2)
       try Data("new change".utf8).write(to: path.appending(path: "new.txt"))
       try Data().write(to: blocked)
       details.refresh(resource, in: record)
       await history.release()
-      let statusDeadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(started), ContinuousClock.now < statusDeadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(PathSafety.exists(started))
+      try await eventually { PathSafety.exists(started) }
       #expect(details.state(for: resource)?.dirty == false)
       details.refresh(nil, in: record)
       await details.waitForReads()
@@ -243,21 +218,15 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let record = try fixture.service.store.load(fixture.root)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
-    let history = SchedulingHistoryReader(git: fixture.service.git, blocked: true)
+    let defaults = try fixture.makeDefaults()
+    let history = SchedulingHistoryReader(git: fixture.service.git)
     let details = GitBrowserModel(
       service: fixture.service, defaults: defaults,
-      readCommits: { path, head, base in
-        try await history.read(at: path, head: head, base: base)
-      })
+      readCommits: history.read)
     details.refresh(.repository("repo"), in: record)
     let reading = try #require(details.detailTask)
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while await history.started < 2, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
+      try await history.waitForBothReads()
       #expect(await history.started == 2)
       try await fixture.prepareEmptyGroup("unrelated")
       let updated = try fixture.service.store.load(fixture.root)
@@ -282,32 +251,24 @@ import Testing
   }
 }
 
-@MainActor private final class RepositoryReadClock {
-  var now = ContinuousClock.now
-}
-
-private final class SchedulingReadCounts: @unchecked Sendable {
-  private let lock = NSLock()
-  private var counts: [String: Int] = [:]
-  var diagnostics: RepositoryReadDiagnostics {
-    .init { [self] event in lock.withLock { counts[event.name, default: 0] += event.count } }
-  }
-  func count(_ name: String) -> Int { lock.withLock { counts[name, default: 0] } }
-}
-
 private actor SchedulingHistoryReader {
   let git: Git
-  var blocked: Bool
+  private var blocked = true
   private(set) var started = 0
   private var activePaths: [String: Int] = [:]
   private(set) var maximumConcurrentResources = 0
 
-  init(git: Git, blocked: Bool = false) {
-    self.git = git
-    self.blocked = blocked
+  init(git: Git) { self.git = git }
+
+  func waitForBothReads() async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while started < 2, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
   }
+
   func release() { blocked = false }
-  func read(at path: URL, head: String, base: String) async throws -> [GitCommit] {
+  @Sendable func read(at path: URL, head: String, base: String) async throws -> [GitCommit] {
     started += 1
     activePaths[path.path, default: 0] += 1
     maximumConcurrentResources = max(maximumConcurrentResources, activePaths.count)

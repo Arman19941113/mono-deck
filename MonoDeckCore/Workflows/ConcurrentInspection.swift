@@ -1,15 +1,29 @@
 import Foundation
 
 extension WorkspaceService {
-  func inspectConcurrent(
-    _ record: WorkspaceRecord, scope: InspectionScope, excluding excluded: Resource?,
-    content: InspectionContent, visibility: GitChangeVisibility, concurrency: Int,
-    including included: Set<Resource>?, publish: @Sendable (ResourceSnapshot) async -> Void
+  public func inspect(
+    _ root: URL, scope: InspectionScope = .all, excluding excluded: Resource? = nil,
+    content: InspectionContent = .withSummary
+  ) async -> OperationResult {
+    do {
+      return await inspect(
+        try await read(root), scope: scope, excluding: excluded, content: content)
+    } catch {
+      return .init(
+        command: "workspace.inspect", workspace: root.path, status: .failed, error: .wrap(error))
+    }
+  }
+
+  public func inspect(
+    _ record: WorkspaceRecord, scope: InspectionScope = .all, excluding excluded: Resource? = nil,
+    content: InspectionContent = .withSummary, visibility: GitChangeVisibility = .all,
+    concurrency: Int = 1, including included: Set<Resource>? = nil,
+    publish: @Sendable (ResourceSnapshot) async -> Void = { _ in }
   ) async -> OperationResult {
     var result = OperationResult(command: "workspace.inspect", workspace: record.root)
     do { try store.checkBoundary(record.rootURL) } catch {
       return .init(
-        command: "workspace.inspect", workspace: record.root, status: .failed, error: .wrap(error))
+        command: result.command, workspace: record.root, status: .failed, error: .wrap(error))
     }
     let reader = inspectionService()
     var workspace = ItemResult(.workspace())
@@ -17,39 +31,14 @@ extension WorkspaceService {
       try await reader.git.checkRepository(record.rootURL, main: true)
       workspace.data = ["root": record.root]
     } catch { fail(&workspace, error) }
-    let resources = resources(record).filter {
+    let resources = record.registeredResources.filter {
       $0 != excluded && scope.includes($0) && (included?.contains($0) ?? true)
     }
     let session = InspectionSession(service: reader, record: record)
-    let items = await withTaskGroup(of: (Int, ResourceSnapshot, ItemResult).self) { group in
-      var items = [ItemResult?](repeating: nil, count: resources.count)
-      var next = min(concurrency, resources.count)
-      for index in 0..<next {
-        group.addTask {
-          await reader.inspectResource(
-            resources[index], index: index, in: record, session: session, content: content,
-            visibility: visibility)
-        }
-      }
-      while let (index, snapshot, item) = await group.next() {
-        items[index] = item
-        if !Task.isCancelled { await publish(snapshot) }
-        if next < resources.count, !Task.isCancelled {
-          let index = next
-          next += 1
-          group.addTask {
-            await reader.inspectResource(
-              resources[index], index: index, in: record, session: session, content: content,
-              visibility: visibility)
-          }
-        }
-      }
-      return items.enumerated().map { index, item in
-        item
-          ?? ItemResult(
-            resources[index], status: .cancelled,
-            error: MonoDeckError("cancelled", .operationCancelled))
-      }
+    let items = await inspectResources(resources, concurrency: concurrency, publish: publish) {
+      resource in
+      await reader.inspectResource(
+        resource, in: record, session: session, content: content, visibility: visibility)
     }
     result.items = [workspace] + items
     result.summarize(cancelled: result.items.contains { $0.status == .cancelled })
@@ -67,54 +56,58 @@ extension WorkspaceService {
         command: result.command, workspace: record.root, status: .failed, error: .wrap(error))
     }
     let reader = inspectionService()
-    let configured = resources(record).filter(included.contains)
+    let configured = record.registeredResources.filter(included.contains)
     let cycle = InspectionSession(service: reader, record: record)
-    let items = await withTaskGroup(of: (Int, ResourceState, ItemResult).self) { group in
-      var items = [ItemResult?](repeating: nil, count: configured.count)
-      let limit = max(1, min(concurrency, 6))
-      var next = min(limit, configured.count)
-      for index in 0..<next {
-        group.addTask {
-          await reader.inspectState(
-            configured[index], index: index, in: record, cycle: cycle, session: session,
-            revalidateConfiguration: revalidateConfiguration)
-        }
-      }
-      while let (index, state, item) = await group.next() {
-        items[index] = item
-        if !Task.isCancelled { await publish(state) }
-        if next < configured.count, !Task.isCancelled {
-          let index = next
-          next += 1
-          group.addTask {
-            await reader.inspectState(
-              configured[index], index: index, in: record, cycle: cycle, session: session,
-              revalidateConfiguration: revalidateConfiguration)
-          }
-        }
-      }
-      return items.enumerated().map { index, value in
-        value
-          ?? ItemResult(
-            configured[index], status: .cancelled,
-            error: MonoDeckError("cancelled", .operationCancelled))
-      }
+    let items = await inspectResources(configured, concurrency: concurrency, publish: publish) {
+      resource in
+      await reader.inspectState(
+        resource, in: record, cycle: cycle, session: session,
+        revalidateConfiguration: revalidateConfiguration)
     }
     result.items = items
     result.summarize(cancelled: Task.isCancelled || items.contains { $0.status == .cancelled })
     return result
   }
 
+  private func inspectResources<Value: Sendable>(
+    _ resources: [Resource], concurrency: Int, publish: @Sendable (Value) async -> Void,
+    inspect: @escaping @Sendable (Resource) async -> (Value, ItemResult)
+  ) async -> [ItemResult] {
+    await withTaskGroup(of: (Int, (Value, ItemResult)).self) { group in
+      func enqueue(_ index: Int) {
+        group.addTask { (index, await inspect(resources[index])) }
+      }
+
+      var items = [ItemResult?](repeating: nil, count: resources.count)
+      var next = min(max(1, concurrency), 6, resources.count)
+      for index in 0..<next { enqueue(index) }
+      while let (index, (value, item)) = await group.next() {
+        items[index] = item
+        if !Task.isCancelled { await publish(value) }
+        if next < resources.count, !Task.isCancelled {
+          enqueue(next)
+          next += 1
+        }
+      }
+      return items.enumerated().map { index, item in
+        item
+          ?? ItemResult(
+            resources[index], status: .cancelled,
+            error: MonoDeckError("cancelled", .operationCancelled))
+      }
+    }
+  }
+
   private func inspectState(
-    _ resource: Resource, index: Int, in record: WorkspaceRecord, cycle: InspectionSession,
+    _ resource: Resource, in record: WorkspaceRecord, cycle: InspectionSession,
     session: ResourceReadSession?, revalidateConfiguration: Bool
-  ) async -> (Int, ResourceState, ItemResult) {
+  ) async -> (ResourceState, ItemResult) {
     var item = ItemResult(resource)
     do {
       try checkCancellation()
       let context: ResourceReadContext
       if let session {
-        context = try await session.prepareForInspection(
+        context = try await session.prepare(
           resource, in: record, revalidateConfiguration: revalidateConfiguration
         ) {
           try await cycle.repository(for: resource)
@@ -129,23 +122,22 @@ extension WorkspaceService {
       let dirty = try await git.hasVisibleChanges(at: context.path, visibility: .application)
       try checkCancellation()
       item.data = ["path": context.path.path, "working-tree": dirty ? "dirty" : "clean"]
-      return (index, .init(resource: resource, available: true, dirty: dirty), item)
+      return (.init(resource: resource, available: true, dirty: dirty), item)
     } catch {
       fail(&item, error)
-      let failure = MonoDeckError.wrap(error)
       return (
-        index,
         .init(
-          resource: resource, available: false, reason: failure.message,
-          reasonMessage: failure.userMessage), item
+          resource: resource, available: false, reason: item.message,
+          reasonMessage: item.userMessage),
+        item
       )
     }
   }
 
   private func inspectResource(
-    _ resource: Resource, index: Int, in record: WorkspaceRecord, session: InspectionSession,
+    _ resource: Resource, in record: WorkspaceRecord, session: InspectionSession,
     content: InspectionContent, visibility: GitChangeVisibility
-  ) async -> (Int, ResourceSnapshot, ItemResult) {
+  ) async -> (ResourceSnapshot, ItemResult) {
     var item = ItemResult(resource)
     var snapshot = ResourceSnapshot(resource: resource)
     do {
@@ -161,7 +153,26 @@ extension WorkspaceService {
         snapshot.summaryError = .wrap(error)
       }
     }
-    return (index, snapshot, item)
+    return (snapshot, item)
+  }
+
+  private func applyInspectionSnapshot(
+    _ snapshot: ResourceSnapshot, content: InspectionContent, to item: inout ItemResult,
+    at path: URL
+  ) throws {
+    item.data = ["path": path.path]
+    if let error = snapshot.changesError { throw error }
+    item.data?["working-tree"] = snapshot.changes?.isEmpty == true ? "clean" : "dirty"
+    guard case .withSummary = content else { return }
+    if let error = snapshot.summaryError { throw error }
+    guard let summary = snapshot.summary else {
+      throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
+    }
+    item.data?["head"] = summary.head
+    item.data?["head-oid"] = summary.headOID
+    item.data?["base"] = summary.base
+    item.data?["base-oid"] = summary.baseOID
+    item.data?["base-error"] = summary.baseError
   }
 }
 

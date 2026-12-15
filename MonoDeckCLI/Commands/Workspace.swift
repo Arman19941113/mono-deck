@@ -12,7 +12,7 @@ struct Workspace: AsyncParsableCommand {
         "Does not modify workspace records or fetch repositories. Missing directories, symbolic links, and incompatible .git layouts are omitted. This structural view does not validate Git health or repository ownership. JSON returns the tree in data.tree of the operation result; root paths are absolute and child paths are relative to their parent."
     )
     @OptionGroup var options: Options
-    mutating func run() async throws {
+    func run() async throws {
       let service = WorkspaceService()
       let root = try await options.root(service)
       let tree = try await service.workspaceTree(root)

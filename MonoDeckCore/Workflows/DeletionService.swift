@@ -50,17 +50,11 @@ extension WorkspaceService {
       let lease = try await store.lock(root)
       defer { lease.unlock() }
       var record = try store.load(root)
-      let targets = try await deletionTargets(
-        deleteResources(request, record: record), record: record, readRisks: false)
-      if let authorization { try verifyAuthorization(authorization, actual: targets) }
-      for (index, target) in targets.enumerated() {
-        let item = await delete(target, record: &record, cleanup: &cleanup, progress: progress)
-        result.items.append(item)
-        if item.status != .success {
-          result.items += targets.dropFirst(index + 1).map { .notProcessed($0.resource) }
-          break
-        }
-      }
+      let targets = try await authorizedDeletionTargets(
+        deleteResources(request, record: record), record: record, authorization: authorization,
+        confirmCurrentTargets: confirmCurrentTargets)
+      result.items = await deleteTargets(
+        targets, record: &record, cleanup: &cleanup, progress: progress)
       result.summarize(cancelled: result.items.contains { $0.status == .cancelled })
     } catch {
       result = .init(command: command, workspace: root.path, status: .failed, error: .wrap(error))
@@ -91,37 +85,63 @@ extension WorkspaceService {
     }
     return .init(actions: actions, deletions: targets)
   }
-  func verifyAuthorization(_ expected: [DeletionTarget], actual: [DeletionTarget]) throws {
-    guard expected.count == actual.count,
-      zip(expected, actual).allSatisfy({ a, b in
+
+  func authorizedDeletionTargets(
+    _ resources: [Resource], record: WorkspaceRecord, authorization: [DeletionTarget]?,
+    confirmCurrentTargets: Bool = false
+  ) async throws -> [DeletionTarget] {
+    let changed = MonoDeckError(
+      "confirmation-changed", .deletionTargetsOrCheckedOutBranchesChangedNothing)
+    guard resources.isEmpty || authorization != nil || confirmCurrentTargets else { throw changed }
+    let targets = try await deletionTargets(resources, record: record, readRisks: false)
+    guard let authorization else { return targets }
+    guard authorization.count == targets.count,
+      zip(authorization, targets).allSatisfy({ a, b in
         a.resource == b.resource && a.path == b.path && a.branch == b.branch
           && a.detached == b.detached
       })
-    else {
-      throw MonoDeckError(
-        "confirmation-changed", .deletionTargetsOrCheckedOutBranchesChangedNothing)
-    }
+    else { throw changed }
+    return targets
   }
+
+  func deleteTargets(
+    _ targets: [DeletionTarget], record: inout WorkspaceRecord, cleanup: inout WorktreeRemovalBatch,
+    progress: ProgressHandler
+  ) async -> [ItemResult] {
+    var items: [ItemResult] = []
+    for (index, target) in targets.enumerated() {
+      let item = await delete(target, record: &record, cleanup: &cleanup, progress: progress)
+      items.append(item)
+      if item.status != .success {
+        items += targets.dropFirst(index + 1).map { .notProcessed($0.resource) }
+        break
+      }
+    }
+    return items
+  }
+
   public func deleteResources(_ request: DeleteRequest, record: WorkspaceRecord) throws
     -> [Resource]
   {
     switch request {
-    case .repository(let name):
-      guard record.repositories.contains(where: { $0.id == name }) else {
+    case .repository(let repositoryID):
+      guard record.contains(.repository(repositoryID)) else {
         throw MonoDeckError("target-not-configured", .repositoryIsNotConfigured)
       }
-      return record.groups.keys.sorted().filter { record.groups[$0]!.repositoryIDs.contains(name) }
-        .map { .member(groupName: $0, repositoryID: name) } + [.repository(name)]
-    case .group(let name):
-      guard let group = record.groups[name] else {
+      return record.groupNames(containing: repositoryID).sorted()
+        .map { .member(groupName: $0, repositoryID: repositoryID) } + [.repository(repositoryID)]
+    case .group(let groupName):
+      guard let group = record.groups[groupName] else {
         throw MonoDeckError("target-not-configured", .groupIsNotConfigured)
       }
-      return group.repositoryIDs.map { .member(groupName: name, repositoryID: $0) } + [.group(name)]
-    case .member(let group, let repo):
-      guard record.groups[group]?.repositoryIDs.contains(repo) == true else {
+      return group.repositoryIDs.map { .member(groupName: groupName, repositoryID: $0) }
+        + [.group(groupName)]
+    case .member(let groupName, let repositoryID):
+      let member = Resource.member(groupName: groupName, repositoryID: repositoryID)
+      guard record.contains(member) else {
         throw MonoDeckError("target-not-configured", .worktreeIsNotRegisteredInGroup)
       }
-      return [.member(groupName: group, repositoryID: repo)]
+      return [member]
     case .members(let groupName, let repositoryIDs):
       guard !repositoryIDs.isEmpty else {
         throw MonoDeckError("invalid-input", .chooseAtLeastOneRepository)
@@ -139,28 +159,23 @@ extension WorkspaceService {
     _ resources: [Resource], record: WorkspaceRecord, readRisks: Bool = true,
     publish: @Sendable (DeletionTarget) async -> Void = { _ in }
   ) async throws -> [DeletionTarget] {
-    for resource in resources where resource.kind == .repository {
-      try await checkUnmanagedWorktrees(resource.repositoryID!, record: record)
+    for case .repository(let repositoryID) in resources {
+      try await checkUnmanagedWorktrees(repositoryID, record: record)
     }
     return try await withThrowingTaskGroup(of: (Int, DeletionTarget).self) { group in
-      var targets = [DeletionTarget?](repeating: nil, count: resources.count)
-      var next = min(6, resources.count)
-      for index in 0..<next {
+      func enqueue(_ index: Int) {
         group.addTask {
           (index, try await deletionTarget(resources[index], record: record, readRisks: readRisks))
         }
       }
+      var targets = [DeletionTarget?](repeating: nil, count: resources.count)
+      var next = min(6, resources.count)
+      for index in 0..<next { enqueue(index) }
       while let (index, target) = try await group.next() {
         try checkCancellation()
         targets[index] = target
         if next < resources.count {
-          let index = next
-          group.addTask {
-            (
-              index,
-              try await deletionTarget(resources[index], record: record, readRisks: readRisks)
-            )
-          }
+          enqueue(next)
           next += 1
         }
         await publish(target)
@@ -174,12 +189,10 @@ extension WorkspaceService {
   {
     let path = try PathSafety.child(resource.path, of: record.rootURL)
     let exists = PathSafety.exists(path)
-    if resource.kind == .repository {
+    if case .repository(let repositoryID) = resource {
       if exists {
         _ = try await checked(resource, in: record)
-      } else if record.groups.values.contains(where: {
-        $0.repositoryIDs.contains(resource.repositoryID!)
-      }) {
+      } else if record.groups.values.contains(where: { $0.repositoryIDs.contains(repositoryID) }) {
         throw MonoDeckError("resource-unavailable", .missingRepositoryStillHasConfiguredMembers)
       }
       var risks: [UserMessage] =
@@ -194,13 +207,9 @@ extension WorkspaceService {
         resource: resource, path: path.path, branch: nil, detached: false, gitRegistered: exists,
         exists: exists, risks: risks.map(\.englishDescription), riskMessages: risks, dirty: dirty)
     }
-    let mainWorktreeURL =
-      try resource.repositoryID.map {
-        try PathSafety.child("repositories/\($0)", of: record.rootURL, allowMissing: false)
-      } ?? record.rootURL
+    let mainWorktreeURL = try record.checkedMainWorktreeURL(for: resource)
     let repository = try await inspectRepository(atMainWorktree: mainWorktreeURL)
-    let registrations = repository.registrations
-    let entry = worktreeRegistration(at: path, in: registrations)
+    let entry = worktreeRegistration(at: path, in: repository.registrations)
     guard !exists || entry != nil else {
       throw MonoDeckError(
         "resource-unavailable", .existingDirectoryHasNoMatchingGitRegistration(path.path))
@@ -208,10 +217,7 @@ extension WorkspaceService {
     if let entry {
       try checkWorktreeUnlocked(entry, at: path)
       if let branch = entry.branch {
-        try await git.checkBranchNotInUse(
-          branch, registrations: registrations, at: repository.mainWorktreeURL,
-          excluding: entry.path,
-          commonDirectory: repository.commonDirectory)
+        try repository.checkBranchNotInUse(branch, excluding: entry.path)
       }
     }
     var risks: [UserMessage] = []
@@ -232,30 +238,30 @@ extension WorkspaceService {
         risks.append(failure.userMessage)
       }
     }
-    if let entry, readRisks {
-      if entry.branch == nil {
-        risks.append(.detachedHEADNoBranchDelete)
+    if readRisks {
+      if let branch = entry?.branch {
+        risks.append(.currentLocalBranchWillBePermanentlyDeletedIncluding(branch))
       } else {
-        risks.append(.currentLocalBranchWillBePermanentlyDeletedIncluding(entry.branch!))
+        risks.append(
+          entry == nil ? .missingWorktreeRemovesOnlyRecordEntry : .detachedHEADNoBranchDelete)
       }
-    } else if entry == nil && readRisks {
-      risks.append(.missingWorktreeRemovesOnlyRecordEntry)
     }
     return .init(
       resource: resource, path: path.path, branch: entry?.branch,
       detached: entry != nil && entry?.branch == nil, gitRegistered: entry != nil, exists: exists,
       risks: risks.map(\.englishDescription), riskMessages: risks, dirty: dirty)
   }
-  func checkUnmanagedWorktrees(_ repo: String, record: WorkspaceRecord) async throws {
-    let mainWorktreeURL = try PathSafety.child("repositories/\(repo)", of: record.rootURL)
+  private func checkUnmanagedWorktrees(_ repositoryID: String, record: WorkspaceRecord) async throws
+  {
+    let resource = Resource.repository(repositoryID)
+    let mainWorktreeURL = try PathSafety.child(resource.path, of: record.rootURL)
     guard PathSafety.exists(mainWorktreeURL) else { return }
-    let resource = Resource.repository(repo)
     let repository = try await checkedRepository(for: resource, in: record)
     try await checkWorktree(resource, at: mainWorktreeURL, repository: repository)
     let allowed = Set(
       [PathSafety.identity(mainWorktreeURL)]
-        + record.groups.keys.filter { record.groups[$0]!.repositoryIDs.contains(repo) }.map {
-          PathSafety.identity(record.memberURL($0, repo))
+        + record.groupNames(containing: repositoryID).map {
+          PathSafety.identity(record.memberURL($0, repositoryID))
         })
     let others = repository.registrations.filter {
       !allowed.contains(PathSafety.identity(URL(fileURLWithPath: $0.path)))
@@ -264,7 +270,7 @@ extension WorkspaceService {
       throw MonoDeckError("unmanaged-worktree", .unmanagedWorktrees(others.map(\.path)))
     }
   }
-  func delete(
+  private func delete(
     _ target: DeletionTarget, record: inout WorkspaceRecord, cleanup: inout WorktreeRemovalBatch,
     progress: ProgressHandler
   ) async -> ItemResult {
@@ -273,15 +279,12 @@ extension WorkspaceService {
       try checkCancellation()
       let resource = target.resource
       let path = try PathSafety.child(resource.path, of: record.rootURL)
-      if resource.kind == .repository {
-        try await checkUnmanagedWorktrees(resource.repositoryID!, record: record)
-        guard
-          !record.groups.values.contains(where: {
-            $0.repositoryIDs.contains(resource.repositoryID!)
-          })
+      if case .repository(let repositoryID) = resource {
+        try await checkUnmanagedWorktrees(repositoryID, record: record)
+        guard !record.groups.values.contains(where: { $0.repositoryIDs.contains(repositoryID) })
         else { throw MonoDeckError("resource-unavailable", .repositoryMembersMustBeRemovedFirst) }
-      } else if resource.kind == .group {
-        guard record.groups[resource.groupName!]?.repositoryIDs.isEmpty == true else {
+      } else if case .group(let groupName) = resource {
+        guard record.groups[groupName]?.repositoryIDs.isEmpty == true else {
           throw MonoDeckError("resource-unavailable", .groupStillHasMembers)
         }
       }
@@ -330,11 +333,11 @@ extension WorkspaceService {
     } catch {
       fail(&item, error)
       if let branch = target.branch {
+        let branchMessage = UserMessage.branchTargetCompletedEffectsAreRetained(branch)
         item.userMessage = .joined(
-          [item.userMessage, .branchTargetCompletedEffectsAreRetained(branch)].compactMap { $0 },
-          separator: " ")
-        item.message =
-          "\(item.message ?? "") Branch target: \(branch). Completed effects are retained."
+          [item.userMessage, branchMessage].compactMap { $0 }, separator: " ")
+        item.message = [item.message, branchMessage.englishDescription].compactMap { $0 }
+          .joined(separator: " ")
       }
     }
     return item
@@ -372,13 +375,6 @@ extension WorkspaceService {
     }
     if let staged { cleanup.didUnregister(staged) }
     item.effects[effect].state = "applied"
-  }
-
-  private func worktreeRegistration(at path: URL, in registrations: [WorktreeRegistration])
-    -> WorktreeRegistration?
-  {
-    let identity = PathSafety.identity(path)
-    return registrations.first { PathSafety.identity(URL(fileURLWithPath: $0.path)) == identity }
   }
 
   private func checkWorktreeUnlocked(_ registration: WorktreeRegistration, at path: URL) throws {

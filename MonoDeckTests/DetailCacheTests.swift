@@ -59,7 +59,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = try #require(model.workspace.record)
     let resource = Resource.repository("repo")
     let path = record.repositoryDirectoryURL("repo")
@@ -93,12 +92,9 @@ import Testing
       let inspection = await fixture.service.inspect(fixture.root)
       let inspected = try #require(inspection.items.first { $0.resource == resource })
       #expect(inspected.status == .success && inspected.data?["working-tree"] == "dirty")
-      let executable = try #require(Bundle.main.url(forResource: "mono-deck", withExtension: nil))
-      var runner = fixture.service.git.runner
-      runner.environment["MONO_DECK_TEST_SUPPORT_DIRECTORY"] = fixture.service.store.support.path
-      let output = try await runner.run(
-        executable.path, ["repo", "list", "--json", "--workspace", fixture.root.path],
-        at: fixture.directory)
+      let output = try await fixture.runCLI([
+        "repo", "list", "--json", "--workspace", fixture.root.path,
+      ])
       let listed = try JSONDecoder().decode(OperationResult.self, from: output.stdout)
       #expect(
         output.status == 0
@@ -139,7 +135,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let initial = try await makeModel(fixture)
-    defer { initial.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let base = try #require(await fixture.service.git.oid("HEAD", at: fixture.root))
     let workspaceRemote = fixture.directory.appending(path: "workspace.git")
     _ = try await fixture.service.git.run(
@@ -190,11 +185,7 @@ import Testing
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
     let repository =
       selected.repositoryID.map { record.repositoryDirectoryURL($0) } ?? record.rootURL
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await service.git.run(arguments, at: repository)
-    }
+    try await service.git.configureFSMonitor(monitor, at: repository)
     model.management.sheet = .delete
     model.management.run { service, root, progress in
       let outcome = await service.delete(
@@ -240,7 +231,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let initial = try await makeModel(fixture)
-    defer { initial.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let record = try #require(initial.workspace.record)
     let probe = fixture.directory.appending(path: "creation-probe")
     try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
@@ -269,11 +259,7 @@ import Testing
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
     let blockedRepository =
       blocksCreatedGroup ? record.rootURL : record.repositoryDirectoryURL("repo")
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await service.git.run(arguments, at: blockedRepository)
-    }
+    try await service.git.configureFSMonitor(monitor, at: blockedRepository)
     model.management.sheet = .create
     // Checkout also invokes fsmonitor; only block the reads after creation.
     model.management.run(
@@ -317,7 +303,6 @@ import Testing
     defer { fixture.remove() }
     var now = ContinuousClock.now
     let model = try await makeModel(fixture, now: { now })
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let repository = Resource.repository("repo")
     let path = try #require(model.workspace.record?.repositoryDirectoryURL("repo"))
 
@@ -378,7 +363,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let initial = try await makeModel(fixture)
-    defer { initial.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     let record = try fixture.service.store.load(fixture.root)
     let trace = fixture.directory.appending(path: "selection-trace")
@@ -454,7 +438,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let source = fixture.directory.appending(path: "source")
     let base = try #require(await fixture.service.git.oid("HEAD", at: source))
     for index in 0..<31 {
@@ -510,7 +493,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let initial = try await makeModel(fixture)
-    defer { initial.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
     let trace = fixture.directory.appending(path: "reload-trace")
     var runner = fixture.service.git.runner
@@ -526,7 +508,7 @@ import Testing
     try Data("member".utf8).write(
       to: record.memberURL("feature", "repo").appending(path: "member.txt"))
 
-    let visibleResources = fixture.service.resources(record)
+    let visibleResources = record.registeredResources
     model.workspace.setVisibleResources(Set(visibleResources), in: record.root)
     await model.workspace.maintainWorkspace()
     let preloadDeadline = ContinuousClock.now.advanced(by: .seconds(10))
@@ -561,7 +543,6 @@ import Testing
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     try await fixture.prepareEmptyGroup("feature")
     model.workspace.record = try fixture.service.store.load(fixture.root)
     let path = try #require(model.workspace.record?.groupURL("feature"))
@@ -626,7 +607,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let path = try #require(model.workspace.record?.repositoryDirectoryURL("repo"))
     _ = try await fixture.service.git.run(["config", "log.date", "invalid-date-format"], at: path)
 
@@ -657,7 +637,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let path = try #require(model.workspace.record?.repositoryDirectoryURL("repo"))
     model.workspace.selection = .repository("repo")
     do {
@@ -702,7 +681,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
     let path = try PathSafety.child(resource.path, of: fixture.root, allowMissing: false)
     for index in 0..<31 {
       _ = try await fixture.service.git.run(
@@ -753,7 +731,6 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     let model = try await makeModel(fixture)
-    defer { model.defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
 
     let record = try #require(model.workspace.record)
     model.workspace.setVisibleResources([.repository("repo")], in: record.root)
@@ -822,7 +799,7 @@ import Testing
     _ fixture: Fixture,
     now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }
   ) async throws -> AppModel {
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service, now: now)
     model.workspace.record = try fixture.service.store.load(fixture.root)
@@ -830,19 +807,15 @@ import Testing
   }
 
   private func waitForDetail(_ model: AppModel) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while model.workspace.detailLoading, ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+    try await eventually(diagnostics: "Repository detail did not finish loading.") {
+      !model.workspace.detailLoading
     }
-    try #require(!model.workspace.detailLoading, "Repository detail did not finish loading.")
   }
 
   private func waitForProbe(_ path: URL) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !PathSafety.exists(path), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+    try await eventually(diagnostics: "Background inspection did not reach the blocked repository.")
+    {
+      PathSafety.exists(path)
     }
-    try #require(
-      PathSafety.exists(path), "Background inspection did not reach the blocked repository.")
   }
 }

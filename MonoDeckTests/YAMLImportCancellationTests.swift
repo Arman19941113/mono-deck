@@ -7,7 +7,7 @@ struct YAMLImportCancellationTests {
   @Test func lateCancellationAfterLastRepositoryKeepsSuccess() async throws {
     let f = try await Fixture()
     defer { f.remove() }
-    let other = try await prepare(f)
+    let other = try await f.prepareWorkspaceWithRemoteAlias()
     let (result, cancelled) = await Task {
       let result = await f.service.importRepositories([f.remoteURL, other], at: f.root) { value in
         if value.completed == value.total {
@@ -44,7 +44,7 @@ struct YAMLImportCancellationTests {
   func cancellationWithPendingRepositoriesKeepsCompletedItems(_ beforeFirst: Bool) async throws {
     let f = try await Fixture()
     defer { f.remove() }
-    let other = try await prepare(f)
+    let other = try await f.prepareWorkspaceWithRemoteAlias()
     let result = await Task {
       if beforeFirst { withUnsafeCurrentTask { $0?.cancel() } }
       return await f.service.importRepositories([f.remoteURL, other], at: f.root) { value in
@@ -104,16 +104,5 @@ struct YAMLImportCancellationTests {
     #expect(
       try f.service.store.load(f.root).repositories.map(\.id) == (completedFirst ? ["repo"] : []))
     #expect(!PathSafety.exists(f.root.appending(path: "repositories/conflict")))
-  }
-
-  private func prepare(_ fixture: Fixture) async throws -> String {
-    try await fixture.prepareWorkspace()
-    let other = "https://mono-deck-test.invalid/other.git"
-    _ = try await fixture.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", other,
-      ], at: fixture.root)
-    return other
   }
 }

@@ -119,6 +119,9 @@ struct GitBrowserView<TerminalContent: View>: View {
         }
       }.frame(height: 22)
       if let summary = workspace.detail.summary {
+        let head =
+          summary.detachedHeadShortOID.map { preferences.text.string(.uiDetachedHeadAt($0)) }
+          ?? summary.head
         HStack(spacing: compact ? 8 : 12) {
           if summary.hasRemotes {
             HStack(spacing: 6) {
@@ -135,8 +138,7 @@ struct GitBrowserView<TerminalContent: View>: View {
             Text(preferences.text.string(.uiHeadBranch)).font(.system(size: 12)).foregroundStyle(
               DesignStyle.secondary
             ).fixedSize()
-            Text(summary.head).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(
-              summary.head)
+            Text(head).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(head)
           }
           if let commits = workspace.detail.behindCommits, !commits.isEmpty, let base = summary.base
           {
@@ -145,7 +147,7 @@ struct GitBrowserView<TerminalContent: View>: View {
               .id(
                 "\(workspace.record?.root ?? "")|\(workspace.selection?.id ?? "")|\(summary.headOID)|\(summary.baseOID ?? "")"
               )
-          } else if let error = workspace.detail.comparisonError {
+          } else if let error = workspace.detail.behindCommitsError {
             Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
             Text(preferences.text.string(.uiBranchComparisonUnavailable)).foregroundStyle(
               DesignStyle.secondary
@@ -312,39 +314,38 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
   }
 
   private func changeRow(_ node: ChangeNode, depth: Int) -> some View {
-    HStack(spacing: 0) {
+    let path = node.change?.originalPath.map { "\($0) → \(node.id)" } ?? node.id
+    let staged = node.change.flatMap { text.fileStatusHelp($0, staged: true) }
+    let unstaged = node.change.flatMap { text.fileStatusHelp($0, staged: false) }
+    return HStack(spacing: 0) {
       if node.children != nil {
+        let expanded = !workspace.details.collapsedPaths.contains(node.id)
         Button {
           if !workspace.details.collapsedPaths.insert(node.id).inserted {
             workspace.details.collapsedPaths.remove(node.id)
           }
         } label: {
-          DisclosureIcon(expanded: !workspace.details.collapsedPaths.contains(node.id))
+          DisclosureIcon(expanded: expanded)
             .frame(width: 20, height: 20).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel(
-          preferences.text.string(.uiExpandOrCollapse) + " " + node.name)
+        .buttonStyle(.plain)
+        .accessibilityLabel(text.disclosureLabel(node.name, expanded: expanded))
       } else {
         Color.clear.frame(width: 20, height: 20)
       }
       HStack(spacing: 6) {
         if let change = node.change {
-          status(change.index, conflict: change.conflict, staged: true)
-          status(change.workingTree, conflict: change.conflict, staged: false)
+          if let staged { status(change.index, conflict: change.conflict, label: staged) }
+          if let unstaged { status(change.workingTree, conflict: change.conflict, label: unstaged) }
         } else {
           DesignIcon(name: "ChangeTreeFolder")
         }
-        Text(node.name).font(.system(size: 13)).lineLimit(1)
-          .help(node.change?.originalPath.map { "\($0) → \(node.id)" } ?? node.id)
+        Text(node.name).font(.system(size: 13)).lineLimit(1).help(path)
         Spacer(minLength: 0)
       }
     }.padding(.leading, CGFloat(depth) * 14).frame(height: rowHeight)
       .accessibilityElement(children: .contain)
-      .accessibilityLabel(
-        node.change.map {
-          "\($0.path), \(preferences.text.string(.uiStaged)): \(preferences.text.fileStatus($0.index)), \(preferences.text.string(.uiUnstaged)): \(preferences.text.fileStatus($0.workingTree))"
-        } ?? node.id
-      )
+      .accessibilityLabel([path, staged, unstaged].compactMap { $0 }.joined(separator: "\n"))
       .contextMenu {
         Button(preferences.text.string(.uiRevealInFinder)) {
           if let url = safeChangedPath(node.id) {
@@ -354,28 +355,24 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
       }
   }
 
-  @ViewBuilder private func status(_ value: String, conflict: Bool, staged: Bool) -> some View {
+  private func status(_ value: String, conflict: Bool, label: String) -> some View {
     let name = FileChange.label(value)
-    if name != "—" {
-      let text = preferences.text
-      let stagingLabel = text.string(staged ? .uiStaged : .uiUnstaged)
-      let statusLabel =
-        conflict ? text.statusText("Conflict") + " (\(value))" : text.fileStatus(value)
-      Group {
-        if conflict {
-          Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).frame(
-            width: 16)
-        } else if value == "?" || ["Added", "Moved", "Modified", "Deleted"].contains(name) {
-          Image("GitFileStatus/\(value == "?" ? "Added" : name)").resizable().frame(
-            width: 14, height: 14
-          )
-          .frame(width: 16, height: 16, alignment: .leading)
-        } else {
-          Text(value).foregroundStyle(.secondary).frame(width: 16)
-        }
-      }.help(text.string(.uiGitFileStatusHelp(stagingLabel, statusLabel)))
+    return Group {
+      if conflict {
+        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).frame(width: 16)
+      } else if value == "?" || ["Added", "Moved", "Modified", "Deleted"].contains(name) {
+        Image("GitFileStatus/\(value == "?" ? "Added" : name)").resizable().frame(
+          width: 14, height: 14
+        )
+        .frame(width: 16, height: 16, alignment: .leading)
+      } else {
+        Text(value).foregroundStyle(.secondary).frame(width: 16)
+      }
     }
+    .help(label)
+    .accessibilityLabel(label)
   }
+
   private func safeChangedPath(_ relative: String) -> URL? {
     guard let root = workspace.currentURL, !relative.hasPrefix("/"),
       !relative.split(separator: "/").contains("..")

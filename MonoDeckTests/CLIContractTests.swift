@@ -291,11 +291,7 @@ struct CLIContractTests {
 
   private func addOtherRepository(_ f: Fixture) async throws -> Repository {
     let repository = Repository(url: "https://mono-deck-test.invalid/other.git")
-    _ = try await f.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(f.directory.appending(path: "repo.git").path).insteadOf", repository.url,
-      ], at: f.root)
+    try await f.mapRemote(repository.url)
     try #require(await f.service.addRepository(repository, at: f.root).status == .success)
     return repository
   }

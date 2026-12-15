@@ -10,7 +10,7 @@ struct RepositoryCacheSchedulingTests {
     defer { f.remove() }
     let identity = try await identity(f)
     let gate = CacheWriteGate()
-    let events = CacheDiagnosticEvents()
+    let events = RepositoryReadCounts()
     let cache = RepositoryDiskCache(
       directory: f.directory.appending(path: "cache"), diagnostics: events.diagnostics,
       waitForWrite: { try await gate.wait() })
@@ -42,9 +42,9 @@ struct RepositoryCacheSchedulingTests {
     let f = try await Fixture(template: .emptyWorkspace)
     defer { f.remove() }
     let identity = try await identity(f)
-    let clock = SchedulingCacheClock()
+    let clock = DiskCacheTestClock()
     let gate = CacheWriteGate()
-    let events = CacheDiagnosticEvents()
+    let events = RepositoryReadCounts()
     let cache = RepositoryDiskCache(
       directory: f.directory.appending(path: "cache"), now: { clock.now },
       diagnostics: events.diagnostics,
@@ -81,7 +81,7 @@ struct RepositoryCacheSchedulingTests {
     defer { f.remove() }
     let identity = try await identity(f)
     let gate = CacheWriteGate()
-    let events = CacheDiagnosticEvents()
+    let events = RepositoryReadCounts()
     let directory = f.directory.appending(path: "cache")
     let cache = RepositoryDiskCache(
       directory: directory, diagnostics: events.diagnostics, waitForWrite: { try await gate.wait() }
@@ -203,7 +203,7 @@ struct RepositoryCacheSchedulingTests {
     defer { f.remove() }
     let identity = try await identity(f)
     let directory = f.directory.appending(path: "cache")
-    let clock = SchedulingCacheClock()
+    let clock = DiskCacheTestClock()
     let first = RepositoryDiskCache(directory: directory, now: { clock.now })
     let second = RepositoryDiskCache(directory: directory, now: { clock.now })
     await first.saveDetail(snapshot("first", observedAt: clock.now), for: identity)
@@ -276,20 +276,4 @@ private actor CacheWriteGate {
   private func cancel(_ id: UUID) {
     continuations.removeValue(forKey: id)?.resume(throwing: CancellationError())
   }
-}
-
-private final class SchedulingCacheClock: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value = Date(timeIntervalSince1970: 1_800_000_000)
-  var now: Date { lock.withLock { value } }
-  func advance(_ seconds: TimeInterval) { lock.withLock { value.addTimeInterval(seconds) } }
-}
-
-private final class CacheDiagnosticEvents: @unchecked Sendable {
-  private let lock = NSLock()
-  private var values: [String: Int] = [:]
-  var diagnostics: RepositoryReadDiagnostics {
-    .init { [self] event in lock.withLock { values[event.name, default: 0] += event.count } }
-  }
-  func count(_ name: String) -> Int { lock.withLock { values[name, default: 0] } }
 }

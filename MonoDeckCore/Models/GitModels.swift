@@ -1,5 +1,12 @@
 import Foundation
 
+struct OriginBranch: Hashable, Sendable {
+  let name: String
+  var ref: String { "refs/heads/" + name }
+  var trackingName: String { "origin/" + name }
+  var trackingRef: String { "refs/remotes/" + trackingName }
+}
+
 public enum GitChangeVisibility: Sendable {
   case all, application
 }
@@ -8,7 +15,7 @@ public struct GitWorkingState: Sendable, Equatable {
   public let changes: [FileChange]
   public let headOID: String?
   public let branch: String?
-  public var head: String { branch ?? "Detached at \((headOID ?? "").prefix(8))" }
+  public var head: String { branch ?? detachedHead(at: headOID ?? "").label }
 }
 
 public struct FileChange: Codable, Identifiable, Sendable, Equatable {
@@ -70,8 +77,20 @@ public struct GitSummary: Sendable, Equatable {
     self.baseOID = baseOID
     self.baseError = baseError
   }
+
+  // Cached summaries store the same HEAD label as CLI inspection.
+  public var detachedHeadShortOID: String? {
+    let detached = detachedHead(at: headOID)
+    return head == detached.label ? detached.shortOID : nil
+  }
 }
-public struct ResourceState: Sendable {
+
+private func detachedHead(at oid: String) -> (label: String, shortOID: String) {
+  let shortOID = String(oid.prefix(8))
+  return ("Detached at \(shortOID)", shortOID)
+}
+
+public struct ResourceState: Sendable, Equatable {
   public var resource: Resource
   public var available: Bool
   public var dirty: Bool?

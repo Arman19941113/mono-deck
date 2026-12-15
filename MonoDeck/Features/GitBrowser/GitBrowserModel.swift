@@ -2,15 +2,12 @@ import Foundation
 import MonoDeckCore
 import Observation
 
-enum GitBrowserTab: String, CaseIterable {
-  case changes, commits, terminal
-}
-
 @MainActor @Observable
 final class GitBrowserModel {
   private let service: WorkspaceService
   private let defaults: UserDefaults
-  private let readCommits: @Sendable (URL, String, String) async throws -> [GitCommit]
+  private let makeHistoryReader: () -> RepositoryHistoryReader
+  @ObservationIgnored private lazy var historyReader = makeHistoryReader()
   private let now: @MainActor () -> ContinuousClock.Instant
   private let date: @MainActor () -> Date
   private let diskCache: (any RepositoryDetailCaching)?
@@ -29,14 +26,12 @@ final class GitBrowserModel {
   }
   private(set) var detail = GitBrowserState()
   private(set) var pendingFailure: GitBrowserFailure?
-  private(set) var changesLoading = false
-  private(set) var summaryLoading = false
+  private(set) var snapshotLoading = false
   var hasActiveReads: Bool {
     detailTask != nil || detailPreloadTask != nil || snapshotPreloadTask != nil
       || cancellationDrain != nil
   }
   var needsCacheTermination: Bool { diskCache != nil }
-  var snapshotLoading: Bool { changesLoading || summaryLoading }
   var detailLoading: Bool { detailTask != nil }
   func state(for resource: Resource) -> ResourceState? { sidebarStates[resource]?.value }
 
@@ -51,24 +46,22 @@ final class GitBrowserModel {
   private var drainID = UUID()
   private var generation = 0
   private var preloadGeneration = 0
-  private var pendingPreload = Set<Resource>()
   private var preloadScope = Set<Resource>()
+  // Both pending sets stay within the current scope, including when it shrinks.
+  private var pendingPreload = Set<Resource>()
+  private var pendingSnapshots = Set<Resource>()
   private var runningPreload = Set<Resource>()
   private var visiblePreloadResources = Set<Resource>()
   private var configurationPreload = Set<Resource>()
-  private var pendingSnapshots = Set<Resource>()
   private var runningSnapshot: Resource?
   private var snapshotPreloadGeneration = 0
   private var suspended = false
   private var active = true
   private var detailWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+  @ObservationIgnored private var resourceIdentities: [Resource: ResourceIdentity] = [:]
   @ObservationIgnored private var resources: [Resource: ResourceCacheEntry] = [:]
   private var sidebarStates: [Resource: SidebarState] = [:]
-  private var histories: [RepositoryHistoryCacheKey: HistoryCacheEntry] = [:]
   private var pendingDetailInvalidations = Set<ResourceDetailCacheIdentity>()
-  private var historyUse = 0
-  private var clearedHistoryStates:
-    [RepositoryCacheRepositoryIdentity: RepositoryHistoryCacheState] = [:]
   private var pendingSessionInvalidations = Set<Resource>()
   @ObservationIgnored var onIdle: (() -> Void)?
   private var selectedTabPreferenceKey: String? {
@@ -82,7 +75,7 @@ final class GitBrowserModel {
 
   init(
     service: WorkspaceService, defaults: UserDefaults,
-    readCommits: (@Sendable (URL, String, String) async throws -> [GitCommit])? = nil,
+    readCommits: RepositoryHistoryReader.ReadCommits? = nil,
     cache: (any RepositoryDetailCaching)? = nil,
     now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
     date: @escaping @MainActor () -> Date = { Date() },
@@ -94,19 +87,20 @@ final class GitBrowserModel {
     self.diskCache = cache
     self.date = date
     self.diagnostics = diagnostics
-    readSession = ResourceReadSession(service: service, diagnostics: diagnostics)
+    let session = ResourceReadSession(service: service, diagnostics: diagnostics)
+    readSession = session
+    makeHistoryReader = {
+      RepositoryHistoryReader(
+        service: service, session: session, cache: cache, readCommits: readCommits,
+        diagnostics: diagnostics)
+    }
     presentationCache = GitBrowserPresentation(diagnostics: diagnostics)
-    self.readCommits =
-      readCommits ?? { path, head, base in
-        try await service.git.commits(at: path, head: head, base: base, limit: nil)
-      }
   }
 
   @discardableResult func applyWorkspace(_ workspace: WorkspaceRecord?) -> Bool {
     guard self.workspace != workspace else { return false }
-    let previous = self.workspace
-    let rootChanged = previous?.root != workspace?.root
-    let previousIdentities = identities(in: previous)
+    let rootChanged = self.workspace?.root != workspace?.root
+    let previousIdentities = resourceIdentities
     let currentIdentities = identities(in: workspace)
     let contextChanged =
       rootChanged || selection.map { previousIdentities[$0] != currentIdentities[$0] } == true
@@ -119,8 +113,7 @@ final class GitBrowserModel {
     if rootChanged {
       pendingSessionInvalidations.formUnion(resources.keys)
       resources = [:]
-      histories = [:]
-      clearedHistoryStates = [:]
+      historyReader = makeHistoryReader()
       pendingPreload = []
       preloadScope = []
       visiblePreloadResources = []
@@ -133,15 +126,13 @@ final class GitBrowserModel {
       where !configured.contains(resource)
         || previousIdentities[resource] != currentIdentities[resource]
       {
+        resources.removeValue(forKey: resource)
         if let identity = entry.identity { pendingDetailInvalidations.insert(identity) }
         pendingSessionInvalidations.insert(resource)
         if preloadScope.contains(resource) {
           pendingPreload.insert(resource)
           pendingSnapshots.insert(resource)
         }
-      }
-      resources = resources.filter {
-        configured.contains($0.key) && previousIdentities[$0.key] == currentIdentities[$0.key]
       }
       pendingPreload.formIntersection(configured)
       pendingSnapshots.formIntersection(configured)
@@ -164,6 +155,7 @@ final class GitBrowserModel {
           return (resource, retained ?? SidebarState())
         })
     }
+    resourceIdentities = currentIdentities
     self.workspace = workspace
     if rootChanged {
       selectedTab =
@@ -254,7 +246,8 @@ final class GitBrowserModel {
     suspended = true
     if keepingCurrentDetail, detailTask == nil, !pendingRefresh, let selection,
       let entry = resources[selection],
-      entry.lastDetailAttemptSucceeded, entry.lastSuccessfulDetail != nil, !entry.detailInvalidated,
+      entry.lastDetailAttempt != nil, entry.lastDetailAttemptSucceeded,
+      entry.lastSuccessfulDetail != nil,
       let workspace,
       entry.detailContext?.isValid(in: workspace) == true
     {
@@ -325,7 +318,7 @@ final class GitBrowserModel {
 
   func cache(_ state: ResourceState) {
     guard selection != state.resource else { return }
-    if let previous = resources[state.resource]?.state,
+    if let previous = self.state(for: state.resource),
       previous.available != state.available || previous.dirty != state.dirty
     {
       markDetailInvalidated(state.resource)
@@ -341,17 +334,17 @@ final class GitBrowserModel {
 
   func activatePreload(in workspace: WorkspaceRecord, including included: Set<Resource>) {
     setPreloadScope(in: workspace, including: included)
-    enqueuePreload(
+    enqueueStatePreloads(
       preloadScope.subtracting(runningPreload), maximumAge: .seconds(10),
       revalidatingConfiguration: true)
     drainPreload()
   }
 
   private func updatePreloadScope(_ included: Set<Resource>) {
-    guard let workspace else { return }
+    guard workspace != nil else { return }
     visiblePreloadResources = included
     let previous = preloadScope
-    preloadScope = Set(service.resources(workspace)).intersection(included)
+    preloadScope = included.intersection(resourceIdentities.keys)
     if let selection { preloadScope.remove(selection) }
     pendingPreload.formIntersection(preloadScope)
     pendingSnapshots.formIntersection(preloadScope)
@@ -359,27 +352,19 @@ final class GitBrowserModel {
     if detailPreloadTask != nil, previous != preloadScope { cancelStatePreload() }
     if let runningSnapshot, !preloadScope.contains(runningSnapshot) { cancelSnapshotPreload() }
     let added = preloadScope.subtracting(previous)
-    enqueuePreload(added, maximumAge: .seconds(30), revalidatingConfiguration: false)
+    let maximumAge = Duration.seconds(30)
+    enqueueStatePreloads(added, maximumAge: maximumAge, revalidatingConfiguration: false)
     pendingSnapshots.formUnion(
-      added.filter { resource in
-        guard let entry = resources[resource], !entry.detailInvalidated,
-          entry.identity?.isCurrent() != false,
-          entry.detailStatusIdentity == statusIdentity(for: resource),
-          let attempted = entry.lastDetailAttempt
-        else { return true }
-        return attempted.duration(to: now()) >= .seconds(30)
+      added.filter {
+        !isRecent(resources[$0]?.lastDetailAttempt, for: $0, maximumAge: maximumAge)
       })
   }
 
-  private func enqueuePreload(
+  private func enqueueStatePreloads(
     _ included: Set<Resource>, maximumAge: Duration, revalidatingConfiguration: Bool
   ) {
-    let needed = included.filter { resource in
-      guard let entry = resources[resource], !entry.invalidated,
-        entry.identity?.isCurrent() != false,
-        entry.statusIdentity == statusIdentity(for: resource), let attempted = entry.lastAttempt
-      else { return true }
-      return attempted.duration(to: now()) >= maximumAge
+    let needed = included.filter {
+      !isRecent(resources[$0]?.lastStateAttempt, for: $0, maximumAge: maximumAge)
     }
     pendingPreload.formUnion(needed)
     if revalidatingConfiguration { configurationPreload.formUnion(needed) }
@@ -394,7 +379,7 @@ final class GitBrowserModel {
     guard let workspace, detailTask == nil, selection == nil || !pendingRefresh,
       detailPreloadTask == nil, !suspended, active
     else { return }
-    let requested = pendingPreload.intersection(preloadScope)
+    let requested = pendingPreload
     if !requested.isEmpty, snapshotPreloadTask != nil { cancelSnapshotPreload() }
     guard cancellationDrain == nil else { return }
     guard !requested.isEmpty else {
@@ -421,7 +406,7 @@ final class GitBrowserModel {
         self.configurationPreload.remove(state.resource)
       }
       guard !Task.isCancelled, preloadGeneration == token else { return }
-      for resource in requested.intersection(pendingPreload).intersection(preloadScope) {
+      for resource in requested.intersection(pendingPreload) {
         let error = MonoDeckError(
           result.reasonCode ?? "resource-unavailable",
           result.message ?? "Repository state is unavailable.", userMessage: result.userMessage)
@@ -459,9 +444,7 @@ final class GitBrowserModel {
   }
 
   private func startSnapshotPreload(in workspace: WorkspaceRecord) {
-    guard snapshotPreloadTask == nil, !pendingSnapshots.isDisjoint(with: preloadScope) else {
-      return
-    }
+    guard snapshotPreloadTask == nil, !pendingSnapshots.isEmpty else { return }
     let token = snapshotPreloadGeneration
     snapshotPreloadTask = Task(priority: .utility) {
       defer {
@@ -474,11 +457,11 @@ final class GitBrowserModel {
       await invalidateDiskDetails()
       await invalidateSessionReads()
       guard !Task.isCancelled, snapshotPreloadGeneration == token else { return }
-      while let resource = pendingSnapshots.intersection(preloadScope).sorted(by: {
+      while let resource = pendingSnapshots.min(by: {
         let firstMissing = resources[$0]?.lastSuccessfulDetail == nil
         let secondMissing = resources[$1]?.lastSuccessfulDetail == nil
         return firstMissing == secondMissing ? $0.id < $1.id : firstMissing
-      }).first {
+      }) {
         runningSnapshot = resource
         let revision = resources[resource]?.detailRevision ?? 0
         let valid = {
@@ -560,7 +543,7 @@ final class GitBrowserModel {
       return
     }
     let token = generation
-    changesLoading = true
+    snapshotLoading = true
     userInitiatedRefresh = userInitiatedRefresh || pendingFailure?.userInitiated == true
     pendingFailure = nil
     detailTask = Task(priority: .userInitiated) {
@@ -571,7 +554,7 @@ final class GitBrowserModel {
         pendingRefresh = false
         let revalidate = revalidateConfiguration
         revalidateConfiguration = false
-        changesLoading = true
+        snapshotLoading = true
         diagnostics?.record("detail.read")
         await readSnapshot(
           selection, in: workspace, revalidatingConfiguration: revalidate, token: token)
@@ -579,8 +562,7 @@ final class GitBrowserModel {
       }
       guard isCurrent(token, resource: selection, root: workspace.root) else { return }
       detailTask = nil
-      changesLoading = false
-      summaryLoading = false
+      snapshotLoading = false
       if !pendingRefresh { userInitiatedRefresh = false }
       finishDetail()
       onIdle?()
@@ -600,9 +582,7 @@ final class GitBrowserModel {
         progress: { progress in
           switch progress {
           case .showingSnapshot(let saved): self.detail = saved
-          case .statusRead: self.changesLoading = false
-          case .readingSummary: self.summaryLoading = true
-          case .summaryRead: self.summaryLoading = false
+          case .summaryRead: self.snapshotLoading = false
           }
         }), valid()
     else { return }
@@ -631,8 +611,7 @@ final class GitBrowserModel {
         recordDetailAttempt(resource, context: result.context, detail: next)
       }
     }
-    changesLoading = false
-    summaryLoading = false
+    snapshotLoading = false
     await invalidateDiskDetails()
     guard valid() else { return }
     updateState(
@@ -650,8 +629,9 @@ final class GitBrowserModel {
     progress: (DetailReadProgress) -> Void = { _ in }
   ) async -> DetailReadResult? {
     guard isValid() else { return nil }
-    var result = DetailReadResult(detail: initial)
-    var statusRead = false
+    var result = DetailReadResult()
+    var snapshot = initial
+    var freshChanges: [FileChange]?
     do {
       if resources[resource]?.lastSuccessfulDetail == nil, let diskCache,
         let identity = try? service.detailCacheIdentity(resource, in: workspace)
@@ -664,8 +644,8 @@ final class GitBrowserModel {
           }
           resources[resource, default: .init()].identity = identity
           resources[resource, default: .init()].lastSuccessfulDetail = saved
-          result.detail = GitBrowserState(saved)
-          progress(.showingSnapshot(result.detail))
+          snapshot = GitBrowserState(saved)
+          progress(.showingSnapshot(snapshot))
         }
       }
       let started = ContinuousClock.now
@@ -680,45 +660,43 @@ final class GitBrowserModel {
       if let previous = resources[resource]?.identity, previous != identity {
         pendingDetailInvalidations.insert(previous)
         resources[resource]?.lastSuccessfulDetail = nil
-        result.detail = .init()
+        snapshot = .init()
         result.discardsSavedDetail = true
         await invalidateDiskDetails()
         guard isValid() else { return nil }
       }
       resources[resource, default: .init()].identity = identity
       if let saved = resources[resource]?.lastSuccessfulDetail {
-        result.detail = GitBrowserState(saved)
+        snapshot = GitBrowserState(saved)
       } else if let diskCache {
         let saved = await diskCache.loadDetail(for: identity)
         guard isValid() else { return nil }
         if let saved, identity.isCurrent() {
           resources[resource, default: .init()].lastSuccessfulDetail = saved
-          result.detail = GitBrowserState(saved)
+          snapshot = GitBrowserState(saved)
         }
       }
-      progress(.showingSnapshot(result.detail))
+      progress(.showingSnapshot(snapshot))
       let statusStarted = ContinuousClock.now
       let state = try await service.workingState(context, visibility: .application)
       diagnostics?.record("detail.status", duration: statusStarted.duration(to: .now))
       guard isValid() else { return nil }
-      result.detail.changes = state.changes
-      result.detail.changesError = nil
-      statusRead = true
-      progress(.statusRead)
-      progress(.readingSummary)
+      freshChanges = state.changes
       let summaryStarted = ContinuousClock.now
-      result.detail.summary = try await service.summary(context, workingState: state)
+      let summary = try await service.summary(context, workingState: state)
       diagnostics?.record("detail.summary", duration: summaryStarted.duration(to: .now))
       guard isValid() else { return nil }
-      result.detail.summaryError = nil
       progress(.summaryRead)
-      let history = await readHistory(
-        result.detail, context: context, identity: identity, isValid: isValid)
-      guard isValid() else { return nil }
+      guard let history = await historyReader.compare(summary, in: context, identity: identity),
+        isValid()
+      else { return nil }
       guard identity.isCurrent() else {
         throw MonoDeckError("repository-changed", "Repository identity changed while reading.")
       }
-      result.detail = history.detail
+      result.detail = GitBrowserState(
+        summary: summary, changes: state.changes,
+        uniqueCommits: history.uniqueCommits, uniqueCommitsError: history.uniqueCommitsError,
+        behindCommits: history.behindCommits, behindCommitsError: history.behindCommitsError)
       result.needsRefresh = history.needsRefresh
       result.context = context
     } catch {
@@ -734,19 +712,11 @@ final class GitBrowserModel {
         resources[resource]?.lastSuccessfulDetail = nil
         resources[resource]?.identity = nil
         result.discardsSavedDetail = true
-        result.detail.changes = nil
-        result.detail.changesError = error
+        freshChanges = nil
       }
-      if !statusRead {
-        result.detail.changes = nil
-        result.detail.changesError = error
-      }
-      result.detail.summary = nil
-      result.detail.summaryError = error
-      result.detail.uniqueCommits = nil
-      result.detail.behindCommits = nil
-      result.detail.uniqueCommitsError = error
-      result.detail.comparisonError = nil
+      result.detail = GitBrowserState(
+        summaryError: error, changes: freshChanges, changesError: freshChanges == nil ? error : nil,
+        uniqueCommitsError: error)
     }
     guard isValid() else { return nil }
     return result
@@ -767,105 +737,6 @@ final class GitBrowserModel {
     guard userInitiatedRefresh || resources[resource]?.lastPresentedError != failure.signature
     else { return }
     pendingFailure = failure
-  }
-
-  private func readHistory(
-    _ initial: GitBrowserState, context: ResourceReadContext, identity: ResourceDetailCacheIdentity,
-    isValid: () -> Bool
-  ) async -> (detail: GitBrowserState, needsRefresh: Bool) {
-    let started = ContinuousClock.now
-    defer { diagnostics?.record("detail.history", duration: started.duration(to: .now)) }
-    guard isValid() else { return (initial, false) }
-    var next = initial
-    var needsRefresh = false
-    guard let summary = next.summary else { return (next, needsRefresh) }
-    guard let base = summary.baseOID else {
-      next.uniqueCommits = summary.hasRemotes ? nil : []
-      next.uniqueCommitsError = summary.baseError.map {
-        MonoDeckError("base-unavailable", $0, userMessage: summary.baseMessage)
-      }
-      next.behindCommits = nil
-      next.comparisonError = nil
-      return (next, needsRefresh)
-    }
-    let key = RepositoryHistoryCacheKey(
-      repository: identity.repository, head: summary.headOID, base: base)
-    do {
-      let before = try await service.historyCacheState(context, session: readSession)
-      guard isValid() else { return (next, needsRefresh) }
-      if !before.reusable, clearedHistoryStates[identity.repository] != before {
-        await invalidateHistory(for: identity.repository)
-        guard isValid() else { return (next, needsRefresh) }
-        clearedHistoryStates[identity.repository] = before
-      }
-      if before.reusable { clearedHistoryStates.removeValue(forKey: identity.repository) }
-      var cached = before.reusable ? cachedHistory(key) : nil
-      if cached == nil, before.reusable, let diskCache {
-        let stored = await diskCache.loadHistory(for: key)
-        guard isValid() else { return (next, needsRefresh) }
-        if let stored { cached = .init(ahead: stored.ahead, behind: stored.behind) }
-      }
-      let cachedAhead = cached?.ahead
-      let cachedBehind = cached?.behind
-      let readMissingHistory = cachedAhead == nil || cachedBehind == nil
-      async let ahead = readHistoryRange(
-        at: context.path, head: summary.headOID, base: base, cached: cachedAhead)
-      async let behind = readHistoryRange(
-        at: context.path, head: base, base: summary.headOID, cached: cachedBehind)
-      let results = await (ahead, behind)
-      guard isValid() else { return (next, needsRefresh) }
-      let after = try await service.historyCacheState(context, session: readSession)
-      guard isValid() else { return (next, needsRefresh) }
-      guard before == after else {
-        await invalidateHistory(for: identity.repository)
-        guard isValid() else { return (next, needsRefresh) }
-        needsRefresh = true
-        throw MonoDeckError("repository-changed", "Repository history changed while reading.")
-      }
-      var history = cached ?? .init()
-      switch results.0 {
-      case .success(let commits):
-        history.ahead = commits
-        next.uniqueCommits = commits
-        next.uniqueCommitsError = nil
-      case .failure(let error):
-        next.uniqueCommits = nil
-        next.uniqueCommitsError = error
-      }
-      switch results.1 {
-      case .success(let commits):
-        history.behind = commits
-        next.behindCommits = commits
-        next.comparisonError = nil
-      case .failure(let error):
-        next.behindCommits = nil
-        next.comparisonError = error
-      }
-      guard identity.isCurrent() else {
-        throw MonoDeckError("repository-changed", "Repository identity changed while reading.")
-      }
-      if after.reusable {
-        if history.ahead != nil || history.behind != nil { storeHistory(history, for: key) }
-        if readMissingHistory, let ahead = history.ahead, let behind = history.behind, let diskCache
-        {
-          await diskCache.saveHistory(.init(ahead: ahead, behind: behind), for: key)
-          guard isValid() else { return (next, needsRefresh) }
-        }
-      }
-    } catch {
-      guard isValid() else { return (next, needsRefresh) }
-      let error = MonoDeckError.wrap(error)
-      next.uniqueCommits = nil
-      next.behindCommits = nil
-      next.uniqueCommitsError = error
-      next.comparisonError = error
-    }
-    return (next, needsRefresh)
-  }
-
-  private func invalidateHistory(for repository: RepositoryCacheRepositoryIdentity) async {
-    histories = histories.filter { $0.key.repository != repository }
-    await diskCache?.invalidateHistory(for: repository)
   }
 
   private func invalidateDiskDetails() async {
@@ -891,15 +762,6 @@ final class GitBrowserModel {
     detail = .init()
   }
 
-  private func readHistoryRange(at path: URL, head: String, base: String, cached: [GitCommit]?)
-    async -> Result<[GitCommit], MonoDeckError>
-  {
-    if let cached { return .success(cached) }
-    do { return .success(try await readCommits(path, head, base)) } catch {
-      return .failure(.wrap(error))
-    }
-  }
-
   private func cancelCurrent() {
     pendingFailure = nil
     userInitiatedRefresh = false
@@ -908,8 +770,7 @@ final class GitBrowserModel {
     detailTask = nil
     cancelPreload()
     generation += 1
-    changesLoading = false
-    summaryLoading = false
+    snapshotLoading = false
     finishDetail()
     if let task { drainCancelledTask(task) }
   }
@@ -932,47 +793,19 @@ final class GitBrowserModel {
     !Task.isCancelled && generation == token && selection == resource && workspace?.root == root
   }
 
-  private func cachedHistory(_ key: RepositoryHistoryCacheKey) -> HistoryCacheEntry? {
-    guard var entry = histories[key] else {
-      diagnostics?.record("history.memory.miss")
-      return nil
-    }
-    diagnostics?.record("history.memory.hit")
-    historyUse += 1
-    entry.lastUse = historyUse
-    histories[key] = entry
-    return entry
-  }
-
-  private func storeHistory(_ history: HistoryCacheEntry, for key: RepositoryHistoryCacheKey) {
-    historyUse += 1
-    var history = history
-    history.lastUse = historyUse
-    histories[key] = history
-    let family = histories.filter { $0.key.repository == key.repository }
-    if family.count > 2, let oldest = family.min(by: { $0.value.lastUse < $1.value.lastUse })?.key {
-      histories.removeValue(forKey: oldest)
-    }
-    if histories.count > 32,
-      let oldest = histories.min(by: { $0.value.lastUse < $1.value.lastUse })?.key
-    {
-      histories.removeValue(forKey: oldest)
-    }
-  }
-
   private func identities(in workspace: WorkspaceRecord?) -> [Resource: ResourceIdentity] {
     guard let workspace else { return [:] }
-    let repositories = Dictionary(
+    let repositoryURLs = Dictionary(
       workspace.repositories.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
     return Dictionary(
-      service.resources(workspace).map { resource in
-        (
+      workspace.registeredResources.map { resource in
+        let group = resource.groupName.flatMap { workspace.groups[$0] }
+        return (
           resource,
           ResourceIdentity(
-            repositoryURL: resource.repositoryID.flatMap { repositories[$0] },
-            groupCreatedAt: resource.groupName.flatMap { workspace.groups[$0]?.createdAt },
-            groupRepositoryIDs: resource.kind == .group
-              ? Set(workspace.groups[resource.groupName ?? ""]?.repositoryIDs ?? []) : nil)
+            repositoryURL: resource.repositoryID.flatMap { repositoryURLs[$0] },
+            groupCreatedAt: group?.createdAt,
+            groupRepositoryIDs: resource.kind == .group ? Set(group?.repositoryIDs ?? []) : nil)
         )
       }, uniquingKeysWith: { first, _ in first })
   }
@@ -994,12 +827,8 @@ final class GitBrowserModel {
   }
 
   private func updateState(_ state: ResourceState, invalidated: Bool = false) {
-    var entry = resources[state.resource] ?? .init()
-    entry.state = state
-    entry.lastAttempt = now()
-    entry.invalidated = invalidated
-    entry.statusIdentity = statusIdentity(for: state.resource)
-    resources[state.resource] = entry
+    resources[state.resource, default: .init()].lastStateAttempt =
+      invalidated ? nil : readAttempt(for: state.resource)
     if let sidebarState = sidebarStates[state.resource] {
       sidebarState.update(state)
     } else {
@@ -1017,37 +846,45 @@ final class GitBrowserModel {
   }
 
   private func markInvalidated(_ resource: Resource) {
-    resources[resource, default: .init()].invalidated = true
+    resources[resource, default: .init()].lastStateAttempt = nil
     markDetailInvalidated(resource)
   }
 
   private func markDetailInvalidated(_ resource: Resource) {
-    resources[resource, default: .init()].detailInvalidated = true
+    resources[resource, default: .init()].lastDetailAttempt = nil
     resources[resource, default: .init()].detailRevision += 1
   }
 
   private func hasRecentDetailAttempt(for resource: Resource) -> Bool {
-    guard !pendingRefresh, let entry = resources[resource], !entry.detailInvalidated,
-      entry.identity?.isCurrent() != false,
-      entry.detailStatusIdentity == statusIdentity(for: resource),
-      let attempted = entry.lastDetailAttempt
+    !pendingRefresh
+      && isRecent(resources[resource]?.lastDetailAttempt, for: resource, maximumAge: .seconds(10))
+  }
+
+  private func isRecent(_ attempt: ReadAttempt?, for resource: Resource, maximumAge: Duration)
+    -> Bool
+  {
+    guard let attempt, resources[resource]?.identity?.isCurrent() != false,
+      attempt.paths == statusIdentity(for: resource)
     else { return false }
-    return attempted.duration(to: now()) < .seconds(10)
+    return attempt.completedAt.duration(to: now()) < maximumAge
+  }
+
+  private func readAttempt(for resource: Resource) -> ReadAttempt {
+    ReadAttempt(completedAt: now(), paths: statusIdentity(for: resource))
   }
 
   private func recordDetailAttempt(
     _ resource: Resource, context: ResourceReadContext?, detail: GitBrowserState
   ) {
-    resources[resource, default: .init()].lastDetailAttempt = now()
-    resources[resource, default: .init()].lastDetailAttemptSucceeded =
-      detail.successfulSnapshot(observedAt: date()) != nil
-    resources[resource, default: .init()].detailContext = context
-    resources[resource, default: .init()].detailInvalidated = false
-    resources[resource, default: .init()].detailStatusIdentity = statusIdentity(for: resource)
+    var entry = resources[resource] ?? .init()
+    entry.lastDetailAttempt = readAttempt(for: resource)
+    entry.lastDetailAttemptSucceeded = detail.successfulSnapshot(observedAt: date()) != nil
+    entry.detailContext = context
+    resources[resource] = entry
   }
 
   private struct DetailReadResult {
-    var detail: GitBrowserState
+    var detail = GitBrowserState()
     var context: ResourceReadContext?
     var identity: ResourceDetailCacheIdentity?
     var discardsSavedDetail = false
@@ -1056,7 +893,7 @@ final class GitBrowserModel {
 
   private enum DetailReadProgress {
     case showingSnapshot(GitBrowserState)
-    case statusRead, readingSummary, summaryRead
+    case summaryRead
   }
 
   @MainActor @Observable fileprivate final class SidebarState {
@@ -1065,29 +902,25 @@ final class GitBrowserModel {
     init(value: ResourceState? = nil) { self.value = value }
 
     func update(_ state: ResourceState) {
-      guard
-        value?.resource != state.resource || value?.available != state.available
-          || value?.dirty != state.dirty
-          || value?.reason != state.reason || value?.reasonMessage != state.reasonMessage
-      else { return }
+      guard value != state else { return }
       value = state
     }
   }
 
   private struct ResourceCacheEntry {
-    var state: ResourceState?
-    var lastAttempt: ContinuousClock.Instant?
-    var lastDetailAttempt: ContinuousClock.Instant?
+    var lastStateAttempt: ReadAttempt?
+    var lastDetailAttempt: ReadAttempt?
     var lastDetailAttemptSucceeded = false
     var detailContext: ResourceReadContext?
-    var detailStatusIdentity: [PathStamp]?
-    var detailInvalidated = true
     var detailRevision = 0
-    var statusIdentity: [PathStamp]?
     var lastSuccessfulDetail: GitDetailSnapshot?
     var identity: ResourceDetailCacheIdentity?
-    var invalidated = true
     var lastPresentedError: GitBrowserFailure.Signature?
+  }
+
+  private struct ReadAttempt {
+    let completedAt: ContinuousClock.Instant
+    let paths: [PathStamp]?
   }
 
   private struct ResourceIdentity: Equatable {
@@ -1116,64 +949,5 @@ final class GitBrowserModel {
       contents =
         attributes[.type] as? FileAttributeType == .typeRegular ? try Data(contentsOf: url) : nil
     }
-  }
-
-  private struct HistoryCacheEntry {
-    var ahead: [GitCommit]?
-    var behind: [GitCommit]?
-    var lastUse = 0
-  }
-}
-
-struct GitBrowserFailure: Identifiable {
-  let id = UUID()
-  let workspace: String
-  let resource: Resource
-  let generation: Int
-  let error: MonoDeckError
-  let keepsPreviousResult: Bool
-  let userInitiated: Bool
-  var signature: Signature { .init(code: error.code, diagnostic: Git.sanitize(error.message)) }
-
-  struct Signature: Equatable {
-    let code: String
-    let diagnostic: String
-  }
-}
-
-struct GitBrowserState: Sendable {
-  var summary: GitSummary?
-  var summaryError: MonoDeckError?
-  var changes: [FileChange]?
-  var changesError: MonoDeckError?
-  var uniqueCommits: [GitCommit]?
-  var uniqueCommitsError: MonoDeckError?
-  var behindCommits: [GitCommit]?
-  var comparisonError: MonoDeckError?
-}
-
-extension GitBrowserState {
-  fileprivate init(_ snapshot: GitDetailSnapshot) {
-    summary = snapshot.summary
-    changes = snapshot.changes
-    uniqueCommits = snapshot.uniqueCommits
-    behindCommits = snapshot.behindCommits
-  }
-
-  fileprivate var readError: MonoDeckError? {
-    changesError ?? summaryError ?? uniqueCommitsError ?? comparisonError
-      ?? summary?.baseError.map {
-        MonoDeckError("base-unavailable", $0, userMessage: summary?.baseMessage)
-      }
-  }
-
-  fileprivate func successfulSnapshot(observedAt: Date) -> GitDetailSnapshot? {
-    guard readError == nil, let summary, let changes,
-      !summary.hasRemotes
-        || (summary.baseOID != nil && uniqueCommits != nil && behindCommits != nil)
-    else { return nil }
-    return .init(
-      summary: summary, changes: changes, uniqueCommits: uniqueCommits,
-      behindCommits: behindCommits, observedAt: observedAt)
   }
 }

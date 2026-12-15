@@ -70,8 +70,7 @@ struct RepositoryDirectory: Sendable {
 
   func validate() throws {
     guard try Identity(at: url) == identity else {
-      throw MonoDeckError(
-        "unsafe-path", "The repository preparation directory changed and was kept: \(url.path)")
+      throw MonoDeckError("unsafe-path", .repositoryDirectoryChangedAndKept(url.path))
     }
   }
 

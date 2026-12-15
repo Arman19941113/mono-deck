@@ -7,7 +7,6 @@ final class GlobalShortcutModel {
   private let preferences: AppPreferences
   private let registration = GlobalShortcutRegistration()
   private var action: (@MainActor () -> Void)?
-  private var started = false
   private(set) var isRecording = false
   var error: String?
   var shortcut: GlobalShortcut? { preferences.globalShortcut }
@@ -22,17 +21,15 @@ final class GlobalShortcutModel {
   }
 
   func start(action: @escaping @MainActor () -> Void) {
-    guard !started else { return }
-    started = true
+    guard self.action == nil else { return }
     self.action = action
     restoreShortcut()
   }
 
   func stop() {
-    started = false
+    action = nil
     isRecording = false
     registration.unregister()
-    action = nil
   }
 
   func beginRecording() {
@@ -76,13 +73,13 @@ final class GlobalShortcutModel {
   }
 
   private func restoreShortcut() {
-    guard started, let shortcut else { return }
+    guard action != nil, let shortcut else { return }
     do { try register(shortcut) } catch { reportRegistrationError() }
   }
 
   private func register(_ shortcut: GlobalShortcut) throws {
     try registration.register(shortcut) { [weak self] in
-      guard let self, self.started, !self.isRecording else { return }
+      guard let self, !self.isRecording else { return }
       self.action?()
     }
   }

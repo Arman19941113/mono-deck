@@ -87,8 +87,7 @@ import Testing
   {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     var record = try fixture.service.store.load(fixture.root)
     record.repositories.append(Repository(url: "https://mono-deck-test.invalid/other.git"))
     let details = GitBrowserModel(service: fixture.service, defaults: defaults)

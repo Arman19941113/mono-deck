@@ -25,7 +25,7 @@
           model.workspace.detail.changes?.isEmpty == false
             && model.workspace.detail.uniqueCommits?.isEmpty == false)
         #expect(model.workspace.detail.behindCommits?.isEmpty == false)
-        let resources = model.service.resources(record)
+        let resources = record.registeredResources
         #expect(
           resources.allSatisfy {
             record.rootURL.appending(path: $0.path).path.hasPrefix(mock.directory.path + "/")
@@ -92,7 +92,7 @@
       let savedWorkspace = UserDefaults.standard.string(forKey: "workspace")
       let savedLanguage = UserDefaults.standard.string(forKey: "appLanguage")
       let mock = try await makeMock()
-      try await withModels(mock, initial: []) { models in
+      try await withModels(mock) { models in
         let model = models.add(mock.makeModel())
         let source = try #require(Bundle.main.url(forResource: "mono-deck", withExtension: nil))
         let sourceBytes = try Data(contentsOf: source)
@@ -103,8 +103,7 @@
         #expect(PathSafety.canonical(link) == PathSafety.canonical(model.installer.executable))
         model.appLanguage = .simplifiedChinese
         #expect(mock.defaults.string(forKey: "appLanguage") == "zh_CN")
-        let reopened = try MockWorkspace(
-          scenario: .linkedWorktreeSelected, workspace: mock.fixture.root)
+        let reopened = try MockWorkspace(workspace: mock.fixture.root)
         #expect(reopened.defaults.string(forKey: "appLanguage") == "zh_CN")
         #expect(UserDefaults.standard.string(forKey: "workspace") == savedWorkspace)
         #expect(UserDefaults.standard.string(forKey: "appLanguage") == savedLanguage)
@@ -115,7 +114,7 @@
 
     @Test func directoryBoundaryRejectsOtherSessionsSymlinksAndReloads() async throws {
       let mock = try await makeMock()
-      try await withModels(mock, initial: []) { models in
+      try await withModels(mock) { models in
         let other = try await Fixture()
         defer { other.remove() }
         let original = WorkspaceRecord(root: PathSafety.canonical(other.root).path)
@@ -198,7 +197,7 @@
 
     @Test func failedPreparedWorkspaceLoadDoesNotRegenerateData() async throws {
       let mock = try await makeMock()
-      try await withModels(mock, initial: []) { models in
+      try await withModels(mock) { models in
         try FileManager.default.removeItem(
           at: mock.fixture.service.store.recordURL(mock.fixture.root))
         let model = models.add(mock.makeModel())
@@ -258,7 +257,7 @@
     private func makeMock() async throws -> MockWorkspace {
       let fixture = try await MockWorkspacePreparation.prepare()
       do {
-        return try MockWorkspace(scenario: .linkedWorktreeSelected, workspace: fixture.root)
+        return try MockWorkspace(workspace: fixture.root)
       } catch {
         fixture.remove()
         throw error
@@ -285,7 +284,7 @@
     func loadHistory(for key: RepositoryHistoryCacheKey) -> RepositoryHistorySnapshot? { nil }
     func saveHistory(_ value: RepositoryHistorySnapshot, for key: RepositoryHistoryCacheKey) {}
     func invalidateDetail(for identity: ResourceDetailCacheIdentity) {}
-    func invalidateHistory(for repository: RepositoryCacheRepositoryIdentity) {}
+    func invalidateHistory(for repository: RepositoryCacheIdentity) {}
     func flush() async {
       flushStarted = true
       if !released { await withCheckedContinuation { continuation = $0 } }

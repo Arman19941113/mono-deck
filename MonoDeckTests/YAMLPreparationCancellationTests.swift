@@ -10,13 +10,7 @@ struct YAMLPreparationCancellationTests {
   ) async throws {
     let fixture = try await Fixture()
     defer { fixture.remove() }
-    try await fixture.prepareWorkspace()
-    let other = "https://mono-deck-test.invalid/other.git"
-    _ = try await fixture.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", other,
-      ], at: fixture.root)
+    let other = try await fixture.prepareWorkspaceWithRemoteAlias()
     let recordURL = fixture.service.store.recordURL(fixture.root)
     let originalRecord = try Data(contentsOf: recordURL)
     let ignore = fixture.root.appending(path: ".gitignore")

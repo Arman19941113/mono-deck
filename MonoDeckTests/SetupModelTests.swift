@@ -12,9 +12,7 @@ import Testing
     defer { next.remove() }
     try await current.prepareEmptyGroup("retained")
     try await current.prepareEmptyGroup("closed")
-    let suite = current.directory.lastPathComponent
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try current.makeDefaults()
     let currentRecord = try current.service.store.load(current.root)
     let nextRoot = PathSafety.canonical(next.root)
     defaults.set(currentRecord.root, forKey: "workspace")
@@ -61,9 +59,7 @@ import Testing
   @Test func selectionDoesNotAccessWorkspaceUntilContinue() async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
-    let suite = fixture.directory.lastPathComponent
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try fixture.makeDefaults()
     let trace = fixture.directory.appending(path: "setup-git-trace")
     var git = fixture.service.git
     git.runner.environment["GIT_TRACE"] = trace.path
@@ -108,9 +104,7 @@ import Testing
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
-    let suite = fixture.directory.lastPathComponent
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let model = AppModel(
       defaults: defaults, service: fixture.service, installer: try fixture.makeCLIInstaller())
@@ -145,9 +139,7 @@ import Testing
   func continueReportsInvalidSelectionWithoutOverwritingData(_ kind: String) async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
-    let suite = fixture.directory.lastPathComponent
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try fixture.makeDefaults()
     let model = AppModel(
       defaults: defaults, service: fixture.service, installer: try fixture.makeCLIInstaller())
     let setup = SetupModel(model: model)
@@ -167,15 +159,13 @@ import Testing
     #expect((PathSafety.exists(file) ? try Data(contentsOf: file) : nil) == original)
     if kind == "missing-directory" { #expect(!PathSafety.exists(root)) }
     setup.selectWorkspace(fixture.root)
-    #expect(setup.error == nil && setup.errorDetails == nil && !setup.skillConflict)
+    #expect(setup.error == nil && setup.errorDetails == nil && !setup.workflowSkillUnavailable)
   }
 
   @Test func setupPreservesConflictingSkillAndCanCompleteOnRetry() async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let suite = fixture.directory.lastPathComponent
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = try fixture.makeDefaults()
     let tools = ExternalTools(
       applicationURL: { id in
         id == "com.openai.codex" ? fixture.directory.appending(path: "Codex.app") : nil
@@ -201,7 +191,9 @@ import Testing
     #expect(model.busy && model.operations.kind == .setup && setup.settingUp)
     await operation.value
     #expect(!model.busy && model.operation == nil && !setup.working && !setup.settingUp)
-    #expect(!ready && model.workspace.record == nil && setup.skillConflict && setup.error != nil)
+    #expect(
+      !ready && model.workspace.record == nil && setup.workflowSkillUnavailable
+        && setup.error != nil)
     #expect(try String(contentsOf: skill, encoding: .utf8) == "user skill")
     setup.continueSetup(onReady: onReady)
     await (try #require(model.operation)).value
@@ -216,26 +208,8 @@ import Testing
   func selectionSurvivesCLIChecksAndRetries(_ available: Bool) async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
-    let baseInstaller = try fixture.makeCLIInstaller(resolved: available)
-    let probe = fixture.directory.appending(path: "cli-probe")
-    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
-    let shell = fixture.directory.appending(path: "login-shell")
-    try Data(
-      """
-      #!/bin/sh
-      : > "$MONO_DECK_CLI_PROBE/started"
-      trap 'exit 143' TERM INT
-      while [ ! -e "$MONO_DECK_CLI_PROBE/release" ]; do sleep 0.02; done
-      exec /bin/sh -c "$2"
-      """.utf8
-    ).write(to: shell)
-    var environment = baseInstaller.runner.environment
-    environment["MONO_DECK_CLI_PROBE"] = probe.path
-    let installer = InstallationService(
-      support: baseInstaller.support, executable: baseInstaller.executable,
-      runner: .init(environment: environment), home: fixture.directory, shell: shell.path)
+    let defaults = try fixture.makeDefaults()
+    let (installer, probe) = try fixture.makeBlockedCLIInstaller(resolved: available)
     let model = AppModel(defaults: defaults, service: fixture.service, installer: installer)
     let setup = SetupModel(model: model)
     setup.selectWorkspace(fixture.root)
@@ -243,11 +217,7 @@ import Testing
     #expect(setup.canSelectWorkspace && !setup.canContinueSetup && model.operation == nil)
     let checking = Task { await setup.check() }
     do {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-      while !PathSafety.exists(probe.appending(path: "started")), ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try #require(PathSafety.exists(probe.appending(path: "started")))
+      try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       #expect(
         setup.selectedWorkspace == fixture.root.standardizedFileURL && setup.canSelectWorkspace)
       let next = fixture.directory.appending(path: "next-workspace")
@@ -282,8 +252,7 @@ import Testing
   @Test func selectionResetsOnlyWhenWorkspaceContextChanges() async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(fixture.root.path, forKey: "workspace")
     let model = AppModel(
       defaults: defaults, service: fixture.service, installer: try fixture.makeCLIInstaller())
@@ -309,8 +278,7 @@ import Testing
   func cliFailuresAndWorkspaceErrorsRemainIndependent(_ operation: String) async throws {
     let fixture = try await Fixture(createRemote: false)
     defer { fixture.remove() }
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     let installer = try fixture.makeCLIInstaller()
     let model = AppModel(defaults: defaults, service: fixture.service, installer: installer)
     let setup = SetupModel(model: model)
@@ -346,7 +314,7 @@ import Testing
     let cliMessage = setup.cliMessage
     let cliUserMessage = setup.cliUserMessage
     setup.selectWorkspace(fixture.root)
-    #expect(setup.error == nil && setup.errorDetails == nil && !setup.skillConflict)
+    #expect(setup.error == nil && setup.errorDetails == nil && !setup.workflowSkillUnavailable)
     #expect(setup.cliMessage == cliMessage && setup.cliUserMessage == cliUserMessage)
     if operation == "install" {
       try FileManager.default.removeItem(at: installer.commandLink)

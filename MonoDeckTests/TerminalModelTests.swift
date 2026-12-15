@@ -94,7 +94,9 @@ import Testing
       at: directory, to: fixture.root.appending(path: "previous-feature"))
     try fixture.createDirectory(for: resource)
     #expect(model.session(in: fixture.root, for: resource) == nil)
-    try await model.reconcile(WorkspaceRecord(root: fixture.root.path), resources: [resource])
+    var record = WorkspaceRecord(root: fixture.root.path)
+    record.groups["feature"] = WorktreeGroup(branchName: "feature")
+    try await model.reconcile(record)
     #expect(original.stopCount == 1)
 
     let newSession = try await model.open(

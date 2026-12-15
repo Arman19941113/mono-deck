@@ -38,11 +38,3 @@ public struct RepositoryReadDiagnostics: Sendable {
     }
   }
 }
-
-extension WorkspaceService {
-  public func withDiagnostics(_ diagnostics: RepositoryReadDiagnostics) -> WorkspaceService {
-    var reader = git
-    reader.runner.diagnostics = diagnostics
-    return WorkspaceService(store: store, git: reader, trash: trashDirectory)
-  }
-}

@@ -21,9 +21,9 @@ public indirect enum UserMessage: Sendable, Equatable {
   case remoteDefaultBranchIsInvalid
   case repositoryRemoteMustResolveLocalPathInsideTemporary(String)
   case repositoryDirectoryIsMissing
+  case repositoryDirectoryChangedAndKept(String)
   case repositoryChangedDuringUpdate
   case worktreeChangedDuringUpdate
-  case worktreeUpdateBaseUnavailable
   case worktreeUpdateCannotFastForward
   case worktreeUpdateOperationInProgress
   case branchInUseAt(String, String)
@@ -38,8 +38,6 @@ public indirect enum UserMessage: Sendable, Equatable {
   case workingTreeHasChanges
   case detachedHEAD
   case couldNotReadCurrentBranch
-  case baseBranchIsUnavailableFixOriginHEADIn
-  case currentBranchIsNotBaseBranch
   case headIsUnavailable
   case fetchedBaseBranchIsUnavailable
   case deletionTargetsOrCheckedOutBranchesChangedNothing
@@ -49,10 +47,8 @@ public indirect enum UserMessage: Sendable, Equatable {
   case missingRepositoryStillHasConfiguredMembers
   case existingDirectoryHasNoMatchingGitRegistration(String)
   case worktreeIsLocked(String)
-  case registeredWorktreeHEADIsUnreadable(String)
   case repositoryMembersMustBeRemovedFirst
   case groupStillHasMembers
-  case couldNotVerifyBranchDeletion(String)
   case chooseAtLeastOneRepository
   case groupMembersMustReferenceDistinctConfiguredRepositories
   case selectedRepositoriesChanged
@@ -203,6 +199,7 @@ public indirect enum UserMessage: Sendable, Equatable {
   case workspaceIsInUseByAnotherMonoDeckOperation
   case couldNotAcquireWorkspaceLock
   case workspaceLockTimedOut
+  case repositoryCloneRetainedAt(String)
   case repositoryCloneWillBeMovedToTrash
   case onlyRepositoryRecordEntryWillBeRemoved
   case workingTreeIsClean
@@ -229,7 +226,7 @@ public indirect enum UserMessage: Sendable, Equatable {
         "Reused branch '\(branch)' is \(count) \(count == 1 ? "commit" : "commits") behind '\(base)'. Its commits were kept."
     case .unmanagedWorktrees(let paths):
       return
-        "Repository is still used by worktrees outside MonoDeck’s workspace record. Resolve them outside MonoDeck first. No resources were changed.\n"
+        "These worktrees still use the repository and are not registered in this workspace. Manage them with Git before retrying.\n"
         + paths.joined(separator: "\n")
     case .branchReuseComparisonUnavailable(let arg1, let arg2, let arg3, _):
       return
@@ -255,16 +252,16 @@ public indirect enum UserMessage: Sendable, Equatable {
       return
         "Repository remote must resolve to a local path inside the temporary directory: \(arg1)"
     case .repositoryDirectoryIsMissing: return "Repository directory is missing."
+    case .repositoryDirectoryChangedAndKept(let path):
+      return "The repository preparation directory changed and was kept: \(path)"
     case .repositoryChangedDuringUpdate:
       return
-        "The repository changed or became unavailable during the update. Completed effects were kept. Review its current state and retry."
+        "The repository changed or became unavailable during the update. Changes already made remain in place. Check the repository before retrying."
     case .worktreeChangedDuringUpdate:
       return
-        "The worktree or its base changed during the update. Review its current state and retry."
-    case .worktreeUpdateBaseUnavailable:
-      return "The base branch does not identify an available local commit."
+        "The worktree or its base branch changed during the update. Check the current state before retrying."
     case .worktreeUpdateCannotFastForward:
-      return "The current branch cannot fast-forward to the base branch."
+      return "The local default branch can’t be fast-forwarded to the default branch on origin."
     case .worktreeUpdateOperationInProgress:
       return "Finish the Git operation in this worktree before updating it."
     case .branchInUseAt(let branch, let path):
@@ -280,7 +277,8 @@ public indirect enum UserMessage: Sendable, Equatable {
     case .worktreeRebaseContainsMerges:
       return "The commits to replay include a merge commit."
     case .worktreeRebaseProtectedPaths:
-      return "Rebasing would affect a protected group path or its root .gitignore."
+      return
+        "Rebasing would affect a protected path in the group or the .gitignore file at the group root."
     case .worktreeRebaseWouldOverwriteIgnored:
       return "Rebasing could overwrite ignored files in this worktree."
     case .worktreeRebaseConflict:
@@ -289,11 +287,8 @@ public indirect enum UserMessage: Sendable, Equatable {
     case .workingTreeHasChanges: return "Working tree has changes."
     case .detachedHEAD: return "Detached HEAD."
     case .couldNotReadCurrentBranch: return "Could not read the current branch."
-    case .baseBranchIsUnavailableFixOriginHEADIn:
-      return "Base branch is unavailable. Fix origin/HEAD in an external Git tool and retry."
-    case .currentBranchIsNotBaseBranch: return "Current branch is not the Base branch."
     case .headIsUnavailable: return "HEAD is unavailable."
-    case .fetchedBaseBranchIsUnavailable: return "Fetched Base branch is unavailable."
+    case .fetchedBaseBranchIsUnavailable: return "The fetched base branch is unavailable."
     case .deletionTargetsOrCheckedOutBranchesChangedNothing:
       return
         "Deletion targets or checked-out branches changed. Nothing has been deleted. Review a new confirmation."
@@ -307,12 +302,9 @@ public indirect enum UserMessage: Sendable, Equatable {
       return "Existing directory has no matching Git worktree registration: \(arg1)"
     case .worktreeIsLocked(let arg1):
       return "Unlock this worktree with Git before deleting it: \(arg1)"
-    case .registeredWorktreeHEADIsUnreadable(let arg1):
-      return "Registered worktree HEAD is unreadable: \(arg1)"
     case .repositoryMembersMustBeRemovedFirst:
       return "Remove the repository's worktrees from its groups first."
     case .groupStillHasMembers: return "Group still has members."
-    case .couldNotVerifyBranchDeletion(let arg1): return "Could not verify branch deletion: \(arg1)"
     case .chooseAtLeastOneRepository: return "Choose at least one repository."
     case .groupMembersMustReferenceDistinctConfiguredRepositories:
       return "Group members must reference distinct configured repositories."
@@ -373,15 +365,16 @@ public indirect enum UserMessage: Sendable, Equatable {
       return "Choose an ordinary Git main worktree or a directory outside another repository."
     case .workspaceRecordSaveAndVerificationFailedResourcesWereKept:
       return
-        "Workspace record save and verification failed. Resources were kept; inspect the workspace record before retrying."
+        "Couldn’t confirm whether the workspace record was saved. Check the record and the files on disk before retrying."
     case .operationCancelledCompletedResourcesWereKept:
-      return "Operation cancelled; completed resources were kept."
+      return "Operation cancelled. Changes already made remain in place."
     case .useHTTPSSSHOrSCPStyleGitURL:
       return "Use an HTTPS, SSH, or SCP-style Git URL without embedded credentials."
     case .notProcessedBecauseOperationStopped: return "Not processed because the operation stopped."
     case .appSBundledCLIIsMissingOrNot: return "The app’s bundled CLI is missing or not executable."
     case .reinstallMonoDeckCliLinkLocalBinMonoDeckCli:
-      return "Reinstall mono-deck to link ~/.local/bin/mono-deck to this app’s bundled CLI."
+      return
+        "Install or reinstall mono-deck to link ~/.local/bin/mono-deck to the CLI bundled with this app."
     case .appSBundledCLICouldNotRun: return "The app’s bundled CLI could not run."
     case .loginShellCouldNotFindMonoDeckCliAdd:
       return
@@ -391,7 +384,7 @@ public indirect enum UserMessage: Sendable, Equatable {
         "mono-deck resolves to a different command. Adjust your PATH order or resolve the conflicting command, then retry.\nCurrent: \(arg1)\nExpected: \(arg2)"
     case .checkLocalBinOwnershipAndPermissionsMonoDeckRequires:
       return
-        "Check ~/.local/bin ownership and permissions. MonoDeck requires user-owned directories without group or world write access."
+        "You must own ~/.local and ~/.local/bin and have write access to both. Neither directory can allow group or world write access."
     case .existingNonMonoDeckLocalBinMonoDeckCliWas:
       return "The existing non-MonoDeck ~/.local/bin/mono-deck was kept. Move it before retrying."
     case .existingNonRegularWorkflowSkillFileWasKept(let arg1):
@@ -533,7 +526,7 @@ public indirect enum UserMessage: Sendable, Equatable {
     case .couldNotCheckWorkspaceFileChanges: return "Could not check workspace file changes."
     case .couldNotAutomaticallyCommitWorkspaceFilesSavedResources(let arg1):
       return
-        "Could not automatically commit workspace files. Saved resources and file changes were kept; the specified files may be staged. Check your Git identity, signing configuration and repository state, then retry. \(arg1.englishDescription)"
+        "Couldn’t commit workspace files automatically. Saved resources and file changes were kept. Some files may be staged. Check your Git identity, signing configuration, and repository state before retrying. \(arg1.englishDescription)"
     case .operationCancelled: return "Operation cancelled."
     case .couldNotCreateOutputPipe: return "Could not create output pipe."
     case .couldNotCreateErrorPipe: return "Could not create error pipe."
@@ -562,19 +555,21 @@ public indirect enum UserMessage: Sendable, Equatable {
     case .workspaceLockTimedOut:
       return
         "Timed out acquiring the workspace lock after 10 retries. Try again after the other MonoDeck operation finishes."
+    case .repositoryCloneRetainedAt(let path):
+      return "The local repository clone was kept at \(path)."
     case .repositoryCloneWillBeMovedToTrash:
       return "The local repository clone will be moved to Trash."
     case .onlyRepositoryRecordEntryWillBeRemoved:
       return "Only the repository entry in the workspace record will be removed."
     case .workingTreeIsClean: return "Working tree is clean."
-    case .changedPathsWillBeMovedTrash(let arg1):
-      return "\(arg1) changed paths will be moved to Trash."
-    case .changedPathsWillBePermanentlyDeleted(let arg1):
-      return "\(arg1) changed paths will be permanently deleted."
+    case .changedPathsWillBeMovedTrash(let count):
+      return "\(count) changed \(count == 1 ? "path" : "paths") will be moved to Trash."
+    case .changedPathsWillBePermanentlyDeleted(let count):
+      return "\(count) changed \(count == 1 ? "path" : "paths") will be permanently deleted."
     case .detachedHEADNoBranchDelete: return "Detached HEAD — no branch to delete."
     case .currentLocalBranchWillBePermanentlyDeletedIncluding(let arg1):
       return
-        "Current local branch '\(arg1)' will be permanently deleted, including unmerged commits."
+        "The current local branch '\(arg1)' will be permanently deleted. Unmerged commits may become unreachable."
     case .missingWorktreeRemovesOnlyRecordEntry:
       return
         "The worktree directory and Git registration are missing; only the workspace record entry will be removed. No branch will be deleted."
@@ -583,7 +578,7 @@ public indirect enum UserMessage: Sendable, Equatable {
     case .worktreeFilesRetainedAt(let path): return "Worktree files were kept at \(path)."
     case .cleanupFailed(let arg1): return "Cleanup failed: \(arg1.englishDescription)"
     case .branchTargetCompletedEffectsAreRetained(let arg1):
-      return "Branch target: \(arg1). Completed effects are retained."
+      return "The target branch was '\(arg1)'. Changes already made remain in place."
     }
   }
 }

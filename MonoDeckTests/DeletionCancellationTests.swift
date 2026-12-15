@@ -16,8 +16,7 @@ import Testing
       kind == "last" ? .group("feature") : .member(groupName: "feature", repositoryID: "repo")
     let repository = current.repositoryID.map { record.repositoryDirectoryURL($0) } ?? fixture.root
     let probe = try installDeletionHook(at: repository, fixture: fixture)
-    let defaults = try #require(UserDefaults(suiteName: fixture.directory.lastPathComponent))
-    defer { defaults.removePersistentDomain(forName: fixture.directory.lastPathComponent) }
+    let defaults = try fixture.makeDefaults()
     defaults.set(record.root, forKey: "workspace")
     let model = AppModel(defaults: defaults, service: fixture.service)
     model.workspace.record = record
@@ -37,7 +36,7 @@ import Testing
     model.management.confirmDelete()
     let operation = try #require(model.operation)
     do {
-      try await waitFor(probe.started)
+      try await eventually { PathSafety.exists(probe.started) }
       #expect(
         model.busy && model.progress?.phase == .deleting && model.progress?.target == current.path)
       #expect(model.progress?.cancellable == false && model.operations.canCancel)
@@ -135,11 +134,7 @@ import Testing
 
   private func prepare(_ fixture: Fixture) async throws -> WorkspaceRecord {
     let other = "https://mono-deck-test.invalid/other.git"
-    _ = try await fixture.service.git.run(
-      [
-        "config", "--global", "--add",
-        "url.\(fixture.directory.appending(path: "repo.git").path).insteadOf", other,
-      ], at: fixture.root)
+    try await fixture.mapRemote(other)
     #expect(
       await fixture.service.addRepository(.init(url: other), at: fixture.root).status == .success)
     try await fixture.prepareGroup("feature", repositoryIDs: ["repo", "other"])
@@ -166,13 +161,5 @@ import Testing
     ).write(to: hook)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
     return (started, release)
-  }
-
-  private func waitFor(_ path: URL) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !PathSafety.exists(path), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(PathSafety.exists(path))
   }
 }

@@ -20,8 +20,7 @@ MOCK_LAUNCH_ATTEMPTED=false
 APP_LAUNCH_LOG=""
 
 main() {
-  local mode="run"
-  local mode_selected=false
+  local mode=""
   local reset_workspace=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -31,28 +30,25 @@ main() {
           exit 2
         fi
         MOCK_SCENARIO="$2"
-        shift 2
-        ;;
-      --verbose)
-        BUILD_VERBOSE=true
         shift
         ;;
-      --reset)
-        reset_workspace=true
-        shift
-        ;;
-      run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|-verify|verify)
-        if $mode_selected; then print_usage; exit 2; fi
-        mode="$1"
-        mode_selected=true
-        shift
-        ;;
+      --verbose) BUILD_VERBOSE=true ;;
+      --reset) reset_workspace=true ;;
       *)
-        print_usage
-        exit 2
+        if [[ -n "$mode" ]]; then print_usage; exit 2; fi
+        case "$1" in
+          run) mode=run ;;
+          --debug|debug) mode=debug ;;
+          --logs|logs) mode=logs ;;
+          --telemetry|telemetry) mode=telemetry ;;
+          --verify|-verify|verify) mode=verify ;;
+          *) print_usage; exit 2 ;;
+        esac
         ;;
     esac
+    shift
   done
+  mode="${mode:-run}"
 
   if $reset_workspace && [[ "$mode" != "run" || -n "$MOCK_SCENARIO" ]]; then
     echo "Use --reset with run without --mock." >&2
@@ -62,7 +58,7 @@ main() {
   trap cleanup_unlaunched_mock EXIT
   trap 'cancel_mock_preparation 130' INT
   trap 'cancel_mock_preparation 143' TERM
-  if [[ -z "$MOCK_SCENARIO" && "$mode" != "--verify" && "$mode" != "-verify" && "$mode" != "verify" ]]; then stop_app; fi
+  if [[ -z "$MOCK_SCENARIO" && "$mode" != "verify" ]]; then stop_app; fi
   local TIMEFORMAT='Build elapsed: %3Rs'
   if [[ -n "$MOCK_SCENARIO" ]]; then TIMEFORMAT='Build and mock preparation elapsed: %3Rs'; fi
   time build_app
@@ -72,18 +68,18 @@ main() {
     run)
       open_app
       ;;
-    --debug|debug)
+    debug)
       MOCK_LAUNCH_ATTEMPTED=true
       if [[ -n "$MOCK_SCENARIO" ]]; then lldb -- "$APP_BINARY" --mock "$MOCK_SCENARIO" --mock-workspace "$MOCK_DIRECTORY/example-workspace"
       else lldb -- "$APP_BINARY"; fi
       ;;
-    --logs|logs)
+    logs)
       stream_app_logs
       ;;
-    --telemetry|telemetry)
+    telemetry)
       stream_app_logs --predicate "subsystem == \"$BUNDLE_ID\""
       ;;
-    --verify|-verify|verify)
+    verify)
       verify_app
       ;;
   esac
@@ -136,9 +132,7 @@ open_app() {
   for variable in MONO_DECK_TEST_DEFAULTS MONO_DECK_TEST_WORKSPACE MONO_DECK_TEST_SUPPORT_DIRECTORY MONO_DECK_TEST_HOME_DIRECTORY MONO_DECK_TEST_LOGIN_SHELL; do
     if [[ -n "${!variable:-}" ]]; then arguments+=(--env "$variable=${!variable}"); fi
   done
-  MOCK_LAUNCH_ATTEMPTED=true
   /usr/bin/open "${arguments[@]}" "$APP_BUNDLE"
-  MOCK_HANDED_OFF=true
 }
 
 stream_app_logs() {

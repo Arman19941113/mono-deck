@@ -3,6 +3,13 @@ import Testing
 
 @testable import MonoDeckCore
 
+extension Git {
+  func configureFSMonitor(_ hook: URL, at repository: URL) async throws {
+    _ = try await run(["config", "core.fsmonitor", hook.path], at: repository)
+    _ = try await run(["config", "core.fsmonitorHookVersion", "2"], at: repository)
+  }
+}
+
 extension WorkspaceService {
   func deleteConfirmed(
     _ request: DeleteRequest, at root: URL, authorization: [DeletionTarget]? = nil,
@@ -277,7 +284,7 @@ struct MonoDeckCoreTests {
         try await fixture.service.git.ensureIgnore(["repositories", "worktrees"], at: fixture.root))
       #expect(try Data(contentsOf: file) == Data(expected.utf8))
       #expect(
-        try await fixture.service.git.ignored(
+        try await fixture.service.git.directoriesMissingIgnoreRules(
           ["repositories", "worktrees"], contents: Data(contentsOf: file)
         ).isEmpty)
       #expect(
@@ -302,7 +309,7 @@ struct MonoDeckCoreTests {
     ]
     let contents = Data("ignored*/\n!ignored-keep/\n-ignored/\n".utf8)
     #expect(
-      try await fixture.service.git.ignored(names, contents: contents) == [
+      try await fixture.service.git.directoriesMissingIgnoreRules(names, contents: contents) == [
         "visible second", "ignored-keep", "visible first", "visible second",
       ])
   }
@@ -315,8 +322,9 @@ struct MonoDeckCoreTests {
     let common = path.appending(path: ".git").path
     let original = try #require(await git.oid("HEAD", at: path))
     _ = try await git.run(["update-ref", "refs/heads/feature/child", original], at: path)
+    let target = OriginBranch(name: "feature")
     let empty = try #require(
-      await git.creationReferences("feature", at: path, commonDirectory: common))
+      await git.creationReferences(target, at: path, commonDirectory: common))
     #expect(empty["refs/heads/feature"] == nil && empty["refs/remotes/origin/HEAD"] == original)
 
     _ = try await git.run(["update-ref", "-d", "refs/heads/feature/child"], at: path)
@@ -324,7 +332,7 @@ struct MonoDeckCoreTests {
     _ = try await git.run(["tag", "-am", "tagged start", "tagged-start", original], at: path)
     let tag = try await git.run(["rev-parse", "refs/tags/tagged-start"], at: path).text
     _ = try await git.run(["update-ref", "refs/remotes/origin/feature", tag], at: path)
-    #expect(try await git.creationReferences("feature", at: path, commonDirectory: common) == nil)
+    #expect(try await git.creationReferences(target, at: path, commonDirectory: common) == nil)
     #expect(try await git.oid("refs/remotes/origin/feature", at: path) == original)
   }
   @Test func missingPathIdentitiesResolveExistingParentAliases() async throws {
@@ -358,20 +366,13 @@ struct Fixture: Sendable {
   let service: WorkspaceService
   let remoteURL = "https://mono-deck-test.invalid/repo.git"
   init(createRemote: Bool = true) async throws {
-    try self.init(
-      directory: TestEnvironment.temporaryDirectory.appending(
-        path: "mono-deck-tests-\(UUID().uuidString)"))
-    do {
-      if createRemote { try await restore(.repositorySeed) }
-    } catch {
-      remove()
-      throw error
-    }
+    try await self.init(template: createRemote ? .repositorySeed : nil)
   }
-  init(template: FixtureTemplate) async throws {
+  init(template: FixtureTemplate?) async throws {
     try self.init(
       directory: TestEnvironment.temporaryDirectory.appending(
         path: "mono-deck-tests-\(UUID().uuidString)"))
+    guard let template else { return }
     do { try await restore(template) } catch {
       remove()
       throw error
@@ -385,11 +386,18 @@ struct Fixture: Sendable {
       throw MonoDeckError(
         "fixture-not-empty", "Workspace preparation requires an empty, unregistered directory.")
     }
-    let template = try await FixtureTemplates.shared.fixture(for: .emptyWorkspace)
-    defer { if !FixtureTemplates.isSessionScoped { template.remove() } }
-    try Task.checkCancellation()
-    try copyWorkspace(from: template)
-    try Task.checkCancellation()
+    try await restore(.emptyWorkspace)
+  }
+  func prepareWorkspaceWithRemoteAlias() async throws -> String {
+    try await prepareWorkspace()
+    let other = "https://mono-deck-test.invalid/other.git"
+    try await mapRemote(other)
+    return other
+  }
+  func mapRemote(_ url: String, to destination: URL? = nil) async throws {
+    let remote = destination ?? directory.appending(path: "repo.git")
+    _ = try await service.git.run(
+      ["config", "--global", "--add", "url.\(remote.path).insteadOf", url], at: root)
   }
   private init(directory: URL) throws {
     self.directory = directory
@@ -434,6 +442,11 @@ struct Fixture: Sendable {
     return try await runner.run(executable.path, arguments, at: directory)
   }
 
+  func makeDefaults(sourceLocation: SourceLocation = #_sourceLocation) throws -> UserDefaults {
+    try #require(
+      UserDefaults(suiteName: directory.lastPathComponent), sourceLocation: sourceLocation)
+  }
+
   func makeCLIInstaller(resolved: Bool = true) throws -> InstallationService {
     let shell = directory.appending(path: "login-shell")
     try Data("#!/bin/sh\nexec /bin/sh -c \"$2\"\n".utf8).write(to: shell)
@@ -456,6 +469,63 @@ struct Fixture: Sendable {
     return InstallationService(
       support: service.store.support, executable: executable,
       runner: .init(environment: environment), home: directory, shell: shell.path)
+  }
+
+  func makeBlockedCLIInstaller(resolved: Bool) throws -> (InstallationService, URL) {
+    let baseInstaller = try makeCLIInstaller(resolved: resolved)
+    let probe = directory.appending(path: "cli-probe")
+    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
+    let shell = directory.appending(path: "login-shell")
+    try Data(
+      """
+      #!/bin/sh
+      : > "$MONO_DECK_CLI_PROBE/started"
+      trap 'exit 143' TERM INT
+      while [ ! -e "$MONO_DECK_CLI_PROBE/release" ]; do sleep 0.02; done
+      exec /bin/sh -c "$2"
+      """.utf8
+    ).write(to: shell)
+    var environment = baseInstaller.runner.environment
+    environment["MONO_DECK_CLI_PROBE"] = probe.path
+    let installer = InstallationService(
+      support: baseInstaller.support, executable: baseInstaller.executable,
+      runner: .init(environment: environment), home: directory, shell: shell.path)
+    return (installer, probe)
+  }
+
+  func makeBlockedFSMonitor(at repository: URL) async throws -> (git: Git, probe: URL) {
+    let probe = directory.appending(path: "fsmonitor-probe")
+    try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: false)
+    let monitor = probe.appending(path: "fsmonitor")
+    try Data(
+      """
+      #!/bin/sh
+      : > "$MONO_DECK_FSMONITOR_PROBE/started"
+      trap 'exit 143' TERM INT
+      while [ ! -e "$MONO_DECK_FSMONITOR_PROBE/release" ]; do sleep 0.02; done
+      printf 'test-token\\000/\\000'
+      """.utf8
+    ).write(to: monitor)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
+    try await service.git.configureFSMonitor(monitor, at: repository)
+    var runner = service.git.runner
+    runner.environment["MONO_DECK_FSMONITOR_PROBE"] = probe.path
+    return (Git(runner: runner), probe)
+  }
+
+  @discardableResult
+  func prepareRepositoryCopies(_ repositories: [Repository]) async throws -> WorkspaceRecord {
+    var record = try service.store.load(root)
+    let source = record.repositoryDirectoryURL("repo")
+    for repository in repositories {
+      let destination = record.repositoryDirectoryURL(repository.id)
+      try FileManager.default.copyItem(at: source, to: destination)
+      _ = try await service.git.run(
+        ["config", "remote.origin.url", repository.url], at: destination)
+      record.repositories.append(repository)
+    }
+    try service.store.save(record)
+    return record
   }
 
   func prepareGroup(_ name: String, branchName: String? = nil, repositoryIDs: [String]) async throws

@@ -41,6 +41,38 @@ public struct WorkspaceRecord: Codable, Equatable, Sendable {
   public var groups: [String: WorktreeGroup] = [:]
   public init(root: String) { self.root = root }
   public var rootURL: URL { URL(fileURLWithPath: root, isDirectory: true) }
+
+  public var registeredResources: [Resource] {
+    var resources = repositories.map { Resource.repository($0.id) }
+    for (groupName, group) in groupsSortedByName {
+      resources.append(.group(groupName))
+      for repositoryID in group.repositoryIDs {
+        resources.append(.member(groupName: groupName, repositoryID: repositoryID))
+      }
+    }
+    return resources
+  }
+
+  public func contains(_ resource: Resource) -> Bool {
+    switch resource {
+    case .repository(let repositoryID): repositories.contains { $0.id == repositoryID }
+    case .group(let groupName): groups[groupName] != nil
+    case .member(let groupName, let repositoryID):
+      groups[groupName]?.repositoryIDs.contains(repositoryID) == true
+    case .workspace, .cli: false
+    }
+  }
+
+  var groupsSortedByName: [(key: String, value: WorktreeGroup)] {
+    groups.sorted { $0.key < $1.key }
+  }
+
+  func groupNames(containing repositoryID: String) -> [String] {
+    groups.compactMap { groupName, group in
+      group.repositoryIDs.contains(repositoryID) ? groupName : nil
+    }
+  }
+
   public func repositoryDirectoryURL(_ repositoryID: String) -> URL {
     rootURL.appending(path: "repositories/\(repositoryID)")
   }
@@ -49,5 +81,11 @@ public struct WorkspaceRecord: Codable, Equatable, Sendable {
   }
   public func memberURL(_ groupName: String, _ repositoryID: String) -> URL {
     groupURL(groupName).appending(path: repositoryID)
+  }
+
+  func checkedMainWorktreeURL(for resource: Resource) throws -> URL {
+    guard let repositoryID = resource.repositoryID else { return rootURL }
+    return try PathSafety.child(
+      Resource.repository(repositoryID).path, of: rootURL, allowMissing: false)
   }
 }

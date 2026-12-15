@@ -96,14 +96,8 @@ struct WorkspaceRecoveryTests {
   @Test func recoveryPreservesGitStateAndRunsWorkspaceMaintenance() async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
-    var initial = try f.service.store.load(f.root)
     let other = Repository(url: "https://mono-deck-test.invalid/other.git")
-    try FileManager.default.copyItem(
-      at: initial.repositoryDirectoryURL("repo"), to: initial.repositoryDirectoryURL(other.id))
-    _ = try await f.service.git.run(
-      ["config", "remote.origin.url", other.url], at: initial.repositoryDirectoryURL(other.id))
-    initial.repositories.append(other)
-    try f.service.store.save(initial)
+    try await f.prepareRepositoryCopies([other])
     _ = try await f.service.git.ensureIgnore([other.id], at: f.root)
     try await f.commitWorkspace()
     try await f.prepareGroup("feature", repositoryIDs: ["repo", "other"])

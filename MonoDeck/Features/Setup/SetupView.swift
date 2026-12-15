@@ -36,7 +36,7 @@ struct SetupView: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             if setup.cliReady && setup.cliActivity == nil {
               InlineStatusLabel(
-                title: model.text.string(.uiInstalled),
+                title: model.text.message(.installed),
                 symbol: "checkmark.circle", iconColor: .green,
                 font: DialogTypography.body)
             } else {
@@ -75,7 +75,7 @@ struct SetupView: View {
                 message: model.text.message(setup.cliUserMessage ?? .diagnostic(setup.cliMessage)),
                 details: setup.cliMessage, text: model.text)
             }
-            if setup.skillConflict {
+            if setup.workflowSkillUnavailable {
               InlineStatusLabel(
                 title: model.text.string(.uiWorkflowSkillUnavailable),
                 symbol: "exclamationmark.circle", iconColor: .orange)
@@ -132,7 +132,7 @@ struct SetupView: View {
   }
 
   private var showsStatus: Bool {
-    showsCLIMessage || setup.skillConflict || setup.error != nil
+    showsCLIMessage || setup.workflowSkillUnavailable || setup.error != nil
   }
 
   private var showsCLIMessage: Bool {
@@ -188,7 +188,7 @@ struct SetupView: View {
   }
 
   private var continueTitle: String {
-    setup.skillConflict
+    setup.workflowSkillUnavailable
       ? model.text.string(.uiContinueWithoutSkill) : model.text.string(.uiContinue)
   }
 

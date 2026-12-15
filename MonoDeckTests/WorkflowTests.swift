@@ -9,21 +9,13 @@ struct WorkflowTests {
   @Test func deletionPreviewKeepsSixChecksRunningAndPreservesOrderAndRisks() async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
-    var record = try f.service.store.load(f.root)
     let others = (1...6).map { Repository(url: "https://mono-deck-test.invalid/other\($0).git") }
-    for other in others {
-      try FileManager.default.copyItem(
-        at: record.repositoryDirectoryURL("repo"), to: record.repositoryDirectoryURL(other.id))
-      _ = try await f.service.git.run(
-        ["config", "remote.origin.url", other.url], at: record.repositoryDirectoryURL(other.id))
-      record.repositories.append(other)
-    }
-    try f.service.store.save(record)
+    try await f.prepareRepositoryCopies(others)
     _ = try await f.service.git.ensureIgnore(others.map(\.id), at: f.root)
     try await f.commitWorkspace()
     let members = ["repo"] + others.map(\.id)
     try await f.prepareGroup("feature", repositoryIDs: members)
-    record = try f.service.store.load(f.root)
+    let record = try f.service.store.load(f.root)
     let member = record.memberURL("feature", "repo")
     try Data("/ignored/\n/ignored.txt\n".utf8).write(
       to: record.repositoryDirectoryURL("repo").appending(path: ".git/info/exclude"))
@@ -49,11 +41,7 @@ struct WorkflowTests {
     ).write(to: monitor)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
     for repo in members {
-      for arguments in [
-        ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-      ] {
-        _ = try await f.service.git.run(arguments, at: record.repositoryDirectoryURL(repo))
-      }
+      try await f.service.git.configureFSMonitor(monitor, at: record.repositoryDirectoryURL(repo))
     }
     var runner = f.service.git.runner
     runner.environment["MONO_DECK_DELETE_PROBE"] = probe.path
@@ -84,7 +72,7 @@ struct WorkflowTests {
       #expect(targets.allSatisfy { $0.branch == "feature" && $0.exists && $0.gitRegistered })
       #expect(targets[0].risks.contains("Working tree is clean."))
       #expect(!targets[0].risks.contains("Ignored files will be permanently deleted."))
-      #expect(targets[1].risks.contains("1 changed paths will be permanently deleted."))
+      #expect(targets[1].risks.contains("1 changed path will be permanently deleted."))
       #expect(!targets.last!.risks.contains { $0.contains("commits are not reachable") })
     } catch {
       try? Data().write(to: probe.appending(path: "release"))
@@ -185,6 +173,11 @@ struct WorkflowTests {
     #expect(PathSafety.exists(record.groupURL("feature")))
     #expect(!PathSafety.exists(record.memberURL("feature", "repo")))
     #expect(
+      result.items.last?.effects == [
+        Effect("create-worktree", record.memberURL("feature", "repo").path, state: "reverted"),
+        Effect("create-branch", "feature", state: "reverted"),
+      ])
+    #expect(
       try await f.service.git.oid("refs/heads/feature", at: record.repositoryDirectoryURL("repo"))
         == nil)
   }
@@ -202,9 +195,16 @@ struct WorkflowTests {
     let result = await WorkspaceService(store: failing, git: f.service.git).createGroup(
       "feature", repositoryIDs: ["repo"], at: f.root)
     #expect(result.items.first?.reasonCode == "save-outcome-unknown")
+    let group = f.root.appending(path: "worktrees/feature")
+    #expect(result.items.first?.message?.contains(group.path) == true)
+    #expect(
+      result.items.first?.effects == [
+        Effect("create-worktree", group.path, state: "unknown"),
+        Effect("create-branch", "feature", state: "unknown"),
+      ])
     #expect(result.items.last?.resource == .member(groupName: "feature", repositoryID: "repo"))
     #expect(result.items.last?.reasonCode == "not-processed")
-    #expect(PathSafety.exists(f.root.appending(path: "worktrees/feature")))
+    #expect(PathSafety.exists(group))
   }
   @Test func yamlRoundTripFromClonedWorkspaceUsesPublishedTaskBranches() async throws {
     let f = try await Fixture(template: .singleRepository)
@@ -366,8 +366,7 @@ struct WorkflowTests {
     try f.service.store.save(before)
     let other = "https://mono-deck-test.invalid/other.git"
     let remote = f.directory.appending(path: "repo.git")
-    _ = try await f.service.git.run(
-      ["config", "--global", "--add", "url.\(remote.path).insteadOf", other], at: f.root)
+    try await f.mapRemote(other, to: remote)
     let yaml = """
       version: 2
       repositories:
@@ -429,11 +428,7 @@ struct WorkflowTests {
     let conflict = "https://mono-deck-test.invalid/different/Repo.git"
     let other = "https://mono-deck-test.invalid/other.git"
     for url in [conflict, other] {
-      _ = try await f.service.git.run(
-        [
-          "config", "--global", "--add",
-          "url.\(f.directory.appending(path: "repo.git").path).insteadOf", url,
-        ], at: f.root)
+      try await f.mapRemote(url)
     }
     let yaml = """
       version: 2
@@ -603,6 +598,7 @@ struct WorkflowTests {
     let interrupted = await service.importWorkspaceYAML(yaml, at: f.root)
     let rootItem = try #require(interrupted.items.first { $0.resource == .group("feature") })
     #expect(rootItem.reasonCode == "save-outcome-unknown")
+    #expect(rootItem.message?.contains(group.path) == true)
     #expect(
       rootItem.effects.contains { $0.action == "save-workspace-record" && $0.state == "unknown" })
     let memberItem = try #require(
@@ -647,9 +643,7 @@ struct WorkflowTests {
     defer { f.remove() }
     let git = f.service.git
     let other = "https://mono-deck-test.invalid/other.git"
-    let remote = f.directory.appending(path: "repo.git")
-    _ = try await git.run(
-      ["config", "--global", "--add", "url.\(remote.path).insteadOf", other], at: f.root)
+    try await f.mapRemote(other)
     try #require(await f.service.addRepository(.init(url: other), at: f.root).status == .success)
     let record = try f.service.store.load(f.root)
     try await f.prepareEmptyGroup("feature", branchName: "feature/task")
@@ -697,9 +691,16 @@ struct WorkflowTests {
     var record = try f.service.store.load(f.root)
     record.repositories[0].displayNameOverride = "Custom"
     try f.service.store.save(record)
+    let skipped = Mutex<[Int]>([])
     let result = await f.service.importRepositories(
       try WorkspaceService.repositoryURLs(in: "values: [\(f.remoteURL), \(f.remoteURL)]"),
-      at: f.root)
+      at: f.root
+    ) { value in
+      if value.phase == .importingRepositories, let counts = value.counts {
+        skipped.withLock { $0.append(counts.skipped) }
+      }
+    }
+    #expect(skipped.withLock { $0 } == [1, 2])
     #expect(result.status == .skipped)
     #expect(try await f.service.load(f.root).repositories.first?.displayNameOverride == "Custom")
     #expect(result.items.map(\.reasonCode) == ["already-exists", "duplicate-url"])
@@ -927,11 +928,7 @@ struct WorkflowTests {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: monitor.path)
     let target =
       command == "group" ? record.groupURL("feature") : record.repositoryDirectoryURL("repo")
-    for arguments in [
-      ["config", "core.fsmonitor", monitor.path], ["config", "core.fsmonitorHookVersion", "2"],
-    ] {
-      _ = try await f.service.git.run(arguments, at: target)
-    }
+    try await f.service.git.configureFSMonitor(monitor, at: target)
     let executable = try #require(Bundle.main.url(forResource: "mono-deck", withExtension: nil))
     var runner = f.service.git.runner
     runner.environment["MONO_DECK_TEST_SUPPORT_DIRECTORY"] = f.service.store.support.path
@@ -940,18 +937,17 @@ struct WorkflowTests {
       export MONO_DECK_INSPECTION_CLI_PID=$$
       exec "$@"
       """
-    let operation = command == "workspace" ? "tree" : "list"
     let output = try await runner.run(
       "/bin/bash",
       [
         "-c", launch, "mono-deck-inspection-cancellation", executable.path,
-        command, operation, "--json", "--workspace", f.root.path,
+        command, "list", "--json", "--workspace", f.root.path,
       ])
     #expect(PathSafety.exists(probe))
     let result = try JSONDecoder().decode(OperationResult.self, from: output.stdout)
     #expect(output.status == 130 && result.exitCode == 130)
     #expect(
-      result.command == "\(command).\(operation)" && result.status == .cancelled
+      result.command == "\(command).list" && result.status == .cancelled
         && result.reasonCode == "cancelled")
     #expect(result.items.contains { $0.status == .cancelled })
   }
@@ -1057,12 +1053,11 @@ struct WorkflowTests {
     let operation = command == "workspace" ? "tree" : "list"
     let output = try await f.runCLI([command, operation, "--json", "--workspace", f.root.path])
     #expect(output.status == 0)
+    let result = try JSONDecoder().decode(OperationResult.self, from: output.stdout)
     if command == "workspace" {
-      let result = try JSONDecoder().decode(OperationResult.self, from: output.stdout)
       let tree = try #require(result.data?.tree)
       #expect(tree.path == PathSafety.canonical(f.root).path)
     } else {
-      let result = try JSONDecoder().decode(OperationResult.self, from: output.stdout)
       #expect(result.status == .success && result.command == "\(command).list")
     }
   }

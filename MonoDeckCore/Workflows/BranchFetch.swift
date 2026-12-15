@@ -1,61 +1,30 @@
 import Foundation
 
 extension WorkspaceService {
-  func isUpdateAncestor(
-    _ ancestor: String, of descendant: String, at path: URL, cancellable: Bool = true
-  ) async throws -> Bool {
-    let result = try await git.run(
-      ["merge-base", "--is-ancestor", ancestor, descendant], at: path, allowFailure: true,
-      cancellable: cancellable)
-    switch result.status {
-    case 0: return true
-    case 1: return false
-    default:
-      throw MonoDeckError(
-        "git-failed",
-        .gitFailed(
-          "merge-base", Int(result.status),
-          .diagnostic(Git.sanitize(String(decoding: result.stderr, as: UTF8.self)))))
-    }
-  }
-
-  func updateOperationInProgress(in gitDirectory: URL) -> Bool {
-    rebaseInProgress(gitDirectory)
-      || ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"].contains {
-        PathSafety.exists(gitDirectory.appending(path: $0))
-      }
-  }
-
-  func rebaseInProgress(_ gitDirectory: URL) -> Bool {
-    ["rebase-merge", "rebase-apply"].contains {
-      PathSafety.exists(gitDirectory.appending(path: $0))
-    }
-  }
-
   func fetchDefaultBranch(at path: URL, origin: String) async throws -> FetchedBranch {
     let repository = try FetchRepository(path: path, origin: origin)
     try await repository.validate(using: self)
     let previous = try await remoteHEAD(at: path)
     let headRef = "refs/remotes/origin/HEAD"
     let directOID = previous == nil ? try await git.oid(headRef, at: path) : nil
-    let branch = try await remoteDefault("origin", at: path)
-    let target = OriginBranch(branch: branch)
+    let target = try await remoteDefault("origin", at: path)
+    let trackingRef = target.trackingRef
     var fetched = try await fetch(target, in: repository)
     do {
       try await repository.validate(using: self)
       guard try await remoteHEAD(at: path) == previous else {
         throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
       }
-      if previous != target.ref {
+      if previous != trackingRef {
         let update: String
         if let previous {
-          update = "symref-update \(headRef) \(target.ref) ref \(previous)"
+          update = "symref-update \(headRef) \(trackingRef) ref \(previous)"
         } else if let directOID {
-          update = "symref-update \(headRef) \(target.ref) oid \(directOID)"
+          update = "symref-update \(headRef) \(trackingRef) oid \(directOID)"
         } else {
-          update = "symref-create \(headRef) \(target.ref)"
+          update = "symref-create \(headRef) \(trackingRef)"
         }
-        let transaction = "verify \(target.ref) \(fetched.oid)\n\(update)\n"
+        let transaction = "verify \(trackingRef) \(fetched.oid)\n\(update)\n"
         try checkCancellation()
         let output = try await git.run(
           ["update-ref", "--no-deref", "--stdin"], at: path, allowFailure: true,
@@ -78,13 +47,7 @@ extension WorkspaceService {
     let value = try await git.run(
       ["remote", "get-url", "--", "origin"], at: path, allowFailure: true)
     if value.status == 2 { return nil }
-    guard value.status == 0 else {
-      throw MonoDeckError(
-        "git-failed",
-        .gitFailed(
-          "remote get-url", Int(value.status),
-          .diagnostic(Git.sanitize(String(decoding: value.stderr, as: UTF8.self)))))
-    }
+    guard value.status == 0 else { throw Git.failure("remote get-url", value) }
     let url = value.text
     // A relative local transport URL resolves against the worktree that runs fetch.
     if !url.hasPrefix("/"), !url.prefix(while: { $0 != "/" }).contains(":") {
@@ -101,9 +64,9 @@ extension WorkspaceService {
     try await checkRemoteBoundary("origin", at: path)
     // Only a successful query can establish that the remote branch is absent.
     let listing = try await git.run(
-      ["ls-remote", "--refs", "--", "origin", target.source], at: path)
+      ["ls-remote", "--refs", "--", "origin", target.ref], at: path)
     guard
-      listing.text.split(separator: "\n").contains(where: { $0.hasSuffix("\t" + target.source) })
+      listing.text.split(separator: "\n").contains(where: { $0.hasSuffix("\t" + target.ref) })
     else {
       try await repository.validate(using: self)
       return nil
@@ -111,47 +74,76 @@ extension WorkspaceService {
     return try await fetch(target, in: repository)
   }
 
+  func remoteDefault(_ url: String, at root: URL) async throws -> OriginBranch {
+    try await checkRemoteBoundary(url, at: root)
+    let output = try await git.run(["ls-remote", "--symref", "--", url, "HEAD"], at: root)
+    let prefix = "ref: refs/heads/"
+    let suffix = "\tHEAD"
+    guard
+      let line = output.text.split(separator: "\n").first(where: {
+        $0.hasPrefix(prefix) && $0.hasSuffix(suffix)
+      })
+    else { throw MonoDeckError("remote-head-unavailable", .remoteHasNoValidDefaultBranch) }
+    let branch = OriginBranch(name: String(line.dropFirst(prefix.count).dropLast(suffix.count)))
+    guard
+      try await git.run(["check-ref-format", branch.ref], at: root, allowFailure: true).status == 0
+    else { throw MonoDeckError("remote-head-unavailable", .remoteDefaultBranchIsInvalid) }
+    return branch
+  }
+
+  private func checkRemoteBoundary(_ url: String, at root: URL) async throws {
+    guard let boundary = store.directoryBoundary else { return }
+    let resolved = try await git.run(["ls-remote", "--get-url", "--", url], at: root).text
+    guard let remote = URL(string: resolved), remote.isFileURL else {
+      throw MonoDeckError(
+        "unsafe-path", .repositoryRemoteMustResolveLocalPathInsideTemporary(boundary.path))
+    }
+    try PathSafety.confined(remote, to: boundary)
+  }
+
   private func fetch(_ target: OriginBranch, in repository: FetchRepository) async throws
     -> FetchedBranch
   {
     let path = repository.path
+    let trackingRef = target.trackingRef
     try await repository.validate(using: self)
     try await checkRemoteBoundary("origin", at: path)
     // Fetch only into a direct remote-tracking ref, never through a symbolic alias or into a local branch.
-    guard target.ref != "refs/remotes/origin/HEAD",
-      try await git.run(["check-ref-format", target.ref], at: path, allowFailure: true).status == 0,
-      try await git.run(["symbolic-ref", "--quiet", target.ref], at: path, allowFailure: true)
+    guard trackingRef != "refs/remotes/origin/HEAD",
+      try await git.run(["check-ref-format", trackingRef], at: path, allowFailure: true)
+        .status == 0,
+      try await git.run(["symbolic-ref", "--quiet", trackingRef], at: path, allowFailure: true)
         .status != 0
     else { throw MonoDeckError("invalid-remote-ref", .remoteDefaultBranchIsInvalid) }
-    let before = try await git.oid(target.ref, at: path)
+    let before = try await git.oid(trackingRef, at: path)
     do {
       let output = try await git.run(
         [
           "-c", "remote.origin.followRemoteHEAD=never", "fetch",
           "--porcelain", "--verbose", "--no-recurse-submodules", "--no-tags", "--no-prune",
           "--no-write-fetch-head", "--refmap=", "--", "origin",
-          "+\(target.source):\(target.ref)",
+          "+\(target.ref):\(trackingRef)",
         ], at: path)
-      try repository.validateIdentity()
+      try repository.context.validateIdentity()
       // A concurrent fetch may move this shared ref before we read it. Pin our own fetch result.
       guard
         let update = output.text.split(separator: "\n")
-          .map({ $0.split(separator: " ") }).first(where: { $0.last == Substring(target.ref) }),
+          .map({ $0.split(separator: " ") }).first(where: { $0.last == Substring(trackingRef) }),
         update.count >= 3
       else {
         throw MonoDeckError("base-unavailable", .fetchedBaseBranchIsUnavailable)
       }
       let oid = String(update[update.count - 2])
-      guard try await git.oid(target.ref, at: path) == oid else {
+      guard try await git.oid(trackingRef, at: path) == oid else {
         throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
       }
       try await repository.validate(using: self)
-      return FetchedBranch(ref: target.ref, name: target.name, oid: oid, changed: before != oid)
+      return FetchedBranch(branch: target, oid: oid, changed: before != oid)
     } catch {
       let state: String?
-      if (try? repository.validateIdentity()) == nil {
+      if (try? repository.context.validateIdentity()) == nil {
         state = "unknown"
-      } else if let actual = try? await git.oid(target.ref, at: path, cancellable: false) {
+      } else if let actual = try? await git.oid(trackingRef, at: path, cancellable: false) {
         state = actual == before ? nil : "applied"
       } else {
         state = before == nil ? nil : "unknown"
@@ -168,29 +160,27 @@ extension WorkspaceService {
       allowFailure: true)
     return value.status == 0 ? value.text : nil
   }
-
-}
-
-struct OriginBranch: Hashable, Sendable {
-  let branch: String
-  var source: String { "refs/heads/" + branch }
-  var name: String { "origin/" + branch }
-  var ref: String { "refs/remotes/" + name }
 }
 
 struct FetchedBranch: Sendable {
-  let ref: String
-  let name: String
+  let branch: OriginBranch
   let oid: String
   let changed: Bool
   var previousDefault: String?
   var defaultChanged = false
 
+  var fastForwardArguments: [String] {
+    [
+      "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-squash", "--no-autostash",
+      "--no-overwrite-ignore", oid,
+    ]
+  }
+
   func recordEffects(in item: inout ItemResult, at path: URL) {
     item.effects.append(contentsOf: effects(at: path))
     if defaultChanged {
       item.data = item.data ?? [:]
-      item.data?["base"] = name
+      item.data?["base"] = branch.trackingName
       item.data?["previous-base"] = previousDefault
     }
   }
@@ -198,7 +188,7 @@ struct FetchedBranch: Sendable {
   fileprivate func effects(at path: URL) -> [Effect] {
     var result: [Effect] = []
     if changed { result.append(.init("update-refs", path.path)) }
-    if defaultChanged { result.append(.init("update-default-branch", name)) }
+    if defaultChanged { result.append(.init("update-default-branch", branch.trackingName)) }
     return result
   }
 }
@@ -209,29 +199,19 @@ struct RemoteFetchFailure: Error {
 }
 
 private struct FetchRepository {
-  let path: URL
+  let context: RepositoryUpdateContext
   let origin: String
-  let directory: RepositoryDirectory
-  let gitDirectory: RepositoryDirectory
+  var path: URL { context.directory.url }
 
   init(path: URL, origin: String) throws {
-    self.path = path
+    context = try RepositoryUpdateContext(path: path)
     self.origin = origin
-    directory = try RepositoryDirectory(path)
-    gitDirectory = try RepositoryDirectory(path.appending(path: ".git"))
   }
 
   func validate(using service: WorkspaceService) async throws {
-    try validateIdentity()
+    try context.validateIdentity()
     guard try await service.resolvedOriginURL(at: path) == origin else {
       throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
     }
-  }
-
-  func validateIdentity() throws {
-    do {
-      try directory.validate()
-      try gitDirectory.validate()
-    } catch { throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate) }
   }
 }

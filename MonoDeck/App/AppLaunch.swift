@@ -24,7 +24,7 @@ extension AppModel {
     }
     #if DEBUG
       guard arguments.filter({ $0 == "--mock" }).count == 1, index + 1 < arguments.count,
-        let scenario = MockWorkspace.Scenario(rawValue: arguments[index + 1]),
+        arguments[index + 1] == "linked-worktree-selected",
         arguments.filter({ $0 == "--mock-workspace" }).count == 1,
         let workspaceIndex = arguments.firstIndex(of: "--mock-workspace"),
         workspaceIndex + 1 < arguments.count,
@@ -32,9 +32,8 @@ extension AppModel {
       else {
         throw MonoDeckError("invalid-input", .useBuildScriptPrepareMockLinkedWorktreeSelected)
       }
-      return try MockWorkspace(
-        scenario: scenario, workspace: URL(fileURLWithPath: arguments[workspaceIndex + 1])
-      ).makeModel()
+      let workspace = URL(fileURLWithPath: arguments[workspaceIndex + 1])
+      return try MockWorkspace(workspace: workspace).makeModel()
     #else
       throw MonoDeckError("debug-only", .mockScenariosAreOnlyAvailableInDebugBuilds)
     #endif
