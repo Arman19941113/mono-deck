@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.3.0] - 2026-12-16
+
+### Added
+
+- A green pulse in the sidebar marks a running foreground terminal task. Click it to open the terminal or expand the group.
+- Press **⌘⌥←** or **⌘⌥→** to cycle through visible items in the current sidebar section.
+
+### Changed
+
+- When you quit or restart, MonoDeck now asks for confirmation only for foreground terminal tasks. Background jobs may also stop without warning.
+- Deletion previews distinguish removing workspace entries from deleting files and branches. Operation results show which changes remain after a failure or cancellation.
+
+### Fixed
+
+- Clearing foreground terminal output now moves the cursor to the top when it rests on a trailing blank line.
+
 ## [1.2.0] - 2026-12-13
 
 ### Added
