@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.1] - 2026-12-18
+
+### Changed
+
+- Branch update results now show counts by status and explain why updates were skipped. Click a skipped result for a suggested next step. Expand **Details** to see branch names, paths, and Git output.
+
 ## [1.3.0] - 2026-12-16
 
 ### Added
