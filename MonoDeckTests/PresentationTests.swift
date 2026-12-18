@@ -102,6 +102,66 @@ import Testing
   }
 
   @Test(arguments: [AppLocale.english, .simplifiedChinese])
+  func updateSummaryCountsVisibleResultsAndSeparatesUnprocessedItems(_ locale: AppLocale) {
+    let text = InterfaceText(locale: locale)
+    var unchanged = ItemResult(.repository("current"))
+    unchanged.data = ["disposition": "up-to-date"]
+    let skipped = ItemResult(
+      .repository("dirty"), status: .skipped,
+      error: MonoDeckError("working-tree-dirty", .workingTreeHasChanges))
+    var result = OperationResult(
+      command: "repo.update", workspace: nil, status: .partialSuccess, items: [unchanged, skipped])
+    #expect(text.resultTitle(result) == text.string(.uiUpdateRepositories))
+    #expect(text.resultSummaryText(result) == (locale == .english ? "1 skipped" : "已跳过 1"))
+    let pending = ItemResult.notProcessed(.repository("pending"))
+    result.items += [ItemResult(.repository("updated")), pending]
+    result.summarize(cancelled: true)
+    #expect(
+      text.resultSummaryText(result)
+        == (locale == .english
+          ? "Cancelled · 1 completed · 1 skipped · 1 not processed"
+          : "已取消 · 已完成 1 · 已跳过 1 · 未处理 1"))
+    #expect(text.updateStatus(pending) == text.string(.uiNotProcessed))
+
+    let interrupted = OperationResult(
+      command: "repo.update", workspace: nil, status: .cancelled,
+      items: [ItemResult(.repository("active"), status: .cancelled), pending])
+    #expect(
+      text.resultSummaryText(interrupted)
+        == (locale == .english ? "1 cancelled · 1 not processed" : "已取消 1 · 未处理 1"))
+  }
+
+  @Test(arguments: [AppLocale.english, .simplifiedChinese])
+  func updateSkipGuidanceOnlyAppliesToRecognizedSkippedItems(_ locale: AppLocale) throws {
+    let text = InterfaceText(locale: locale)
+    let item = ItemResult(
+      .member(groupName: "task", repositoryID: "repo"), status: .skipped,
+      error: MonoDeckError("rebase-merges", .worktreeRebaseContainsMerges))
+    #expect(
+      text.updateStatus(item)
+        == (locale == .english ? "Skipped · Merge commits" : "已跳过 · 包含合并提交"))
+    #expect(text.resultStatus(item) == text.string(.uiSkipped2))
+    let skip = try #require(text.updateSkip(item))
+    #expect(text.string(skip.detail) == text.string(.uiUpdateSkipMergesDetail))
+    #expect(text.string(skip.advice) == text.string(.uiUpdateSkipMergesAdvice))
+
+    let protectedPaths = ItemResult(
+      .group("task"), status: .skipped,
+      error: MonoDeckError("path-conflict", .worktreeRebaseProtectedPaths))
+    let reservedPath = ItemResult(
+      .group("task"), status: .failed,
+      error: MonoDeckError("path-conflict", .groupCommitTracksReservedResourcePath))
+    #expect(text.updateSkip(protectedPaths) != nil)
+    #expect(text.updateSkip(reservedPath) == nil)
+    #expect(text.updateStatus(reservedPath) == text.string(.uiFailed2))
+
+    let unknown = ItemResult(
+      item.resource, status: .skipped, error: MonoDeckError("unknown", "Unknown"))
+    #expect(text.updateSkip(unknown) == nil)
+    #expect(text.updateStatus(unknown) == text.string(.uiSkipped2))
+  }
+
+  @Test(arguments: [AppLocale.english, .simplifiedChinese])
   func updatesReportNewDefaultBranchesAndConflictedRebases(_ locale: AppLocale) {
     let text = InterfaceText(locale: locale)
     var current = ItemResult(.repository("repo"))

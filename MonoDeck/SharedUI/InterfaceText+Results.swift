@@ -3,6 +3,9 @@ import MonoDeckCore
 
 extension InterfaceText {
   func resultTitle(_ result: OperationResult, isWorkspaceMaintenance: Bool = false) -> String {
+    if let command = result.branchUpdateCommand, !result.items.isEmpty {
+      return string(command.title)
+    }
     if isWorkspaceMaintenance, result.command == "workspace.open" {
       if result.status == .failed { return string(.resultWorkspaceMaintenanceFailed) }
       if result.status == .cancelled { return string(.resultWorkspaceMaintenanceCancelled) }
@@ -33,7 +36,8 @@ extension InterfaceText {
   func resultSummaryText(_ result: OperationResult) -> String? {
     // The import summary includes completed repositories even when the list only shows issues.
     let items = result.command == "repo.import" ? result.items : resultDisplayItems(result)
-    guard items.count > 1 else { return nil }
+    let isUpdate = result.branchUpdateCommand != nil
+    guard isUpdate ? !items.isEmpty : items.count > 1 else { return nil }
     var counts: [String: Int] = [:]
     for item in items {
       let status: String
@@ -46,12 +50,18 @@ extension InterfaceText {
       }
       counts[status, default: 0] += 1
     }
-    return ["warning", "success", "skipped", "failed", "cancelled", "not-processed"].compactMap {
-      status in
+    let order = ["warning", "success", "skipped", "failed", "cancelled", "not-processed"]
+    var summary = order.compactMap { status -> String? in
       guard let count = counts[status], count > 0 else { return nil }
       let label = status == "warning" ? string(.uiWarnings) : statusText(status)
+      if isUpdate, locale == .english { return number(count) + " " + label.lowercased() }
       return label + " " + number(count)
-    }.joined(separator: " · ")
+    }
+    // Cancellation between items can leave only completed and unprocessed rows.
+    if isUpdate, result.status == .cancelled, counts["cancelled"] == nil {
+      summary.insert(string(.uiCancelled), at: 0)
+    }
+    return summary.joined(separator: " · ")
   }
 
   func resultDiagnostics(_ result: OperationResult) -> String {
@@ -96,6 +106,22 @@ extension InterfaceText {
     return statusText(item.status.rawValue) + " · " + statusText(disposition)
   }
 
+  func updateStatus(_ item: ItemResult) -> String {
+    guard let skip = updateSkip(item) else { return resultStatus(item) }
+    return statusText(item.status.rawValue) + " · " + string(skip.reason)
+  }
+
+  func updateSkip(_ item: ItemResult) -> UpdateSkip? {
+    guard item.status == .skipped, let code = item.reasonCode else { return nil }
+    return Self.updateSkips[code]
+  }
+
+  struct UpdateSkip {
+    let reason: LocalizedStringResource
+    let detail: LocalizedStringResource
+    let advice: LocalizedStringResource
+  }
+
   func resultMessage(_ item: ItemResult, overallMessage: String?) -> String? {
     guard let raw = item.message, !raw.isEmpty,
       ![overallMessage, item.status.rawValue, item.data?["disposition"]].contains(raw)
@@ -127,6 +153,51 @@ extension InterfaceText {
       return string(.messageContext(statusText(state), actions.joined(separator: separator)))
     }
   }
+
+  private static let updateSkips: [String: UpdateSkip] = [
+    "rebase-merges": .init(
+      reason: .uiUpdateSkipMergesReason,
+      detail: .uiUpdateSkipMergesDetail, advice: .uiUpdateSkipMergesAdvice),
+    "require-force-push": .init(
+      reason: .uiUpdateSkipForcePushReason,
+      detail: .uiUpdateSkipForcePushDetail, advice: .uiUpdateSkipForcePushAdvice),
+    "unrelated-histories": .init(
+      reason: .uiUpdateSkipUnrelatedReason,
+      detail: .uiUpdateSkipUnrelatedDetail, advice: .uiUpdateSkipUnrelatedAdvice),
+    "path-conflict": .init(
+      reason: .uiUpdateSkipProtectedPathsReason,
+      detail: .uiUpdateSkipProtectedPathsDetail, advice: .uiUpdateSkipProtectedPathsAdvice),
+    "ignored-files-at-risk": .init(
+      reason: .uiUpdateSkipIgnoredFilesReason,
+      detail: .uiUpdateSkipIgnoredFilesDetail, advice: .uiUpdateSkipIgnoredFilesAdvice),
+    "working-tree-dirty": .init(
+      reason: .uiUpdateSkipDirtyReason, detail: .uiUpdateSkipDirtyDetail,
+      advice: .uiUpdateSkipDirtyAdvice),
+    "git-operation-in-progress": .init(
+      reason: .uiUpdateSkipInProgressReason, detail: .uiUpdateSkipInProgressDetail,
+      advice: .uiUpdateSkipInProgressAdvice),
+    "detached-head": .init(
+      reason: .uiUpdateSkipDetachedReason, detail: .uiUpdateSkipDetachedDetail,
+      advice: .uiUpdateSkipDetachedAdvice),
+    "branch-in-use": .init(
+      reason: .uiUpdateSkipBranchInUseReason, detail: .uiUpdateSkipBranchInUseDetail,
+      advice: .uiUpdateSkipBranchInUseAdvice),
+    "remote-unavailable": .init(
+      reason: .uiUpdateSkipRemoteReason, detail: .uiUpdateSkipRemoteDetail,
+      advice: .uiUpdateSkipRemoteAdvice),
+    "worktree-changed": .init(
+      reason: .uiUpdateSkipChangedReason, detail: .uiUpdateSkipChangedDetail,
+      advice: .uiUpdateSkipChangedAdvice),
+    "resource-missing": .init(
+      reason: .uiUpdateSkipDirectoryReason, detail: .uiUpdateSkipDirectoryDetail,
+      advice: .uiUpdateSkipDirectoryAdvice),
+    "local-branch-missing": .init(
+      reason: .uiUpdateSkipLocalBranchReason, detail: .uiUpdateSkipLocalBranchDetail,
+      advice: .uiUpdateSkipLocalBranchAdvice),
+    "not-fast-forward": .init(
+      reason: .uiUpdateSkipFastForwardReason, detail: .uiUpdateSkipFastForwardDetail,
+      advice: .uiUpdateSkipFastForwardAdvice),
+  ]
 
   private static let resultTitles: [String: [OperationStatus: LocalizedStringResource]] = [
     "repo.add": [

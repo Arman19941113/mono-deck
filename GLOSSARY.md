@@ -76,7 +76,9 @@ Sources: [Git models](MonoDeckCore/Models/GitModels.swift), [Git inspection](Mon
 
 ## UI elements
 
-These are names for discussing existing UI elements, including elements without a visible title. Literal English labels retain their current spelling and casing. Dialog titles use sentence case. Operation result titles describe outcomes; progress titles identify the action and target. Chinese names describe the element; where it has a localized label, they follow that label.
+These names cover UI elements with and without visible titles. Literal English labels retain their spelling and casing. Chinese names follow the localized label when available.
+
+Dialog titles normally use sentence case. Progress titles identify the action and target. Result titles describe the outcome, except for branch updates with item results. Those dialogs reuse the action label as the title and summarize the displayed items below it.
 
 Sources: [workspace UI](MonoDeck/Features/Workspace/), [Git Browser UI](MonoDeck/Features/GitBrowser/), [management UI](MonoDeck/Features/Management/), and [localized copy](MonoDeck/Resources/Localizable.xcstrings).
 

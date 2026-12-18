@@ -23,7 +23,7 @@ struct ResultView: View {
           Text(text.string(.uiWorkspaceMaintenanceRequired))
             .font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
         }
-        if !isUpdate, let summary = text.resultSummaryText(result) {
+        if let summary = text.resultSummaryText(result) {
           Text(summary).font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
             .monospacedDigit()
         }
@@ -77,8 +77,9 @@ struct ResultView: View {
             .defaultAction)
         }
       }.frame(maxWidth: .infinity, alignment: .trailing)
-    }.font(DialogTypography.body).padding(24).frame(width: DesignStyle.sheetWidth).background(
-      DesignStyle.background)
+    }.font(DialogTypography.body).padding(24)
+      .frame(width: isUpdate ? 530 : DesignStyle.sheetWidth)
+      .background(DesignStyle.background)
   }
 
   private func deletionSummary(_ interruption: DeletionInterruption) -> some View {
@@ -110,7 +111,11 @@ struct ResultView: View {
   }
 
   private var resultIcon: DialogStatusIcon {
-    switch result.status {
+    if result.branchUpdateCommand != nil {
+      if result.items.contains(where: { $0.status == .failed }) { return .failure }
+      if result.status == .skipped { return .caution }
+    }
+    return switch result.status {
     case .success where result.hasWarnings, .partialSuccess, .confirmationRequired: .caution
     case .success: DialogStatusIcon(symbol: "checkmark.circle", color: .green)
     case .failed: .failure

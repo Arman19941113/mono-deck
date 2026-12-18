@@ -3784,13 +3784,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "The commits to replay include a merge commit."
+            "value": "A standard rebase would flatten the merge history. If this branch isn’t shared, you can preserve merges with --rebase-merges. Specify the remote branch you’re following as the new base."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "待变基的提交中包含合并提交。"
+            "value": "普通变基会丢失合并结构。若当前分支尚未共享，可使用 --rebase-merges 选项，并明确指定本次跟进的远端分支为基准。"
           }
         }
       }
@@ -7016,6 +7016,23 @@
         }
       }
     },
+    "ui.currentBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前分支"
+          }
+        }
+      }
+    },
     "ui.defaultGroupBranchName": {
       "extractionState": "manual",
       "localizations": {
@@ -10137,6 +10154,720 @@
           "stringUnit": {
             "state": "translated",
             "value": "从各仓库的 origin 获取默认分支，更新 origin/HEAD，并快进同名的本地分支。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.branchInUse.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update it there or retry when the branch is free."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在对应工作树中更新，或等分支解除占用后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.branchInUse.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another worktree is using this branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他工作树正在使用此分支"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.branchInUse.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Branch in use"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分支被占用"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.changed.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the current branch and worktree status before retrying."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请确认当前分支和工作树状态后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.changed.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The worktree or a related branch changed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作树或相关分支已变化"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.changed.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree changed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作树已变化"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.detached.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save any new commits on a branch before switching branches."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如有新提交，请先建分支保留，再切换到要更新的分支。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.detached.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local branch is checked out"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前未检出本地分支"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.detached.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detached HEAD"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HEAD 已分离"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.directory.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore the repository to its original location and retry."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将仓库恢复到原来的位置后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.directory.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The repository directory is missing"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到仓库目录"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.directory.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing directory"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目录不存在"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.dirty.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commit or stash your changes before retrying."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先提交更改或将其存入 stash，再重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.dirty.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This worktree has uncommitted changes"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此工作树有未提交的更改"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.dirty.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local changes"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存在本地更改"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.fastForward.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review both histories before merging the remote default branch manually."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查双方的提交历史，再手动合并远端默认分支。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.fastForward.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local and remote default branches diverged"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地和远端默认分支已分叉"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.fastForward.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot fast-forward"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法快进"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.forcePush.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge the remote default branch manually to keep the shared history."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建议手动合并远端默认分支，保留共享的提交历史。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.forcePush.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebasing could require a force push"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基后可能需要强制推送"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.forcePush.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force push risk on rebase"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基后可能需要强推"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.ignoredFiles.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move files at risk outside the worktree before retrying."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将可能被覆盖的文件移出工作树后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.ignoredFiles.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebasing could overwrite ignored files"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基可能覆盖被忽略的文件"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.ignoredFiles.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored files at risk"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可能覆盖忽略文件"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.inProgress.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish or abort the operation before retrying."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请完成或中止当前操作后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.inProgress.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Git operation is still in progress"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有尚未结束的 Git 操作"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.inProgress.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git operation in progress"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git 操作进行中"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.localBranch.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a local branch with the same name from the remote default branch."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请从远端默认分支创建同名本地分支。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.localBranch.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local default branch is missing"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地缺少默认分支"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.localBranch.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing local branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地分支不存在"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.merges.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge the remote branch manually in the terminal."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在终端手动合并远端分支。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.merges.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebase skipped to preserve merge history"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为保留合并记录，已跳过自动变基"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.merges.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge commits"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含合并提交"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.protectedPaths.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the group’s commits for changes to protected paths before updating manually."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查分组中涉及受保护路径的提交，再手动更新。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.protectedPaths.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebasing would affect protected paths"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变基会影响受保护路径"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.protectedPaths.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protected paths"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "涉及受保护路径"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.remote.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set the URL for origin in the main worktree and retry."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在主工作树中配置 origin 的地址后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.remote.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No remote URL is set for origin"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未配置 origin 的远端地址"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.remote.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote unavailable"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程仓库不可用"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.unrelated.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the remote URL and both branch names before retrying."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请核对远端地址和两个分支的名称后重试。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.unrelated.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The two branches share no common commit"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两个分支没有共同的提交"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.unrelated.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unrelated histories"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无共同提交历史"
           }
         }
       }
