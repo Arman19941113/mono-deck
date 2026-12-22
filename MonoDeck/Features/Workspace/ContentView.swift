@@ -185,27 +185,8 @@ struct ContentView: View {
       } actions: {
         Button(model.text.string(.uiSetUpWorkspace)) { openWindow(id: "setup") }
       }
-    } else if model.workspace.selection == nil {
-      VStack(spacing: 32) {
-        Text(model.text.string(.uiLetSStart)).font(DesignStyle.welcomeTitle).frame(height: 32)
-        HStack(spacing: 12) {
-          Button(model.text.string(.uiAddRepository2)) {
-            model.management.requestForm(.addRepository)
-          }
-          Button(model.text.string(.uiCreateGroup)) { model.management.requestForm(.createGroup) }
-        }.buttonStyle(
-          StartButtonStyle(width: model.preferences.activeLocale == .simplifiedChinese ? 120 : 128))
-        HStack(spacing: 12) {
-          ForEach(["Git GUI", "Editor", "Agent"], id: \.self) { category in
-            if model.tools.contains(where: { $0.category == category }) {
-              ToolBarView(
-                tools: model.tools, preferredToolIDs: model.preferredToolIDs,
-                text: model.presentation.text, open: { model.openTool($0) }, category: category,
-                fixedButtonWidth: 136)
-            }
-          }
-        }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity).offset(x: -12, y: -24)
+    } else if let record = model.workspace.record, model.workspace.selection == nil {
+      workspaceHome(record)
     } else {
       GitBrowserView(
         workspace: model.workspace, preferences: model.preferences, tools: model.tools,
@@ -220,5 +201,54 @@ struct ContentView: View {
           )
         })
     }
+  }
+
+  private func workspaceHome(_ record: WorkspaceRecord) -> some View {
+    let text = model.text
+    let isEmpty = record.repositories.isEmpty && record.groups.isEmpty
+    let buttonWidth: CGFloat = 136
+    let categories = ["Git GUI", "Editor", "Agent"].filter { category in
+      model.tools.contains { $0.category == category }
+    }
+    return VStack(spacing: 28) {
+      VStack(spacing: 4) {
+        Text(text.string(isEmpty ? .uiGetStarted : .uiWorkspace))
+          .font(DesignStyle.welcomeTitle).frame(height: 32)
+          .help(record.root)
+        Group {
+          if isEmpty {
+            Text(text.string(.uiAddFirstRepository)).multilineTextAlignment(.center)
+          } else {
+            let repositories = text.string(.uiMemberRepositoryCount(record.repositories.count))
+            let groups = text.string(.uiWorktreeGroupCount(record.groups.count))
+            Text(repositories + " · " + groups)
+          }
+        }.foregroundStyle(.secondary)
+      }
+      if isEmpty {
+        Button {
+          model.management.requestForm(.addRepository)
+        } label: {
+          HStack(spacing: ToolBarLayout.labelSpacing) {
+            WorkspaceAddIcon()
+            Text(text.string(.uiAddRepository2)).lineLimit(1)
+          }
+          .font(.system(size: ToolBarLayout.labelFontSize, weight: .medium))
+          .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(HoverPlainButtonStyle(shape: Rectangle()))
+        .toolBarButtonFrame(width: text.locale == .english ? 144 : buttonWidth)
+        .disabled(!model.workspace.canManage)
+      } else if !categories.isEmpty {
+        HStack(spacing: 12) {
+          ForEach(categories, id: \.self) { category in
+            ToolBarView(
+              tools: model.tools, preferredToolIDs: model.preferredToolIDs, text: text,
+              open: { model.openTool($0, workspaceRoot: true) }, category: category,
+              fixedButtonWidth: buttonWidth)
+          }
+        }
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: -36)
   }
 }

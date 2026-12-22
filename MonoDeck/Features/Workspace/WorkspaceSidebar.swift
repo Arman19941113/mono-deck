@@ -166,9 +166,7 @@ struct WorkspaceSidebar: View {
       Button {
         management.requestForm(add)
       } label: {
-        Image(systemName: "plus")
-          .font(.system(size: 13, weight: .semibold)).frame(width: 24, height: 24)
-          .accessibilityHidden(true)
+        WorkspaceAddIcon().frame(width: 24, height: 24)
       }
       .buttonStyle(
         HoverPlainButtonStyle(
@@ -180,24 +178,26 @@ struct WorkspaceSidebar: View {
     }.frame(height: 32)
   }
 
-  private func updateButton(_ command: BranchUpdateCommand) -> some View {
-    let title = preferences.text.string(command.title)
-    let hint = preferences.text.string(command.help)
-    return Button {
-      management.updateBranches(command)
-    } label: {
-      Image(systemName: command == .followRemoteBranch ? "arrow.down.to.line" : "arrow.clockwise")
-        .font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
-        .accessibilityHidden(true)
-    }
-    .buttonStyle(
-      HoverPlainButtonStyle(
-        shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
+  @ViewBuilder private func updateButton(_ command: BranchUpdateCommand) -> some View {
+    if management.hasTargets(for: command) {
+      let title = preferences.text.string(command.title)
+      let hint = preferences.text.string(command.help)
+      Button {
+        management.updateBranches(command)
+      } label: {
+        Image(systemName: command == .followRemoteBranch ? "arrow.down.to.line" : "arrow.clockwise")
+          .font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
+          .accessibilityHidden(true)
+      }
+      .buttonStyle(
+        HoverPlainButtonStyle(
+          shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
+        )
       )
-    )
-    .help("\(title)\n\(hint)")
-    .accessibilityLabel(title)
-    .accessibilityHint(hint)
+      .help("\(title)\n\(hint)")
+      .accessibilityLabel(title)
+      .accessibilityHint(hint)
+    }
   }
 
   private var visibleResources: [Resource] {

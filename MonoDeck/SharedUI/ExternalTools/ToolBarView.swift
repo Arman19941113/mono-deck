@@ -56,9 +56,16 @@ struct ToolBarView: View {
       .frame(width: ToolBarLayout.menuButtonWidth, height: 36)
       .modifier(ButtonHoverBackground(shape: Rectangle()))
     }
-    .frame(width: width, height: 36)
-    .background(DesignStyle.background, in: RoundedRectangle(cornerRadius: 10))
-    .clipShape(RoundedRectangle(cornerRadius: 10))
-    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DesignStyle.border, lineWidth: 1))
+    .toolBarButtonFrame(width: width)
+  }
+}
+
+extension View {
+  func toolBarButtonFrame(width: CGFloat) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 10)
+    return frame(width: width, height: 36)
+      .background(DesignStyle.background, in: shape)
+      .clipShape(shape)
+      .overlay(shape.strokeBorder(DesignStyle.border, lineWidth: 1))
   }
 }

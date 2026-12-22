@@ -19,3 +19,9 @@ struct WorkspaceFolderIcon: View {
 
   private static let folderImage = NSWorkspace.shared.icon(for: .folder)
 }
+
+struct WorkspaceAddIcon: View {
+  var body: some View {
+    Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
+  }
+}

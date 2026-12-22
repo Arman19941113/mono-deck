@@ -5716,6 +5716,23 @@
         }
       }
     },
+    "ui.addFirstRepository": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add your first repository to this workspace."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为此工作区添加第一个仓库。"
+          }
+        }
+      }
+    },
     "ui.addRepository": {
       "extractionState": "manual",
       "localizations": {
@@ -6863,23 +6880,6 @@
         }
       }
     },
-    "ui.createGroup": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create Group"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "创建分组"
-          }
-        }
-      }
-    },
     "ui.createWorktree": {
       "extractionState": "manual",
       "localizations": {
@@ -7680,6 +7680,23 @@
         }
       }
     },
+    "ui.getStarted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Started"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始使用"
+          }
+        }
+      }
+    },
     "ui.gitConflictStatus": {
       "extractionState": "manual",
       "localizations": {
@@ -8054,23 +8071,6 @@
         }
       }
     },
-    "ui.letSStart": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Let’s start"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开始使用"
-          }
-        }
-      }
-    },
     "ui.loadingGitDetails": {
       "extractionState": "manual",
       "localizations": {
@@ -8186,6 +8186,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "本地仓库…"
+          }
+        }
+      }
+    },
+    "ui.memberRepositoryCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld member repository"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld member repositories"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 个成员仓库"
           }
         }
       }
@@ -11327,6 +11356,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要维护"
+          }
+        }
+      }
+    },
+    "ui.worktreeGroupCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld worktree group"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld worktree groups"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 个工作树分组"
           }
         }
       }
