@@ -8,6 +8,7 @@ struct ContentView: View {
   @Environment(\.openWindow) private var openWindow
 
   var body: some View {
+    let title = windowTitle
     WorkspaceSplitView(
       sidebar: WorkspaceSidebar(
         workspace: model.workspace, management: model.management,
@@ -25,7 +26,7 @@ struct ContentView: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-    .navigationTitle(model.workspace.record?.rootURL.lastPathComponent ?? "MonoDeck")
+    .navigationTitle(title.name)
     .toolbar(removing: .title)
     .toolbar {
       ToolbarItem(placement: .principal) {
@@ -61,8 +62,8 @@ struct ContentView: View {
           )
           .onAppear { AccessibilityNotification.Announcement(completion).post() }
         } else {
-          Text(model.workspace.record?.rootURL.lastPathComponent ?? "MonoDeck").font(
-            .system(size: 13, weight: .semibold))
+          Text(title.name).font(.system(size: 13, weight: .semibold))
+            .lineLimit(1).truncationMode(.middle).help(title.path)
         }
       }.sharedBackgroundVisibility(.hidden)
     }
@@ -128,6 +129,19 @@ struct ContentView: View {
       model.workspace.setActive(false)
     }
     .onAppear { if !NSApp.isActive { model.workspace.setActive(false) } }
+  }
+
+  private var windowTitle: (name: String, path: String) {
+    let workspace = model.workspace
+    guard let record = workspace.record else { return ("MonoDeck", "") }
+    guard let selection = workspace.selection else {
+      return (record.rootURL.lastPathComponent, record.root)
+    }
+    let name =
+      selection.repositoryID.map { id in
+        workspace.sidebarStructure.repositories.first { $0.id == id }?.title ?? id
+      } ?? selection.groupName ?? selection.path
+    return (name, record.rootURL.appending(path: selection.path).path)
   }
 
   private var maintenanceRequiredStatus: some View {
@@ -245,7 +259,7 @@ struct ContentView: View {
             ToolBarView(
               tools: model.tools, preferredToolIDs: model.preferredToolIDs, text: text,
               open: { model.openTool($0, workspaceRoot: true) }, category: category,
-              fixedButtonWidth: buttonWidth)
+              availableWidth: buttonWidth)
           }
         }
       }

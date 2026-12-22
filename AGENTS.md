@@ -30,6 +30,7 @@
 ## Verification and delivery
 
 - Review the final diff for business correctness, edge cases, error and cancellation handling, asynchronous context, and any related code or documentation that needs updating.
+- After each UI change, run `task mock` and leave the preview running for the user. Before launching the next preview, verify and quit the previous agent-launched preview for this checkout using [Cleaning up temporary instances](DEVELOPMENT.md#cleaning-up-temporary-instances). Record the checkout path and process identity in `agent-preview.txt` beside the mock's `launch.log` so later sessions can identify it.
 - Keep verification screenshots outside the repository. Add, update, or remove repository screenshots (including those in `.github/assets/`) or their README links and alt text only at the user's explicit request.
 - Focus tests on core workflows, user data, critical failure and cancellation paths, public contracts, and concurrency that is hard to verify by review. Add cases only when there is a specific regression risk that existing tests do not cover.
 - Ordinary feature changes do not automatically require new tests or the full suite. Reuse or adjust existing cases and run the narrowest relevant checks first. Broaden verification when changes span workflows, checks fail, or risks remain unresolved.

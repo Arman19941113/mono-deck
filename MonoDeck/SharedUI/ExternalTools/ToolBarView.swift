@@ -1,5 +1,3 @@
-import AppKit
-import MonoDeckCore
 import SwiftUI
 
 struct ToolBarView: View {
@@ -8,8 +6,7 @@ struct ToolBarView: View {
   var text: InterfaceText
   var open: (ExternalTool) -> Void
   var category: String?
-  var availableWidth: CGFloat?
-  var fixedButtonWidth: CGFloat?
+  var availableWidth: CGFloat
   private var selectedTools: [ExternalTool] {
     (category.map { [$0] } ?? ["Git GUI", "Terminal", "Editor", "Agent"]).compactMap { category in
       let available = tools.filter { $0.category == category }
@@ -19,51 +16,56 @@ struct ToolBarView: View {
 
   var body: some View {
     let selectedTools = self.selectedTools
-    let layout = ToolBarLayout(
-      buttonCount: selectedTools.count, availableWidth: availableWidth,
-      minimumButtonWidth: ToolBarLayout.minimumButtonWidth(for: selectedTools))
-    VStack(alignment: .leading, spacing: 12) {
-      ForEach(0..<layout.rows, id: \.self) { row in
-        HStack(spacing: layout.spacing) {
-          ForEach(Array(selectedTools.dropFirst(row * layout.columns).prefix(layout.columns))) {
-            tool in
-            button(tool: tool, width: fixedButtonWidth ?? layout.buttonWidth)
-          }
+    if !selectedTools.isEmpty {
+      let width = ToolBarLayout.buttonWidth(
+        count: selectedTools.count, availableWidth: availableWidth)
+      HStack(spacing: ToolBarLayout.spacing) {
+        ForEach(selectedTools) { tool in
+          button(tool: tool, width: width)
         }
       }
-    }.fixedSize(horizontal: category != nil, vertical: true)
+    }
   }
 
   private func button(tool: ExternalTool, width: CGFloat) -> some View {
-    HStack(spacing: 0) {
+    let compact = category == nil
+    let height: CGFloat = compact ? 32 : 36
+    let iconSize: CGFloat = compact ? 20 : 24
+    let name = Text(tool.name).font(
+      .system(size: compact ? 13 : ToolBarLayout.labelFontSize, weight: .medium))
+    return HStack(spacing: 0) {
       Button {
         open(tool)
       } label: {
-        HStack(spacing: ToolBarLayout.labelSpacing) {
-          Image("ToolIcons/\(tool.icon)").resizable().scaledToFit()
-            .frame(width: ToolBarLayout.iconWidth, height: ToolBarLayout.iconWidth)
-          Text(tool.name).font(.system(size: ToolBarLayout.labelFontSize, weight: .medium))
-            .lineLimit(1)
-        }.padding(.horizontal, ToolBarLayout.horizontalPadding)
-          .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
-      }.buttonStyle(HoverPlainButtonStyle(shape: Rectangle()))
-      Rectangle().fill(DesignStyle.border).frame(width: ToolBarLayout.dividerWidth, height: 36)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: ToolBarLayout.labelSpacing) {
+            Image("ToolIcons/\(tool.icon)").resizable().scaledToFit()
+              .frame(width: iconSize, height: iconSize).accessibilityHidden(true)
+            name
+          }
+          name
+        }
+        .lineLimit(1).padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .leading).contentShape(
+          Rectangle())
+      }.buttonStyle(HoverPlainButtonStyle(shape: Rectangle())).help(tool.name)
+      Rectangle().fill(DesignStyle.border).frame(width: 1, height: height)
       ToolMenuButton(
         tools: tools.filter { $0.category == tool.category }, width: width,
         label: text.string(.uiChooseTool(text.statusText(tool.category))),
         open: { open($0) }
       )
-      .frame(width: ToolBarLayout.menuButtonWidth, height: 36)
+      .frame(width: ToolBarLayout.menuButtonWidth, height: height)
       .modifier(ButtonHoverBackground(shape: Rectangle()))
     }
-    .toolBarButtonFrame(width: width)
+    .toolBarButtonFrame(width: width, height: height)
   }
 }
 
 extension View {
-  func toolBarButtonFrame(width: CGFloat) -> some View {
+  func toolBarButtonFrame(width: CGFloat, height: CGFloat = 36) -> some View {
     let shape = RoundedRectangle(cornerRadius: 10)
-    return frame(width: width, height: 36)
+    return frame(width: width, height: height)
       .background(DesignStyle.background, in: shape)
       .clipShape(shape)
       .overlay(shape.strokeBorder(DesignStyle.border, lineWidth: 1))

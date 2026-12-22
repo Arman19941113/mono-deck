@@ -14,17 +14,18 @@ struct GitBrowserView<TerminalContent: View>: View {
   var body: some View {
     GeometryReader { geometry in
       VStack(alignment: .leading, spacing: 12) {
+        summary.textSelection(.enabled)
         ToolBarView(
           tools: tools, preferredToolIDs: preferredToolIDs, text: preferences.text, open: openTool,
-          availableWidth: geometry.size.width - 36
+          availableWidth: geometry.size.width
         )
         .textSelection(.disabled)
-        VStack(spacing: 12) {
-          summary(compact: geometry.size.width < 760).textSelection(.enabled)
-          detailPanel
-        }
-      }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        detailPanel
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+    .padding(.top, 14)
+    .padding([.horizontal, .bottom], 18)
   }
 
   private var detailPanel: some View {
@@ -101,61 +102,10 @@ struct GitBrowserView<TerminalContent: View>: View {
     .background(count == nil ? Color.clear : DesignStyle.field, in: Capsule())
   }
 
-  private func summary(compact: Bool) -> some View {
-    let path =
-      workspace.record.map { record in
-        workspace.selection.map { record.rootURL.appending(path: $0.path).path } ?? record.root
-      } ?? ""
-    return VStack(alignment: .leading, spacing: 2) {
-      HStack(spacing: 6) {
-        Text(workspace.selection?.path ?? "").font(.system(size: 13)).lineLimit(1).truncationMode(
-          .middle
-        )
-        .help(path).accessibilityValue(path)
-        Spacer(minLength: 0)
-        if workspace.detailLoading, selectedTab == .terminal || workspace.detail.summary != nil {
-          ProgressView().controlSize(.mini)
-            .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
-        }
-      }.frame(height: 22)
+  private var summary: some View {
+    HStack(spacing: 6) {
       if let summary = workspace.detail.summary {
-        let head =
-          summary.detachedHeadShortOID.map { preferences.text.string(.uiDetachedHeadAt($0)) }
-          ?? summary.head
-        HStack(spacing: compact ? 8 : 12) {
-          if summary.hasRemotes {
-            HStack(spacing: 6) {
-              DesignIcon(name: "BaseBranch", size: 14)
-              Text(preferences.text.string(.uiBaseBranch)).font(.system(size: 12)).foregroundStyle(
-                DesignStyle.secondary)
-              Text(summary.base ?? preferences.text.string(.uiUnavailable)).fontWeight(.medium)
-                .help(preferences.text.baseBranchHelp(summary))
-            }.fixedSize()
-            Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
-          }
-          HStack(spacing: 6) {
-            DesignIcon(name: "HeadBranch", size: 14)
-            Text(preferences.text.string(.uiHeadBranch)).font(.system(size: 12)).foregroundStyle(
-              DesignStyle.secondary
-            ).fixedSize()
-            Text(head).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(head)
-          }
-          if let commits = workspace.detail.behindCommits, !commits.isEmpty, let base = summary.base
-          {
-            Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
-            BehindCommitsButton(base: base, commits: commits, text: preferences.text)
-              .id(
-                "\(workspace.record?.root ?? "")|\(workspace.selection?.id ?? "")|\(summary.headOID)|\(summary.baseOID ?? "")"
-              )
-          } else if let error = workspace.detail.behindCommitsError {
-            Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
-            Text(preferences.text.string(.uiBranchComparisonUnavailable)).foregroundStyle(
-              DesignStyle.secondary
-            )
-            .lineLimit(1).help(preferences.text.message(error))
-          }
-          Spacer(minLength: 0)
-        }.font(.system(size: 13)).frame(height: 22)
+        branchSummary(summary)
       } else if let error = workspace.detail.summaryError {
         IssueDescriptionView(
           message: preferences.text.message(error), details: error.message, text: preferences.text
@@ -164,8 +114,44 @@ struct GitBrowserView<TerminalContent: View>: View {
         Color.clear.frame(height: 22).accessibilityElement()
           .accessibilityLabel(preferences.text.string(.uiLoadingSummary))
       }
-    }.padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
-      .detailCard()
+      Spacer(minLength: 0)
+      if workspace.detailLoading, selectedTab == .terminal || workspace.detail.summary != nil {
+        ProgressView().controlSize(.mini)
+          .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
+      }
+    }
+  }
+
+  private func branchSummary(_ summary: GitSummary) -> some View {
+    let text = preferences.text
+    let head =
+      summary.detachedHeadShortOID.map { text.string(.uiDetachedHeadAt($0)) } ?? summary.head
+    return HStack(spacing: 6) {
+      DesignIcon(name: "BaseBranch")
+      Text(head).fontWeight(.medium).truncationMode(.middle).help(head)
+        .accessibilityElement()
+        .accessibilityLabel(text.string(.uiHeadBranch)).accessibilityValue(head)
+      if summary.hasRemotes {
+        let base = summary.base ?? text.string(.uiUnavailable)
+        Image(systemName: "arrow.left").font(.caption.weight(.medium))
+          .foregroundStyle(.secondary).accessibilityHidden(true)
+        Text(base).foregroundStyle(.secondary).truncationMode(.middle).accessibilityElement()
+          .help(summary.base ?? text.baseBranchHelp(summary))
+          .accessibilityLabel(text.string(.uiBaseBranch)).accessibilityValue(base)
+      }
+      if let commits = workspace.detail.behindCommits, !commits.isEmpty, let base = summary.base {
+        Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
+        BehindCommitsButton(base: base, commits: commits, text: text)
+          .id(
+            "\(workspace.record?.root ?? "")|\(workspace.selection?.id ?? "")|\(summary.headOID)|\(summary.baseOID ?? "")"
+          )
+      } else if let error = workspace.detail.behindCommitsError {
+        Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
+        Text(text.string(.uiBranchComparisonUnavailable)).foregroundStyle(DesignStyle.secondary)
+          .help(text.message(error))
+      }
+    }.font(.body).lineLimit(1).frame(height: 22)
+      .accessibilityElement(children: .contain)
   }
 }
 
