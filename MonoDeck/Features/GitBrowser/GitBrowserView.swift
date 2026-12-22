@@ -260,7 +260,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
   private func commitList(_ commits: [GitCommit]) -> some View {
     let content = presentation.commitRows(commits, locale: preferences.activeLocale)
     return GeometryReader { geometry in
-      let columnSpacing = min(36, max(12, 12 + (geometry.size.width - 640) / 20))
+      let columnSpacing = min(36, max(8, 12 + (geometry.size.width - 640) / 20))
       let authorWidth = min(content.authorWidth, geometry.size.width * 0.18)
       ScrollView {
         LazyVStack(spacing: 0) {

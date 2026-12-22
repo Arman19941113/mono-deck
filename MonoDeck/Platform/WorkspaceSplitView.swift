@@ -44,14 +44,14 @@ struct WorkspaceSplitView<Sidebar: View, Detail: View>: NSViewRepresentable {
       _ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
       ofSubviewAt dividerIndex: Int
     ) -> CGFloat {
-      MonoDeckSplitView.minimumSidebarWidth
+      MonoDeckSplitView.sidebarWidths(in: splitView).lowerBound
     }
 
     func splitView(
       _ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
       ofSubviewAt dividerIndex: Int
     ) -> CGFloat {
-      MonoDeckSplitView.maximumSidebarWidth(in: splitView.bounds.width)
+      MonoDeckSplitView.sidebarWidths(in: splitView).upperBound
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
@@ -62,8 +62,16 @@ struct WorkspaceSplitView<Sidebar: View, Detail: View>: NSViewRepresentable {
 }
 
 final class MonoDeckSplitView: NSSplitView {
-  static let minimumSidebarWidth: CGFloat = 240
-  static func maximumSidebarWidth(in width: CGFloat) -> CGFloat { min(480, width - 660) }
+  private static let minimumSidebarWidth: CGFloat = 240
+  private static let maximumSidebarWidth: CGFloat = 480
+  private static let minimumDetailWidth: CGFloat = 480
+
+  static func sidebarWidths(in splitView: NSSplitView) -> ClosedRange<CGFloat> {
+    let available = max(0, splitView.bounds.width - splitView.dividerThickness)
+    let minimum = min(minimumSidebarWidth, available)
+    let maximum = min(maximumSidebarWidth, available - minimumDetailWidth)
+    return minimum...max(minimum, maximum)
+  }
 
   var defaults: UserDefaults?
   private var positioned = false
@@ -87,12 +95,12 @@ final class MonoDeckSplitView: NSSplitView {
     guard arrangedSubviews.count == 2, bounds.width > 0, bounds.height > 0 else { return }
     let preferred =
       !positioned || oldSize.width <= 0
-      ? defaults?.object(forKey: "sidebarWidth") as? Double ?? (bounds.width < 1100 ? 240 : 338)
+      ? defaults?.object(forKey: "sidebarWidth") as? CGFloat
+        ?? (bounds.width < 1100 ? Self.minimumSidebarWidth : 338)
       : arrangedSubviews[0].frame.width + (bounds.width - oldSize.width) * 98 / 300
     let available = max(0, bounds.width - dividerThickness)
-    let sidebarWidth = min(
-      available,
-      max(Self.minimumSidebarWidth, min(Self.maximumSidebarWidth(in: bounds.width), preferred)))
+    let widths = Self.sidebarWidths(in: self)
+    let sidebarWidth = min(widths.upperBound, max(widths.lowerBound, preferred))
     resizing = true
     arrangedSubviews[0].frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
     arrangedSubviews[1].frame = NSRect(

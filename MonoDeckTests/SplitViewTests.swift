@@ -1,9 +1,28 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import MonoDeck
 
 @MainActor struct SplitViewTests {
+  @Test func dividerRemainsAdjustableAtMinimumWindowSize() {
+    let split = makeSplit(size: MainWindowPlacement.minimumSize)
+    let coordinator = WorkspaceSplitView<EmptyView, EmptyView>.Coordinator(
+      sidebar: EmptyView(), detail: EmptyView())
+    withExtendedLifetime(coordinator) {
+      split.delegate = coordinator
+      split.setPosition(300, ofDividerAt: 0)
+      #expect(split.arrangedSubviews[0].frame.width == 300)
+      split.resizeSubviews(withOldSize: split.bounds.size)
+      #expect(split.arrangedSubviews[0].frame.width == 300)
+
+      split.setPosition(480, ofDividerAt: 0)
+      #expect(split.arrangedSubviews[1].frame.width == 480)
+      split.setPosition(100, ofDividerAt: 0)
+      #expect(split.arrangedSubviews[0].frame.width == 240)
+    }
+  }
+
   @Test func sidebarDragSavesOnlyTheFinalWidthAndRestoresIt() throws {
     let suite = "MonoDeckTests.SplitView.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -24,8 +43,10 @@ import Testing
     #expect(makeSplit(defaults: defaults).arrangedSubviews[0].frame.width == 400)
   }
 
-  private func makeSplit(defaults: UserDefaults) -> MonoDeckSplitView {
-    let split = MonoDeckSplitView(frame: NSRect(x: 0, y: 0, width: 1_200, height: 600))
+  private func makeSplit(
+    defaults: UserDefaults? = nil, size: NSSize = NSSize(width: 1_200, height: 600)
+  ) -> MonoDeckSplitView {
+    let split = MonoDeckSplitView(frame: NSRect(origin: .zero, size: size))
     split.isVertical = true
     split.defaults = defaults
     split.addArrangedSubview(NSView())
