@@ -290,7 +290,7 @@ import Testing
   }
 }
 
-@MainActor private final class TerminalQuitProbe {
+@MainActor final class TerminalQuitProbe {
   var confirmed = false
   var promptedPaths: [[String]] = []
   private(set) var replies: [NSApplication.TerminateReply] = []

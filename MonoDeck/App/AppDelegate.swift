@@ -126,6 +126,9 @@ import SwiftUI
       updateRequested || relaunchRequested
       ? .terminalEndSessionsAndRestart : .terminalEndSessionsAndQuit
     var confirmedTerminals: Set<UUID> = []
+    #if DEBUG
+      if let mock = model?.mockWorkspace { confirmedTerminals = mock.demoSessionIDs }
+    #endif
     if let model, !confirmForegroundTasks(model, action: action, confirmed: &confirmedTerminals) {
       return false
     }

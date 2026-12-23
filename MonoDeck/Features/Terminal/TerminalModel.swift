@@ -51,6 +51,7 @@ final class TerminalModel {
   @discardableResult
   func open(
     in directory: URL, workspace root: URL, resource: Resource,
+    process: (any TerminalProcess)? = nil,
     canStart: @MainActor () -> Bool = { true }
   ) async throws -> Session {
     func checkCanStart() throws {
@@ -73,7 +74,7 @@ final class TerminalModel {
       return session
     }
 
-    let process = makeProcess()
+    let process = process ?? makeProcess()
     let session = Session(
       key: key, directory: directory, directoryIdentity: identity, process: process)
     sessions[key] = session

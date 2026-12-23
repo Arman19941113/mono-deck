@@ -18,6 +18,7 @@
         let needsSetup = await model.start { readySelection = model.workspace.selection }
         let record = try #require(model.workspace.record)
         #expect(!needsSetup && model.started && model.workspace.blocked == nil)
+        #expect(model.terminal.activePaths().isEmpty)
         #expect(
           readySelection == mock.initialSelection
             && model.workspace.selection == mock.initialSelection)
@@ -51,6 +52,49 @@
           try await model.service.git.run(
             ["ls-remote", "--symref", "--", remote.url, "HEAD"], at: record.rootURL
           ).text.contains("refs/heads/main"))
+      }
+    }
+
+    @Test func mockPreviewShowsActivityAndQuitsWithoutPromptingForDemoTasks() async throws {
+      let fixture = try await MockWorkspacePreparation.prepare()
+      defer { fixture.remove() }
+      let model = try AppModel.makeForLaunch(arguments: [
+        "MonoDeck", "--mock", "linked-worktree-selected", "--mock-workspace", fixture.root.path,
+        "--mock-terminals",
+      ])
+      let mock = try #require(model.mockWorkspace)
+      try await withModels(mock, initial: [model]) { _ in
+        await model.start()
+        #expect(model.workspace.selection == mock.initialSelection)
+        let inventory = Resource.member(
+          groupName: "feature-store-pickup", repositoryID: "inventory-service")
+        @MainActor func activity() -> [Resource: Int] {
+          model.terminal.sidebarSessions(
+            in: fixture.root, expandedGroups: model.workspace.expandedGroups
+          )
+          .mapValues(\.count)
+        }
+        try await eventually(diagnostics: "Sidebar activity: \(activity())") {
+          activity() == [mock.initialSelection: 1, inventory: 1, .group("fix-overselling"): 2]
+        }
+
+        try await model.terminal.endSessions(resources: [inventory])
+        try await model.terminal.open(
+          in: fixture.root.appending(path: inventory.path), workspace: fixture.root,
+          resource: inventory, process: TerminalProcessStub(hasForegroundTask: true))
+        let quit = TerminalQuitProbe()
+        let delegate = quit.attach(to: model)
+        #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+        await (try #require(delegate.terminationTask)).value
+        #expect(quit.promptedPaths == [[inventory.path]])
+        #expect(quit.replies.isEmpty)
+
+        try await model.terminal.endSessions(resources: [inventory])
+        #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
+        await (try #require(delegate.terminationTask)).value
+        #expect(quit.promptedPaths == [[inventory.path]])
+        #expect(quit.replies == [.terminateNow])
+        #expect(model.terminal.activePaths().isEmpty)
       }
     }
 
@@ -271,7 +315,12 @@
       models.append(model)
       return model
     }
-    func stop() async { for model in models { await model.workspace.stopReads() } }
+    func stop() async {
+      for model in models {
+        await model.workspace.stopReads()
+        do { try await model.terminal.endSessions() } catch { Issue.record(error) }
+      }
+    }
   }
 
   private actor PendingTerminationCache: RepositoryDetailCaching {

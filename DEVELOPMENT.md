@@ -41,10 +41,12 @@ Run these commands from the repository root with a full Xcode installation, incl
 | Purpose | Command |
 | --- | --- |
 | Launch and activate an isolated temporary Git scenario | `task mock` |
+| Preview running terminal tasks in the same scenario | `task mock -- --terminal` |
 | Verify startup in isolation, print the PID, and leave the instance running | `task verify -- --mock linked-worktree-selected` |
 | Launch the development build | `task run` |
 | Clear the saved workspace selection and launch the development build | `task run -- --reset` |
 
+- The terminal preview runs `/bin/sleep 3600` in four built-in terminals. Click a green pulse to open a member’s terminal or expand the collapsed group. Ctrl-C ends one demo session. Quitting stops all demo tasks automatically and prompts only for your own foreground tasks.
 - Startup verification only checks that the app process launches. Before launching, review [Key risks](AGENTS.md#key-risks). After verification, follow [Cleaning up temporary instances](#cleaning-up-temporary-instances).
 - Append `-- --mock linked-worktree-selected` to `task debug`, `task logs`, or `task telemetry` to use the mock scenario. Enter `run` in LLDB to launch. Logs are scoped to the current instance's PID. Once collection starts, Ctrl-C stops only the log stream. For full build output, pass `--verbose` after the Task argument separator, as in `task debug -- --mock linked-worktree-selected --verbose`.
 - Mock launches reuse development build artifacts by default. Set `MONO_DECK_DERIVED_DATA_PATH` to a dedicated path when you need separate artifacts. Use `task --dry --verbose <task>` to inspect the command. See [Taskfile.yml](Taskfile.yml) and [build_and_run.sh](script/build_and_run.sh) for tasks and arguments.

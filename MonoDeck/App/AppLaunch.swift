@@ -33,7 +33,9 @@ extension AppModel {
         throw MonoDeckError("invalid-input", .useBuildScriptPrepareMockLinkedWorktreeSelected)
       }
       let workspace = URL(fileURLWithPath: arguments[workspaceIndex + 1])
-      return try MockWorkspace(workspace: workspace).makeModel()
+      return try MockWorkspace(
+        workspace: workspace, startsTerminals: arguments.contains("--mock-terminals")
+      ).makeModel()
     #else
       throw MonoDeckError("debug-only", .mockScenariosAreOnlyAvailableInDebugBuilds)
     #endif

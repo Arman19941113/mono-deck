@@ -15,6 +15,19 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parents[1]
 
 
 class BuildAndRunScriptTests(unittest.TestCase):
+  def test_mock_terminal_tasks_require_explicit_preview(self):
+    mock = ["--mock", "linked-worktree-selected"]
+    default = self.trace_logs(mock)
+    self.assertEqual(default.returncode, 0, default.stderr)
+    self.assertNotIn("--mock-terminals", default.stdout)
+    preview = self.trace_logs(mock + ["--terminal"])
+    self.assertEqual(preview.returncode, 0, preview.stderr)
+    self.assertIn("--mock-terminals", preview.stdout)
+    for arguments in [[], ["--verify", *mock]]:
+      result = self.trace_logs(arguments + ["--terminal"])
+      self.assertEqual(result.returncode, 2, result.stderr)
+      self.assertEqual(result.stdout, "")
+
   def test_verification_preserves_existing_instances(self):
     result = self.trace_logs(["--verify"])
     self.assertEqual(result.returncode, 0, result.stderr)
@@ -64,7 +77,7 @@ class BuildAndRunScriptTests(unittest.TestCase):
         stop_app() { echo stop; }
         build_app() { echo build; }
         launch_verified_app() {
-          echo "launch:$1"
+          echo "launch:$*"
           printf '%s\n' "$launch_output"
           return "$launch_status"
         }

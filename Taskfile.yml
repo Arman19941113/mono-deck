@@ -17,7 +17,7 @@ tasks:
       - ./script/build_and_run.sh{{.SCRIPT_ARGS}}
 
   mock:
-    desc: Build the Debug app, open an isolated temporary Git workspace, and verify startup
+    desc: Open an isolated temporary Git workspace (use -- --terminal to preview terminal activity)
     cmds:
       - ./script/build_and_run.sh --mock linked-worktree-selected{{.SCRIPT_ARGS}}
 

@@ -543,6 +543,8 @@ final class AppModel {
         await workspace.details.detailTask?.value
         try Task.checkCancellation()
         guard !presentation.quitPending else { throw CancellationError() }
+        await mock.startTerminals(in: self, record: record)
+        guard !Task.isCancelled, !presentation.quitPending else { return }
         onReady()
       } catch {
         await workspace.stopReads()

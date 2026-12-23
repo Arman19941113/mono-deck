@@ -12,6 +12,7 @@ DERIVED_DATA_PATH="${MONO_DECK_DERIVED_DATA_PATH:-${TMPDIR%/}/mono-deck-derived-
 APP_BUNDLE="$DERIVED_DATA_PATH/Build/Products/$CONFIGURATION/$APP_NAME.app"
 APP_BINARY="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 MOCK_SCENARIO=""
+MOCK_TERMINALS=false
 BUILD_VERBOSE=false
 MOCK_DIRECTORY=""
 MOCK_PREPARATION_PID=""
@@ -32,6 +33,7 @@ main() {
         MOCK_SCENARIO="$2"
         shift
         ;;
+      --terminal) MOCK_TERMINALS=true ;;
       --verbose) BUILD_VERBOSE=true ;;
       --reset) reset_workspace=true ;;
       *)
@@ -50,6 +52,10 @@ main() {
   done
   mode="${mode:-run}"
 
+  if $MOCK_TERMINALS && [[ -z "$MOCK_SCENARIO" || "$mode" != "run" ]]; then
+    echo "Use task mock -- --terminal to preview terminal activity." >&2
+    exit 2
+  fi
   if $reset_workspace && [[ "$mode" != "run" || -n "$MOCK_SCENARIO" ]]; then
     echo "Use --reset with run without --mock." >&2
     exit 2
@@ -159,6 +165,7 @@ verify_app() {
   local outputs=()
   local TIMEFORMAT='App startup elapsed: %3Rs'
   if [[ -n "$MOCK_SCENARIO" ]]; then arguments+=(--mock "$MOCK_SCENARIO" --mock-workspace "$MOCK_DIRECTORY/example-workspace"); fi
+  if $MOCK_TERMINALS; then arguments+=(--mock-terminals); fi
   if [[ -n "$MOCK_DIRECTORY" ]]; then outputs+=("$MOCK_DIRECTORY/launch.log"); fi
   if [[ -n "$APP_LAUNCH_LOG" ]]; then outputs+=("$APP_LAUNCH_LOG"); fi
   echo "Launching $APP_NAME..."
@@ -204,7 +211,7 @@ cancel_mock_preparation() {
 }
 
 print_usage() {
-  echo "usage: $0 [run|--debug|--logs|--telemetry|--verify] [--mock linked-worktree-selected] [--verbose] [--reset (run only, without --mock)]" >&2
+  echo "usage: $0 [run|--debug|--logs|--telemetry|--verify] [--mock linked-worktree-selected [--terminal (run only)]] [--verbose] [--reset (run only, without --mock)]" >&2
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
