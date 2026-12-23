@@ -4,19 +4,24 @@ import SwiftUI
 enum DesignStyle {
   static let sheetWidth: CGFloat = 460
   static let workspaceDividerThickness: CGFloat = 1
+  static let workspaceRowHeight: CGFloat = 24
+  static let workspaceIndent: CGFloat = 14
+  static let workspaceCornerRadius: CGFloat = 6
   static let windowTitle = Font.system(size: 17, weight: .semibold)
   static let welcomeTitle = Font.system(size: 19, weight: .semibold)
   static let background = adaptive(light: 0xffffff, dark: 0x202020)
-  static let sidebar = adaptive(light: 0xfdfdfd, dark: 0x252525)
-  static let sidebarHighlight = Color(
-    .sRGB, red: 238.0 / 255, green: 238.0 / 255, blue: 239.0 / 255, opacity: 1)
+  static let sidebar = adaptive(light: 0xf7f7f8, dark: 0x252525)
+  static let sidebarHover = adaptive(light: 0xeeeeef, dark: 0x343436)
+  static let sidebarSelection = adaptive(light: 0xdce9fa, dark: 0x294966)
+  static let sidebarHeader = adaptive(light: 0x6c6c70, dark: 0xa5a5aa)
   static let border = adaptive(light: 0xe8e8ed, dark: 0x48484a)
   static let cardBorder = adaptive(light: 0xe3e3e3, dark: 0x48484a)
   static let field = adaptive(light: 0xf5f5f5, dark: 0x303030)
-  static let selection = adaptive(light: 0xe0efff, dark: 0x294966)
   static let secondary = adaptive(light: 0x7c7c80, dark: 0xa5a5aa)
-  static let terminalActivity = adaptive(light: 0x329765, dark: 0x50b980)
-  static let branchBehind = adaptive(light: 0x995400, dark: 0xffb340)
+  static let gitSecondary = adaptive(light: 0x6c6c70, dark: 0xa5a5aa)
+  static let terminalActivity = adaptive(light: 0x68b77f, dark: 0x609e75)
+  static let branchBehind = adaptive(light: 0x925628, dark: 0xffb680)
+  static let branchBehindTint = adaptive(light: 0xd9873d, dark: 0xff8e48)
   static let buttonHover = LinearGradient(
     colors: [
       Color(.sRGB, red: 225.0 / 255, green: 227.0 / 255, blue: 229.0 / 255, opacity: 1),
@@ -36,8 +41,9 @@ enum DesignStyle {
 
 extension View {
   func detailCard() -> some View {
-    background(DesignStyle.background, in: RoundedRectangle(cornerRadius: 10))
-      .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DesignStyle.border, lineWidth: 1))
+    let shape = RoundedRectangle(cornerRadius: DesignStyle.workspaceCornerRadius)
+    return clipShape(shape)
+      .background(DesignStyle.background, in: shape)
   }
 
   func formPlate() -> some View {
@@ -68,11 +74,12 @@ struct SidebarRowBackground: ViewModifier {
   @State var hovered = false
 
   func body(content: Content) -> some View {
-    let highlighted = selected || hovered
-    content.foregroundStyle(highlighted ? Color.black : Color.primary)
+    let background =
+      selected ? DesignStyle.sidebarSelection : (hovered ? DesignStyle.sidebarHover : .clear)
+    content
       .background {
-        RoundedRectangle(cornerRadius: 6).fill(highlighted ? DesignStyle.sidebarHighlight : .clear)
-          .animation(nil, value: highlighted)
+        RoundedRectangle(cornerRadius: 4).fill(background)
+          .animation(nil, value: background)
       }
       .onHover { hovered = $0 }
   }

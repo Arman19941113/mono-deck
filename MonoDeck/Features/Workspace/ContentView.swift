@@ -220,10 +220,6 @@ struct ContentView: View {
   private func workspaceHome(_ record: WorkspaceRecord) -> some View {
     let text = model.text
     let isEmpty = record.repositories.isEmpty && record.groups.isEmpty
-    let buttonWidth: CGFloat = 136
-    let categories = ["Git GUI", "Editor", "Agent"].filter { category in
-      model.tools.contains { $0.category == category }
-    }
     return VStack(spacing: 28) {
       VStack(spacing: 4) {
         Text(text.string(isEmpty ? .uiGetStarted : .uiWorkspace))
@@ -251,17 +247,14 @@ struct ContentView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(HoverPlainButtonStyle(shape: Rectangle()))
-        .toolBarButtonFrame(width: text.locale == .english ? 144 : buttonWidth)
+        .toolBarButtonFrame(
+          width: text.locale == .english ? 144 : ToolBarLayout.workspaceButtonWidth
+        )
         .disabled(!model.workspace.canManage)
-      } else if !categories.isEmpty {
-        HStack(spacing: 12) {
-          ForEach(categories, id: \.self) { category in
-            ToolBarView(
-              tools: model.tools, preferredToolIDs: model.preferredToolIDs, text: text,
-              open: { model.openTool($0, workspaceRoot: true) }, category: category,
-              availableWidth: buttonWidth)
-          }
-        }
+      } else {
+        ToolBarView(
+          tools: model.tools, preferredToolIDs: model.preferredToolIDs, text: text,
+          open: { model.openTool($0, workspaceRoot: true) }, workspaceHome: true)
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: -36)
   }

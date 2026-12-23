@@ -15,9 +15,9 @@ struct ResultView: View {
   var body: some View {
     let items = text.resultDisplayItems(result)
     let branchUpdate = result.branchUpdateCommand
-    let isUpdate = branchUpdate != nil
-    return VStack(alignment: .leading, spacing: isUpdate ? 12 : 16) {
-      VStack(alignment: .leading, spacing: isUpdate ? 4 : 6) {
+    let usesTable = result.resultTableHeading != nil
+    return VStack(alignment: .leading, spacing: usesTable ? 12 : 16) {
+      VStack(alignment: .leading, spacing: usesTable ? 4 : 6) {
         resultHeader
         if isWorkspaceMaintenance {
           Text(text.string(.uiWorkspaceMaintenanceRequired))
@@ -28,7 +28,7 @@ struct ResultView: View {
             .monospacedDigit()
         }
       }
-      VStack(spacing: isUpdate ? 0 : 16) {
+      VStack(spacing: usesTable ? 0 : 16) {
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
             if result.command == "workspace.open", let workspace = result.workspace {
@@ -54,9 +54,10 @@ struct ResultView: View {
             if let deletionInterruption {
               deletionSummary(deletionInterruption)
             }
-            if let branchUpdate, !items.isEmpty {
+            if let heading = result.resultTableHeading, !items.isEmpty {
               UpdateResultsView(
-                text: text, items: items, workspace: result.workspace, command: branchUpdate)
+                text: text, items: items, workspace: result.workspace, command: result.command,
+                targetHeading: text.string(heading))
             } else {
               ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 itemContents(item, count: items.count)
@@ -78,7 +79,7 @@ struct ResultView: View {
         }
       }.frame(maxWidth: .infinity, alignment: .trailing)
     }.font(DialogTypography.body).padding(24)
-      .frame(width: isUpdate ? 530 : DesignStyle.sheetWidth)
+      .frame(width: usesTable ? 530 : DesignStyle.sheetWidth)
       .background(DesignStyle.background)
   }
 
@@ -127,7 +128,7 @@ struct ResultView: View {
   private func itemContents(_ item: ItemResult, count: Int) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       if result.command != "workspace.open" {
-        Text(item.resource.path).font(DialogTypography.path)
+        Text(item.resource.path).font(DialogTypography.path.weight(item.resource.kind.labelWeight))
         if result.command != "repo.add" || count > 1 || result.status != .failed {
           Text(text.resultStatus(item)).font(DialogTypography.auxiliary).foregroundStyle(
             DesignStyle.secondary)

@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import unquote, urlsplit
 
 
@@ -18,14 +20,16 @@ ROOT = Path(__file__).resolve().parents[4]
 OPTIMIZER = Path(__file__).with_name("optimize.sh")
 sys.path.insert(0, str(ROOT / "script"))
 from find_mock_app import find_processes
+from prepare_mock_workspace import checked_identifier, read_session
 
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
+  parser.set_defaults(bind=None)
   commands = parser.add_subparsers(dest="command", required=True)
   init = commands.add_parser("init", help="print a new private session directory")
   init.add_argument("paths", nargs="*", help="optional repository-relative screenshot paths")
-  for name in ("status", "accept", "mock", "install"):
+  for name in ("status", "accept", "mock", "resume", "cleanup", "install"):
     command = commands.add_parser(name)
     command.add_argument("session", type=Path)
     if name == "accept":
@@ -45,16 +49,20 @@ def main():
     for item in state["plan"]:
       if not item["raw"].endswith(".png") or Path(item["raw"]).name != item["raw"]:
         raise ValueError("Invalid capture filename.")
-    if args.command == "mock":
-      return check_mock(session, state, args.bind)
-    if args.command == "install":
+    if args.command == "cleanup":
+      cleanup(session, state)
+    elif args.command == "install":
       install(session, state)
     else:
       if args.command == "accept":
         accept(session, state, args.number, args.attachment)
-      status(session, state)
+      elif args.command in ("resume", "mock"):
+        if not check_mock(session, state, args.bind):
+          print(f'No matching mock process for {state["mock"]["workspace"]}.', file=sys.stderr)
+          return 1
+      status(session, state, brief=args.command != "status")
     return 0
-  except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+  except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
     print(error, file=sys.stderr)
     return 2
 
@@ -110,21 +118,26 @@ def capture_plan(selected):
   return plan
 
 
-def status(session, state):
-  print(f"Session {session}")
-  if "mock" in state:
-    print("Recorded mock", state["mock"])
-  pending = []
+def status(session, state, brief=False):
+  if not brief:
+    print(f"Session {session}")
+  mock = state.get("mock")
+  if mock:
+    print(f'App {Path(mock["executable"]).parents[2]}')
+    print(f'Workspace {mock["workspace"]}')
+  total = len(state["plan"])
+  next_step = None
   for number, item in enumerate(state["plan"], 1):
     capture = state["accepted"].get(item["raw"])
     if capture:
       verify_capture(session / "raw" / item["raw"], capture)
-      label = capture["size"]
-    else:
-      pending.append(number)
-      label = "pending"
-    print(f'{number}/{len(state["plan"])} {item["path"]} ({label})')
-  print(f"Next capture #{pending[0]}" if pending else "All captures accepted.")
+    elif not next_step:
+      next_step = f'Next #{number} {item["raw"]}'
+    if not brief:
+      label = capture["size"] if capture else "pending"
+      print(f'{number}/{total} {item["path"]} ({label})')
+  pid = f'PID {mock["pid"]} · ' if mock else ""
+  print(f'{pid}{len(state["accepted"])}/{total} · {next_step or "All captures accepted."}')
 
 
 def accept(session, state, number, attachment):
@@ -194,36 +207,102 @@ def verify_capture(path, capture):
     raise ValueError(f"Missing or changed capture. Retake {path.name}.")
 
 
-def check_mock(session, state, bind):
+def cleanup(session, state):
+  running = check_mock(session, state)
+  mock = state["mock"]
+  if running:
+    subprocess.run(["task", "quit", f'PID={mock["pid"]}'], cwd=ROOT, check=True)
+    if check_mock(session, state):
+      raise ValueError(f'Mock PID {mock["pid"]} is still running.')
+  directory = Path(mock["workspace"]).parent
+  if directory.exists():
+    subprocess.run(["task", "mock:cleanup", f"DIRECTORY={directory}"], cwd=ROOT, check=True)
+  remove_preferences(mock["identifier"])
+  del state["mock"]
+  save(session, state)
+  print(f'Cleaned up mock PID {mock["pid"]}. Captures retained.')
+
+
+def check_mock(session, state, bind=None):
   if bind:
+    if "mock" in state:
+      raise ValueError("Run cleanup for the previous mock before binding another instance.")
     pid, executable, workspace = bind
-    if "mock" in state and matching_pids(state["mock"]):
-      raise ValueError("Previous mock still running. Verify it before binding another instance.")
-    mock = dict(pid=int(pid), executable=str(Path(executable).resolve()), workspace=str(Path(workspace).resolve()))
+    root = Path(workspace).resolve()
+    fixture = read_session(root.parent)
+    if not fixture["ready"] or root != Path(fixture["workspace"]).resolve():
+      raise ValueError(f"Expected a prepared mock workspace at {root}.")
+    mock = dict(pid=int(pid), executable=str(Path(executable).resolve()), workspace=str(root),
+                identifier=fixture["identifier"], helpers={})
   else:
     if "mock" not in state:
-      raise ValueError("No recorded instance. Bind the mock launched by task mock first.")
+      raise ValueError("No recorded instance. Bind the mock launched by task mock -- --terminal first.")
     mock = state["mock"]
-  matches = matching_pids(mock)
-  if not matches:
-    print("No matching mock process.", file=sys.stderr)
-    return 1
-  if matches != [mock["pid"]]:
-    raise ValueError(f"Unexpected mock PID(s) {matches}. Do not act on this instance.")
-  started = subprocess.check_output(
-    ["/bin/ps", "-p", str(mock["pid"]), "-o", "lstart="], text=True, env=dict(os.environ, LC_ALL="C")).strip()
-  if not started or (not bind and started != mock["started"]):
-    raise ValueError("Cannot verify the recorded mock start time.")
+    root = Path(mock["workspace"])
+    if root.name != "example-workspace" or checked_identifier(root.parent) != mock.get("identifier"):
+      raise ValueError(f"Cannot verify the recorded mock workspace: {root}")
+
+  pid = mock["pid"]
+  matches = find_processes(Path(mock["executable"]), root)
+  processes = process_table()
+  if not bind and not matches and pid not in processes:
+    remaining = set(map(int, mock["helpers"])) & processes.keys()
+    if remaining:
+      raise ValueError(f"Check remaining helper PIDs {sorted(remaining)} before retrying cleanup.")
+    return False
+  if matches != [pid] or pid not in processes:
+    raise ValueError(f"Cannot verify PID {pid} for {root} (matches: {matches}).")
   if bind:
-    mock["started"] = started
+    mock.update(processes[pid])
     state["mock"] = mock
+  elif mock["started"] != processes[pid]["started"]:
+    raise ValueError(f'Start time changed for PID {pid}: {mock["started"]} -> {processes[pid]["started"]}.')
+
+  # Demo terminals can start after the app reports a successful launch.
+  helpers = descendants(processes, pid)
+  if bind or helpers.keys() - mock["helpers"].keys():
+    mock["helpers"].update(helpers)
     save(session, state)
-  print("Verified mock", mock)
-  return 0
+  return True
 
 
-def matching_pids(mock):
-  return find_processes(Path(mock["executable"]), Path(mock["workspace"]))
+def process_table():
+  output = subprocess.check_output(
+    ["/bin/ps", "-ww", "-U", str(os.getuid()), "-o", "pid=,ppid=,lstart=,command="],
+    text=True, errors="replace", env=dict(os.environ, LC_ALL="C"))
+  processes = {}
+  for line in output.splitlines():
+    pid, parent, *fields = line.split(None, 7)
+    if len(fields) < 5:
+      raise ValueError(f"Missing start time for PID {pid}.")
+    processes[int(pid)] = dict(parent=int(parent), started=" ".join(fields[:5]), command=" ".join(fields[5:]))
+  return processes
+
+
+def descendants(processes, parent):
+  helpers = {}
+  for pid, info in processes.items():
+    if info["parent"] == parent:
+      helpers[str(pid)] = info
+      helpers.update(descendants(processes, pid))
+  return helpers
+
+
+def remove_preferences(identifier):
+  suite = f"MonoDeckMock.{identifier}"
+  path = Path.home() / "Library" / "Preferences" / f"{suite}.plist"
+  if path.is_symlink():
+    raise ValueError(f"Unexpected preferences symlink: {path}")
+  # The domain can be gone before macOS flushes its empty plist to disk.
+  result = subprocess.run(["/usr/bin/defaults", "delete", suite], capture_output=True, text=True)
+  deadline = time.monotonic() + 2
+  while path.exists():
+    if plistlib.loads(path.read_bytes()) == {}:
+      path.unlink(missing_ok=True)
+      return
+    if time.monotonic() >= deadline:
+      raise ValueError(f"Mock preferences remain at {path}. {result.stderr.strip()}")
+    time.sleep(0.1)
 
 
 def save(session, state):

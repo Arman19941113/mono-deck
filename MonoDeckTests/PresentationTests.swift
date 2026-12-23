@@ -44,10 +44,23 @@ import Testing
     let batch = OperationResult(
       command: "repo.import", workspace: nil, status: .partialSuccess,
       items: [ItemResult(.repository("other")), added])
-    #expect(text.resultDisplayItems(batch).map(\.resource) == [added.resource])
+    #expect(text.resultDisplayItems(batch).map(\.resource) == batch.items.map(\.resource))
+    #expect(text.resultSummaryText(batch) == nil)
     #expect(
-      text.resultSummaryText(batch)
-        == (locale == .english ? "Completed 1 · Failed 1" : "已完成 1 · 失败 1"))
+      text.batchStatus(added)
+        == (locale == .english ? "Added · Setup incomplete" : "已添加 · 设置未完成"))
+  }
+
+  @Test(arguments: ["workspace.configuration.import", "group.edit"])
+  func interruptedBatchesKeepCompletedAndPendingWorktrees(_ command: String) {
+    let text = InterfaceText(locale: .english)
+    var created = ItemResult(.member(groupName: "task", repositoryID: "first"))
+    created.effects = [.init("create-worktree", created.resource.path)]
+    let pending = ItemResult.notProcessed(.member(groupName: "task", repositoryID: "second"))
+    let result = OperationResult(
+      command: command, workspace: nil, status: .cancelled, items: [created, pending])
+    #expect(text.resultSummaryText(result) == nil)
+    #expect(text.resultDisplayItems(result).map(text.batchStatus) == ["Created", "Not processed"])
   }
 
   @Test(arguments: ["repo.update", "worktree.update", "worktree.pull"])
@@ -87,6 +100,7 @@ import Testing
         let displayed = model.text.resultDisplayItems(result)
         #expect(displayed.map(\.resource) == [resource])
         #expect(displayed.first?.status == status)
+        #expect(model.text.resultSummaryText(result) == nil)
         model.presentation.dismissResult()
       }
 
@@ -102,7 +116,7 @@ import Testing
   }
 
   @Test(arguments: [AppLocale.english, .simplifiedChinese])
-  func updateSummaryCountsVisibleResultsAndSeparatesUnprocessedItems(_ locale: AppLocale) {
+  func updatesShowRowStatusesAndKeepCancellationInTheTitle(_ locale: AppLocale) {
     let text = InterfaceText(locale: locale)
     var unchanged = ItemResult(.repository("current"))
     unchanged.data = ["disposition": "up-to-date"]
@@ -112,23 +126,25 @@ import Testing
     var result = OperationResult(
       command: "repo.update", workspace: nil, status: .partialSuccess, items: [unchanged, skipped])
     #expect(text.resultTitle(result) == text.string(.uiUpdateRepositories))
-    #expect(text.resultSummaryText(result) == (locale == .english ? "1 skipped" : "已跳过 1"))
+    #expect(text.resultSummaryText(result) == nil)
+    #expect(text.resultDisplayItems(result).map(\.resource) == [skipped.resource])
     let pending = ItemResult.notProcessed(.repository("pending"))
     result.items += [ItemResult(.repository("updated")), pending]
     result.summarize(cancelled: true)
+    #expect(text.resultSummaryText(result) == nil)
+    #expect(text.resultTitle(result) == text.string(.resultRepoUpdateCancelled))
     #expect(
-      text.resultSummaryText(result)
-        == (locale == .english
-          ? "Cancelled · 1 completed · 1 skipped · 1 not processed"
-          : "已取消 · 已完成 1 · 已跳过 1 · 未处理 1"))
+      text.resultDisplayItems(result).map(\.resource) == [
+        skipped.resource, .repository("updated"), pending.resource,
+      ])
     #expect(text.updateStatus(pending) == text.string(.uiNotProcessed))
 
     let interrupted = OperationResult(
       command: "repo.update", workspace: nil, status: .cancelled,
       items: [ItemResult(.repository("active"), status: .cancelled), pending])
-    #expect(
-      text.resultSummaryText(interrupted)
-        == (locale == .english ? "1 cancelled · 1 not processed" : "已取消 1 · 未处理 1"))
+    #expect(text.resultSummaryText(interrupted) == nil)
+    #expect(text.resultTitle(interrupted) == text.string(.resultRepoUpdateCancelled))
+    #expect(text.updateStatus(interrupted.items[0]) == text.string(.uiCancelled))
   }
 
   @Test(arguments: [AppLocale.english, .simplifiedChinese])

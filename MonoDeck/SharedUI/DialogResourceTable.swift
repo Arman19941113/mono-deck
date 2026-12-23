@@ -57,7 +57,7 @@ struct DialogResourceLabel: View {
     HStack(spacing: 6) {
       WorkspaceResourceIcon(kind: resource.kind)
       Text(title)
-        .font(font)
+        .font(font.weight(resource.kind.labelWeight))
         .lineLimit(1).truncationMode(.middle)
         .accessibilityAddTraits(isHeader ? .isHeader : [])
     }

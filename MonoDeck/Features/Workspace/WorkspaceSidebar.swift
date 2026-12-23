@@ -94,11 +94,11 @@ struct WorkspaceSidebar: View {
         sidebarFocused: $sidebarFocused, terminalSessions: sessions[resource] ?? [],
         showTerminal: showTerminal)
     }
-    return VStack(spacing: 8) {
+    return VStack(spacing: 12) {
       VStack(spacing: 0) {
         sectionHeader("repositories", expanded: $repositoriesExpanded, add: .addRepository)
         if repositoriesExpanded {
-          VStack(spacing: 1) {
+          VStack(spacing: 0) {
             ForEach(structure.repositories) { repo in
               row(.repository(repo.id), title: repo.title)
             }
@@ -108,12 +108,12 @@ struct WorkspaceSidebar: View {
       VStack(spacing: 0) {
         sectionHeader("worktrees", expanded: $groupsExpanded, add: .createGroup)
         if groupsExpanded {
-          VStack(spacing: 1) {
+          VStack(spacing: 6) {
             ForEach(structure.groups) { group in
-              VStack(spacing: 1) {
+              VStack(spacing: 0) {
                 row(.group(group.name), title: group.name)
                 if workspace.expandedGroups.contains(group.name) {
-                  VStack(spacing: 1) {
+                  VStack(spacing: 0) {
                     ForEach(group.members) { repo in
                       row(.member(groupName: group.name, repositoryID: repo.id), title: repo.title)
                     }
@@ -128,7 +128,7 @@ struct WorkspaceSidebar: View {
     .animation(expansionAnimation, value: repositoriesExpanded)
     .animation(expansionAnimation, value: groupsExpanded)
     .animation(expansionAnimation, value: workspace.expandedGroups)
-    .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
+    .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 12)
   }
 
   private func showTerminal(_ session: TerminalModel.Session) {
@@ -144,60 +144,64 @@ struct WorkspaceSidebar: View {
   {
     let addTitle = preferences.text.string(
       add == .addRepository ? .uiAddRepository2 : .uiCreateWorktreeGroup2)
-    return HStack(spacing: 4) {
+    return HStack(spacing: 0) {
       Button {
         expanded.wrappedValue.toggle()
       } label: {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
           DisclosureIcon(expanded: expanded.wrappedValue)
-          WorkspaceFolderIcon()
-          Text(title).font(.system(size: 13, weight: .medium))
+          Text(title).font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(DesignStyle.sidebarHeader)
           Spacer(minLength: 0)
         }.contentShape(Rectangle())
       }.accessibilityLabel(title).accessibilityValue(
         expanded.wrappedValue
-          ? preferences.text.string(.uiExpanded) : preferences.text.string(.uiCollapsed))
+          ? preferences.text.string(.uiExpanded) : preferences.text.string(.uiCollapsed)
+      )
+      .padding(.trailing, 4)
       if add == .addRepository {
         updateButton(.syncDefaultBranch)
       } else {
         updateButton(.followRemoteBranch)
         updateButton(.followDefaultBranch)
       }
-      Button {
+      headerButton("SidebarAdd") {
         management.requestForm(add)
-      } label: {
-        WorkspaceAddIcon().frame(width: 24, height: 24)
       }
-      .buttonStyle(
-        HoverPlainButtonStyle(
-          shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
-        )
-      )
       .help(addTitle)
       .accessibilityLabel(addTitle)
-    }.frame(height: 32)
+    }.frame(height: 26)
   }
 
   @ViewBuilder private func updateButton(_ command: BranchUpdateCommand) -> some View {
     if management.hasTargets(for: command) {
       let title = preferences.text.string(command.title)
       let hint = preferences.text.string(command.help)
-      Button {
+      let icon =
+        switch command {
+        case .syncDefaultBranch: "SyncDefaultBranch"
+        case .followRemoteBranch: "FollowRemoteBranch"
+        case .followDefaultBranch: "FollowDefaultBranch"
+        }
+      headerButton(icon) {
         management.updateBranches(command)
-      } label: {
-        Image(systemName: command == .followRemoteBranch ? "arrow.down.to.line" : "arrow.clockwise")
-          .font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
-          .accessibilityHidden(true)
       }
-      .buttonStyle(
-        HoverPlainButtonStyle(
-          shape: Circle(), foreground: DesignStyle.secondary, hoverForeground: DesignStyle.secondary
-        )
-      )
       .help("\(title)\n\(hint)")
       .accessibilityLabel(title)
       .accessibilityHint(hint)
     }
+  }
+
+  private func headerButton(_ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      DesignIcon(name: icon, size: 15).frame(width: 24, height: 24)
+    }
+    .buttonStyle(
+      HoverPlainButtonStyle(
+        shape: Circle(), foreground: DesignStyle.sidebarHeader,
+        hoverForeground: DesignStyle.sidebarHeader
+      )
+    )
   }
 
   private var visibleResources: [Resource] {

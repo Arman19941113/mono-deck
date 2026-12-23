@@ -6,6 +6,7 @@ enum WorkspaceActionIssue: Error {
   case workspaceChanged, noRepositories, targetUnavailable
   case directoryMissing(String)
   case directoryUnreadable(String)
+  case orcaOpenAfterAddFailed(String)
 
   var message: LocalizedStringResource {
     switch self {
@@ -21,6 +22,7 @@ enum WorkspaceActionIssue: Error {
     case .targetUnavailable: .actionTargetUnavailable
     case .directoryMissing(let path): .actionDirectoryMissing(path)
     case .directoryUnreadable(let path): .actionDirectoryUnreadable(path)
+    case .orcaOpenAfterAddFailed(let detail): .actionOrcaOpenAfterAddFailed(detail)
     }
   }
 }

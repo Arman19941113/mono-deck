@@ -32,10 +32,7 @@ import Testing
       await model.management.deletePreviewTask?.value
       let target = try #require(model.management.deletion.first { $0.resource == repository })
       #expect(model.management.canConfirmDelete && model.management.formError == nil)
-      #expect(
-        model.management.deletionPresentation.consequences == [
-          .messageRepositoryCloneWillBeMovedToTrash
-        ])
+      #expect(model.management.deletionPresentation.rows.first?.target == target)
       #expect(target.dirty == (state != "clean"))
       #expect(try fixture.service.store.load(fixture.root) == record)
       #expect(PathSafety.exists(path))
@@ -67,11 +64,8 @@ import Testing
         .repository("repo"), .member(groupName: "feature", repositoryID: "repo"),
       ])
     #expect(preview.rows.allSatisfy { $0.resource == $0.target?.resource })
-    #expect(
-      preview.consequences == [
-        .dialogDeleteWorktreeFiles, .dialogDeleteCheckedOutBranches,
-        .messageRepositoryCloneWillBeMovedToTrash,
-      ])
+    #expect(preview.rows.allSatisfy { $0.target?.dirty == false })
+    #expect(preview.rows.last?.target?.branch == "feature")
   }
 
   @Test func unreadableRepositoryStatusBlocksDeletionAndPreservesResources() async throws {
@@ -411,7 +405,6 @@ import Testing
         let loadingRows = model.management.deletionPresentation.rows
         #expect(loadingRows.map(\.id) == initialRows.map(\.id))
         #expect(loadingRows.map(\.target) == [completed, nil])
-        #expect(model.management.deletionPresentation.consequences.isEmpty)
         let lease = try service.store.tryLock(fixture.root)
         lease.unlock()
         switch action {
@@ -447,9 +440,7 @@ import Testing
             : [.member(groupName: "feature", repositoryID: "repo"), .group("feature")]
           #expect(model.management.deletion.map(\.resource) == expected)
           #expect(model.management.deletion.allSatisfy { $0.branch == "feature" })
-          #expect(
-            model.management.deletionPresentation.consequences
-              == [.dialogDeleteWorktreeFiles, .dialogDeleteCheckedOutBranches])
+          #expect(model.management.deletionPresentation.rows.allSatisfy { $0.target != nil })
           let target = try #require(model.management.deletion.first { $0.resource == member })
           if action == "failure" {
             #expect(target.dirty == nil && !target.risks.isEmpty)

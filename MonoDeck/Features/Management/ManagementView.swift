@@ -32,12 +32,7 @@ struct ManagementView: View {
         VStack(alignment: .leading, spacing: 0) {
           VStack(alignment: .leading, spacing: 6) {
             dialogTitle(deletion: deletion)
-            if let deletion {
-              ForEach(deletion.consequences, id: \.key) { consequence in
-                Text(presentation.text.string(consequence))
-                  .font(DialogTypography.body).fixedSize(horizontal: false, vertical: true)
-              }
-            } else if sheet == .importRepositories {
+            if sheet == .importRepositories {
               Text(presentation.text.string(.uiChooseRepositoriesCloneIntoWorkspace))
                 .font(DialogTypography.body).foregroundStyle(DesignStyle.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -130,7 +125,8 @@ struct ManagementView: View {
         HStack(spacing: 16) {
           Text(presentation.text.string(.uiGroupName)).fixedSize()
           if sheet == .edit {
-            Text(groupName).frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
+            Text(groupName).fontWeight(Resource.Kind.group.labelWeight)
+              .frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
               .foregroundStyle(DesignStyle.secondary)
           } else {
             TextField(String("feature-name"), text: $groupName).focused($focused)
@@ -256,20 +252,6 @@ struct ManagementView: View {
           WorkingTreeStatus(text: presentation.text, status: deletionStatus(target)).padding(
             .leading, 6)
         }
-      }.textSelection(.enabled)
-    }
-    if !deletion.terminalPaths.isEmpty {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(presentation.text.string(.terminalSessionsWillEnd))
-          .font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
-        ScrollView {
-          VStack(alignment: .leading, spacing: 2) {
-            ForEach(deletion.terminalPaths, id: \.self) { path in
-              Text(path).font(DialogTypography.path).lineLimit(1).truncationMode(.middle)
-                .help(path)
-            }
-          }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(height: CGFloat(min(deletion.terminalPaths.count, 5)) * 16)
       }.textSelection(.enabled)
     }
   }

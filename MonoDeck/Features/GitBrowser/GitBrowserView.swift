@@ -9,23 +9,21 @@ struct GitBrowserView<TerminalContent: View>: View {
   var preferredToolIDs: [String: String]
   var openTool: (ExternalTool) -> Void
   @ViewBuilder var terminalContent: (Resource, UUID) -> TerminalContent
+  private let tabIndicatorInset: CGFloat = 10
   private var selectedTab: GitBrowserTab { workspace.details.selectedTab }
 
   var body: some View {
-    GeometryReader { geometry in
-      VStack(alignment: .leading, spacing: 12) {
-        summary.textSelection(.enabled)
-        ToolBarView(
-          tools: tools, preferredToolIDs: preferredToolIDs, text: preferences.text, open: openTool,
-          availableWidth: geometry.size.width
-        )
-        .textSelection(.disabled)
-        detailPanel
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    VStack(alignment: .leading, spacing: 12) {
+      summary.textSelection(.enabled)
+      ToolBarView(
+        tools: tools, preferredToolIDs: preferredToolIDs, text: preferences.text, open: openTool
+      )
+      .textSelection(.disabled)
+      detailPanel
     }
-    .padding(.top, 14)
-    .padding([.horizontal, .bottom], 18)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .padding(.top, 12)
+    .padding([.horizontal, .bottom], 16)
   }
 
   private var detailPanel: some View {
@@ -41,8 +39,8 @@ struct GitBrowserView<TerminalContent: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .clipShape(RoundedRectangle(cornerRadius: 10))
     .detailCard()
+    .padding(.leading, -tabIndicatorInset)
   }
 
   private var tabBar: some View {
@@ -55,17 +53,17 @@ struct GitBrowserView<TerminalContent: View>: View {
           workspace.details.selectTab(tab)
         } label: {
           HStack(spacing: 6) {
-            Text(title).font(.system(size: 13, weight: .medium))
-            if tab != .terminal { countBadge(count) }
+            Text(title).font(.system(size: 12, weight: .medium))
+            if let count, count > 0 { countBadge(count) }
           }
           .padding(.horizontal, 12)
-          .frame(height: 28)
+          .frame(height: 26)
           .contentShape(Rectangle())
           .overlay(alignment: .bottom) {
             if selected {
               Capsule().fill(Color.primary.opacity(0.7))
                 .frame(height: 2)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, tabIndicatorInset)
             }
           }
         }
@@ -78,6 +76,7 @@ struct GitBrowserView<TerminalContent: View>: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(alignment: .bottom) {
       Rectangle().fill(DesignStyle.border).frame(height: 1)
+        .padding(.leading, tabIndicatorInset)
     }
   }
 
@@ -89,17 +88,13 @@ struct GitBrowserView<TerminalContent: View>: View {
     }
   }
 
-  private func countBadge(_ count: Int?) -> some View {
-    ZStack {
-      if let count {
-        Text(verbatim: count > 99 ? "99+" : String(count))
-          .font(.system(size: 11, weight: .medium)).monospacedDigit()
-          .foregroundStyle(DesignStyle.secondary)
-          .help(preferences.text.number(count))
-      }
-    }
-    .frame(width: 24, height: 16)
-    .background(count == nil ? Color.clear : DesignStyle.field, in: Capsule())
+  private func countBadge(_ count: Int) -> some View {
+    Text(verbatim: count > 99 ? "99+" : String(count))
+      .font(.system(size: 11, weight: .medium)).monospacedDigit()
+      .foregroundStyle(DesignStyle.gitSecondary)
+      .help(preferences.text.number(count))
+      .frame(width: 24, height: 16)
+      .background(DesignStyle.field, in: Capsule())
   }
 
   private var summary: some View {
@@ -127,20 +122,20 @@ struct GitBrowserView<TerminalContent: View>: View {
     let head =
       summary.detachedHeadShortOID.map { text.string(.uiDetachedHeadAt($0)) } ?? summary.head
     return HStack(spacing: 6) {
-      DesignIcon(name: "BaseBranch")
-      Text(head).fontWeight(.medium).truncationMode(.middle).help(head)
+      DesignIcon(name: "BaseBranch", size: 15).frame(width: 16, height: 16)
+      Text(head).fontWeight(.semibold).truncationMode(.middle).help(head)
         .accessibilityElement()
         .accessibilityLabel(text.string(.uiHeadBranch)).accessibilityValue(head)
       if summary.hasRemotes {
         let base = summary.base ?? text.string(.uiUnavailable)
         Image(systemName: "arrow.left").font(.caption.weight(.medium))
           .foregroundStyle(.secondary).accessibilityHidden(true)
-        Text(base).foregroundStyle(.secondary).truncationMode(.middle).accessibilityElement()
+        Text(base).font(.system(size: 12)).foregroundStyle(DesignStyle.gitSecondary)
+          .truncationMode(.middle).accessibilityElement()
           .help(summary.base ?? text.baseBranchHelp(summary))
           .accessibilityLabel(text.string(.uiBaseBranch)).accessibilityValue(base)
       }
       if let commits = workspace.detail.behindCommits, !commits.isEmpty, let base = summary.base {
-        Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
         BehindCommitsButton(base: base, commits: commits, text: text)
           .id(
             "\(workspace.record?.root ?? "")|\(workspace.selection?.id ?? "")|\(summary.headOID)|\(summary.baseOID ?? "")"
@@ -167,7 +162,7 @@ private struct GitBrowserTabButtonStyle: ButtonStyle {
     @State private var hovered = false
 
     func body(content: Content) -> some View {
-      content.foregroundStyle(isSelected || hovered ? Color.primary : Color.secondary)
+      content.foregroundStyle(isSelected || hovered ? .primary : DesignStyle.gitSecondary)
         .onHover { hovered = $0 }
     }
   }
@@ -187,7 +182,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
   let workspace: WorkspaceModel
   let preferences: AppPreferences
   @ViewBuilder var terminalContent: () -> TerminalContent
-  private let rowHeight: CGFloat = 22
+  private let rowHeight = DesignStyle.workspaceRowHeight
   @State private var topChangePath: String?
   @State private var topCommitID: String?
   private var text: InterfaceText { preferences.text }
@@ -208,7 +203,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
     case .unavailable(let error):
       readFailure(title: .uiChangesUnavailable, error: error)
     case .empty:
-      GitBrowserStatus(title: text.string(.uiNoLocalChanges), symbol: "checkmark.square")
+      emptyState(title: text.string(.uiNoLocalChanges), symbol: "checkmark.circle")
     case .rows(let changes):
       changeList(changes)
     }
@@ -226,12 +221,21 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
         description: text.string(.uiBaseBranchUnavailableDescription)
       ).help(text.baseBranchHelp(summary))
     case .empty(let base):
-      GitBrowserStatus(
+      emptyState(
         title: text.string(base.map { .uiNoCommitsAheadOf($0) } ?? .uiNoUniqueCommits),
         symbol: "arrow.triangle.branch")
     case .rows(let commits):
       commitList(commits)
     }
+  }
+
+  private func emptyState(title: String, symbol: String) -> some View {
+    VStack(spacing: 6) {
+      Image(systemName: symbol).font(.system(size: 20)).accessibilityHidden(true)
+      Text(title).font(.system(size: 14, weight: .medium)).multilineTextAlignment(.center)
+    }
+    .foregroundStyle(DesignStyle.gitSecondary)
+    .padding(.horizontal, 24)
   }
 
   private func readFailure(title: LocalizedStringResource, error: MonoDeckError?) -> some View {
@@ -329,7 +333,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
         Text(node.name).font(.system(size: 13)).lineLimit(1).help(path)
         Spacer(minLength: 0)
       }
-    }.padding(.leading, CGFloat(depth) * 14).frame(height: rowHeight)
+    }.padding(.leading, CGFloat(depth) * DesignStyle.workspaceIndent).frame(height: rowHeight)
       .accessibilityElement(children: .contain)
       .accessibilityLabel([path, staged, unstaged].compactMap { $0 }.joined(separator: "\n"))
       .contextMenu {

@@ -10,30 +10,39 @@ struct BehindCommitsButton: View {
   @State private var hovered = false
 
   var body: some View {
+    let description = text.string(.uiBaseHasNewCommits(base, commits.count))
     Button {
       showingCommits.toggle()
     } label: {
-      Text(text.string(.uiCommitsBehind(commits.count)))
-        .font(.system(size: 12)).padding(.vertical, 4).contentShape(Rectangle())
+      HStack(spacing: 4) {
+        Image(systemName: "arrow.down").font(.system(size: 9, weight: .bold))
+        Text(text.string(.uiCommitsBehind(commits.count)))
+          .font(.system(size: 11, weight: .medium)).monospacedDigit()
+      }
+      .foregroundStyle(DesignStyle.branchBehind)
+      .padding(.horizontal, 7).frame(height: 16)
+      .background(
+        DesignStyle.branchBehindTint.opacity(hovered || showingCommits ? 0.17 : 0.09), in: Capsule()
+      )
+      .frame(height: 22).contentShape(Rectangle())
     }
-    .buttonStyle(.plain).foregroundStyle(
-      hovered || showingCommits ? DesignStyle.branchBehind : DesignStyle.secondary
-    ).fixedSize()
+    .buttonStyle(.plain).fixedSize()
     .textSelection(.disabled)
     .onHover { hovered = $0 }
-    .help(text.string(.uiBaseHasNewCommits(base, commits.count)))
+    .help(description)
+    .accessibilityLabel(description)
     .accessibilityIdentifier("behind-commits-button")
     .accessibilityValue(showingCommits ? text.string(.uiExpanded) : text.string(.uiCollapsed))
     .popover(isPresented: $showingCommits, arrowEdge: .bottom) {
-      BehindCommitsPopover(base: base, commits: commits, text: text)
+      BehindCommitsPopover(title: description, commits: commits)
     }
   }
 }
 
 struct BehindCommitsPopover: View {
-  let base: String
+  let title: String
   let commits: [GitCommit]
-  let text: InterfaceText
+  private let rowHeight: CGFloat = 22
   @State private var scrollEdges = ScrollEdges()
 
   var body: some View {
@@ -81,16 +90,15 @@ struct BehindCommitsPopover: View {
 
   private func commitRow(_ commit: GitCommit, index: Int) -> some View {
     HStack(spacing: 8) {
-      CommitLaneView(index: index, count: commits.count, rowHeight: 22)
+      CommitLaneView(index: index, count: commits.count, rowHeight: rowHeight)
       Text(String(commit.id.prefix(7))).font(.system(size: 12, design: .monospaced))
         .foregroundStyle(DesignStyle.secondary).frame(width: 56, alignment: .leading).help(
           commit.id)
       Text(commit.subject).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
         .help(commit.subject)
-    }.frame(height: 22).accessibilityElement(children: .combine)
+    }.frame(height: rowHeight).accessibilityElement(children: .combine)
   }
 
-  private var title: String { text.string(.uiBaseHasNewCommits(base, commits.count)) }
   private var contentWidth: CGFloat {
     let titleWidth = (title as NSString).size(withAttributes: [
       .font: NSFont.systemFont(ofSize: 14, weight: .semibold)
@@ -107,7 +115,7 @@ struct BehindCommitsPopover: View {
   }
 
   private var listHeight: CGFloat {
-    min(300, CGFloat(commits.count) * 22)
+    min(300, CGFloat(commits.count) * rowHeight)
   }
 
   private struct ScrollEdges: Equatable {

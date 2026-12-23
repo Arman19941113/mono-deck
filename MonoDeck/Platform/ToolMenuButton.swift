@@ -13,7 +13,7 @@ struct ToolMenuButton: NSViewRepresentable {
   static func dismantleNSView(_ button: ToolMenuControl, coordinator: ()) { button.dismissMenu() }
   func updateNSView(_ button: ToolMenuControl, context: Context) {
     button.tools = tools
-    button.menuWidth = width
+    button.buttonWidth = width
     button.open = open
     button.isEnabled = enabled
     button.contentTintColor = NSColor(DesignStyle.secondary)
@@ -24,7 +24,7 @@ struct ToolMenuButton: NSViewRepresentable {
 
 final class ToolMenuControl: NSButton, NSMenuDelegate {
   var tools: [ExternalTool] = []
-  var menuWidth: CGFloat = 180
+  var buttonWidth: CGFloat = 180
   var open: (ExternalTool) -> Void = { _ in }
   private var presentedMenu: NSMenu?
 
@@ -49,7 +49,7 @@ final class ToolMenuControl: NSButton, NSMenuDelegate {
     let topPadding = (menu.size.height - rowsHeight) / 2
     let offset = 4 + topPadding
     return NSPoint(
-      x: bounds.maxX - menuWidth, y: isFlipped ? bounds.maxY + offset : bounds.minY - offset)
+      x: bounds.maxX - buttonWidth, y: isFlipped ? bounds.maxY + offset : bounds.minY - offset)
   }
 
   @objc private func showTools() {
@@ -66,6 +66,7 @@ final class ToolMenuControl: NSButton, NSMenuDelegate {
 
   func makeMenu() -> NSMenu {
     let menu = NSMenu()
+    let menuWidth = max(buttonWidth, tools.map { ToolMenuRow.idealWidth(for: $0) }.max() ?? 0)
     menu.autoenablesItems = false
     menu.showsStateColumn = false
     menu.minimumWidth = menuWidth
@@ -94,10 +95,18 @@ final class ToolMenuControl: NSButton, NSMenuDelegate {
 }
 
 private final class ToolMenuRow: NSView {
+  private static let font = NSFont.systemFont(ofSize: 13)
+  private static let labelInset: CGFloat = 48
+  private static let trailingInset: CGFloat = 16
   let tool: ExternalTool
   var highlighted = false { didSet { needsDisplay = true } }
   override var isFlipped: Bool { true }
   override var allowsVibrancy: Bool { true }
+
+  static func idealWidth(for tool: ExternalTool) -> CGFloat {
+    let width = (tool.name as NSString).size(withAttributes: [.font: font]).width
+    return labelInset + ceil(width) + trailingInset
+  }
 
   init(tool: ExternalTool, width: CGFloat) {
     self.tool = tool
@@ -120,15 +129,16 @@ private final class ToolMenuRow: NSView {
     let label = NSAttributedString(
       string: tool.name,
       attributes: [
-        .font: NSFont.systemFont(ofSize: 13),
+        .font: Self.font,
         .foregroundColor: highlighted
           ? NSColor.alternateSelectedControlTextColor : NSColor.labelColor,
         .paragraphStyle: paragraph,
       ])
     label.draw(
       in: NSRect(
-        x: 48, y: (bounds.height - label.size().height) / 2,
-        width: max(0, bounds.width - 64), height: label.size().height))
+        x: Self.labelInset, y: (bounds.height - label.size().height) / 2,
+        width: max(0, bounds.width - Self.labelInset - Self.trailingInset),
+        height: label.size().height))
   }
 
   override func mouseUp(with event: NSEvent) {

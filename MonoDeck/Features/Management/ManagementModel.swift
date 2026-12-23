@@ -470,12 +470,7 @@ final class ManagementModel {
     dismissedDeletion
       ?? .init(
         request: deleteRequest, editingGroup: pendingEdit != nil, targets: deletion,
-        resources: deletionResources, previewComplete: hasCompleteDeletionPreview,
-        terminalPaths: deletionTerminalPaths)
-  }
-  private var deletionTerminalPaths: [String] {
-    guard let root = session.record?.rootURL else { return [] }
-    return terminal.activePaths(in: root, resources: Set(deletion.map(\.resource)))
+        resources: deletionResources)
   }
   var canConfirmDelete: Bool { sheet == .delete && !busy && hasCompleteDeletionPreview }
   func confirmDelete() {
@@ -705,8 +700,6 @@ struct DeletionPresentation {
   let editingGroup: Bool
   let targets: [DeletionTarget]
   let resources: [Resource]
-  let previewComplete: Bool
-  let terminalPaths: [String]
 
   var rows: [Row] {
     let ordered = resources.filter { $0.kind != .member } + resources.filter { $0.kind == .member }
@@ -721,24 +714,6 @@ struct DeletionPresentation {
     case .group: .uiDeleteWorktreeGroup
     default: memberCount > 1 ? .dialogDeleteMemberWorktrees(memberCount) : .uiDeleteMemberWorktree
     }
-  }
-
-  var consequences: [LocalizedStringResource] {
-    guard previewComplete else { return [] }
-    if targets.allSatisfy({ !$0.exists && !$0.gitRegistered }) {
-      return [.dialogRemoveOnlyRecordEntries]
-    }
-    var messages: [LocalizedStringResource] = []
-    if targets.contains(where: { $0.resource.kind != .repository && $0.exists }) {
-      messages.append(.dialogDeleteWorktreeFiles)
-    }
-    if targets.contains(where: { $0.branch != nil }) {
-      messages.append(.dialogDeleteCheckedOutBranches)
-    }
-    if targets.contains(where: { $0.resource.kind == .repository && $0.exists }) {
-      messages.append(.messageRepositoryCloneWillBeMovedToTrash)
-    }
-    return messages
   }
 
   var progressTitle: LocalizedStringResource {

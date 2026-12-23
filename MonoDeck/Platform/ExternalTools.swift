@@ -37,6 +37,8 @@ public struct ExternalTool: Identifiable, Sendable, Equatable {
     .init(
       id: "claude", name: "Claude Code", category: "Agent",
       bundleID: "com.anthropic.claudefordesktop", icon: "ClaudeCode"),
+    .init(
+      id: "orca", name: "Orca", category: "Agent", bundleID: "com.stablyai.orca", icon: "Orca"),
   ]
 }
 
@@ -76,6 +78,10 @@ public final class ExternalTools {
     guard let id = tool.bundleID, let application = applicationURL(id) else {
       throw MonoDeckError("tool-unavailable", .isNotInstalled("\(tool.name)"))
     }
+    if tool.id == "orca" {
+      try await openOrca(application, directory: directory)
+      return
+    }
     var target = directory
     if tool.id == "xcode" {
       target = try xcodeTarget(directory)
@@ -95,6 +101,42 @@ public final class ExternalTools {
     }
     try Task.checkCancellation()
     try await openURL(target, application)
+  }
+
+  private func openOrca(_ application: URL, directory: URL) async throws {
+    // Orca's macOS document handler ignores directories. Its bundled CLI selects a worktree by path.
+    let cli = application.appending(path: "Contents/Resources/bin/orca")
+    let open = ["open", "--new-window", "--worktree", "path:\(directory.path)", "--host", "local"]
+    do {
+      try await runOrca(cli, open)
+    } catch let error as MonoDeckError where error.code == "selector_not_found" {
+      try Task.checkCancellation()
+      try checkActionDirectory(directory)
+      try await runOrca(cli, ["repo", "add", "--path", directory.path])
+      do {
+        try await runOrca(cli, open)
+      } catch {
+        try Task.checkCancellation()
+        throw WorkspaceActionIssue.orcaOpenAfterAddFailed(Git.sanitize(error.localizedDescription))
+      }
+    }
+  }
+
+  private func runOrca(_ cli: URL, _ arguments: [String]) async throws {
+    struct Failure: Decodable {
+      struct Detail: Decodable {
+        let code: String
+        let message: String
+      }
+      let error: Detail
+    }
+    var runner = git.runner
+    runner.environment.removeValue(forKey: "ORCA_CLI_COMMAND")
+    let output = try await runner.run(cli.path, arguments + ["--environment", "local", "--json"])
+    guard output.status != 0 else { return }
+    let failure = try? JSONDecoder().decode(Failure.self, from: output.stdout).error
+    let detail = failure?.message ?? String(decoding: output.stderr, as: UTF8.self)
+    throw MonoDeckError(failure?.code ?? "tool-launch-failed", Git.sanitize(detail))
   }
 
   private func xcodeTarget(_ directory: URL) throws -> URL {

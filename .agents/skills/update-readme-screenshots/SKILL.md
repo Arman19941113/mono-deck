@@ -1,13 +1,13 @@
 ---
 name: update-readme-screenshots
-description: Guide manual captures of MonoDeck mock windows, then losslessly compress and replace the README screenshots.
+description: Guide users through manual MonoDeck screenshots, then losslessly compress and replace the README images.
 ---
 
 # Update README screenshots
 
 ## Plan
 
-Run from the repository root with ImageMagick 7 and Xcode’s pngcrush. For a subset, append repository-relative PNG paths to `init`.
+Run from the repository root with ImageMagick 7 and Xcode’s pngcrush. Append repository-relative PNG paths to `init` for a subset.
 
 ```bash
 git status --short
@@ -15,48 +15,37 @@ helper=.agents/skills/update-readme-screenshots/scripts/session.py
 session=$(python3 -B "$helper" init) && python3 -B "$helper" status "$session"
 ```
 
-Keep the session path across turns. Match each planned scene to the images, alt text and context in [README.md](../../../README.md) and [README_CN.md](../../../README_CN.md). Flag missing or unsupported references before launch. Clarify only ambiguous scenes. Stop if the plan is empty.
+Keep `helper` and the printed session path across turns. Check the plan against the images and references in [README.md](../../../README.md) and [README_CN.md](../../../README_CN.md). Flag missing or unsupported references before launch. Clarify only ambiguous scenes. Stop on an empty plan.
 
-## Launch and verify the mock
+## Launch or resume
 
-Follow [temporary instance procedures](../../../DEVELOPMENT.md#cleaning-up-temporary-instances) to record processes before and after `task mock`. Use the reported `pid` and `workspace`. Set `executable` to the full Debug binary path shown by `ps -ww -p "$pid" -o command=`.
-
-```bash
-python3 -B "$helper" mock "$session" --bind "$pid" "$executable" "$workspace"
-```
-
-On resume, restore `helper` and `session`, rerun `status`, then check the mock. Also check immediately before quitting and after exit.
+Record existing instances per [temporary instance procedures](../../../DEVELOPMENT.md#cleaning-up-temporary-instances). Run `task mock -- --terminal`, then bind its reported `pid` and `workspace`.
 
 ```bash
-python3 -B "$helper" mock "$session"
+command_line=$(ps -ww -p "$pid" -o command=) &&
+  python3 -B "$helper" mock "$session" --bind "$pid" "${command_line%% --mock *}" "$workspace"
 ```
 
-Read the exit code directly, without a pipe.
+While a mock is bound, start each subsequent turn with `python3 -B "$helper" resume "$session"` to verify the instance and captures and record new helpers. Read the exit code directly.
 
-- **0** — Target the **full Debug .app path** and verify the sidebar workspace. Name or bundle ID lookup can launch the installed app.
-- **1** — No match. Confirm exit before cleanup. If captures remain, launch and bind a fresh mock in the same session.
-- **Other** — Identity uncertain. Preserve the process and data until verification succeeds.
+- **0** — Use the printed **full Debug .app path** and verify the sidebar workspace. Name or bundle ID lookup can launch the installed app.
+- **1** — The instance exited. Run cleanup. Relaunch in the same session only if captures remain.
+- **Other** — Preserve the instance and data while resolving the error.
 
-## Capture one scene at a time
+## Capture
 
-1. Reproduce the reference with the default window size and language. Leave forms unsubmitted and stop at deletion previews. Before updates, verify all remotes belong to the local fixture.
-2. Bring the window forward, verify the scene and tell the user its name and position. For the first capture, suggest **Shift-Command-4, then Space, then click the window**. Wait for the user's original PNG.
-3. Confirm the scene and full window shadow. Request a retake for clipping, tooltips or private data. Use the same plan number for retakes. Keep the sheet open until `accept` succeeds.
+Follow the plan in README order, using the default window size and language.
 
-```bash
-python3 -B "$helper" accept "$session" "$number" "$attachment"
-```
+- **Workspace home** — Click empty sidebar space (Show Workspace). Expand `feature-store-pickup` and collapse `fix-overselling`.
+- **Worktree changes** — Expand both groups. Select `feature-store-pickup` → `order-service` and open **Changes**.
 
-After collection or interruption, cancel pending actions and clean up only the verified mock unless the user wants it left running.
+1. Bring the window forward and match the reference. Tell the user the scene and its position. For the first shot, suggest **Shift-Command-4, then Space, then click the window**.
+2. **Stop and wait for the original PNG.** Check the scene and full shadow. Request a retake under the same number for clipping, tooltips or private data.
+3. Run `python3 -B "$helper" accept "$session" "$number" "$attachment"`. Keep the scene unchanged until it succeeds.
 
-## Install and finish
+## Finish
 
-Once all captures are accepted, run [session.py](scripts/session.py) to check for conflicts, [compress losslessly](scripts/optimize.sh) and replace only the planned PNGs. Skip installation on cancellation.
-
-```bash
-python3 -B "$helper" install "$session"
-```
-
-Review the diff and run `git diff --check`. On failure, keep the session, check for partial writes and resolve conflicting edits with the user before retrying.
-
-After success or explicit cancellation, remove only the temporary session directory. Preserve source files. Report original and compressed totals, checks, cleanup and any unfinished work.
+1. After collection, cancellation or interruption, run `python3 -B "$helper" cleanup "$session"` unless the user wants the mock left running. This retains captures. If cleanup fails, keep the session and follow the temporary instance procedures.
+2. Once all captures are accepted, run `python3 -B "$helper" install "$session"`. Skip on cancellation. The helper checks for conflicts and verifies [lossless compression](scripts/optimize.sh) and installed files. On failure, keep the session, check for partial writes and resolve conflicts with the user before retrying.
+3. After installation, review the diff and README references and run `git diff --check`. Repeat image checks only to investigate failures.
+4. After success or explicit cancellation, remove only the temporary session directory. Preserve source files. Report original and compressed totals, checks, cleanup and unfinished work.

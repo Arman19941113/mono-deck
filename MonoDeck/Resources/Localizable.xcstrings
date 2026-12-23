@@ -137,6 +137,23 @@
         }
       }
     },
+    "action.orcaOpenAfterAddFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The repository is in Orca, but the selected directory couldn’t be opened.\n\n%@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库已加入 Orca，但未能打开所选目录。\n\n%@"
+          }
+        }
+      }
+    },
     "action.preparing": {
       "extractionState": "manual",
       "localizations": {
@@ -256,23 +273,6 @@
         }
       }
     },
-    "dialog.deleteCheckedOutBranches": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local branches checked out in the selected linked worktrees will be deleted. Unmerged commits may become unreachable."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将删除所列链接工作树当前检出的本地分支。未合并的提交可能无法再访问。"
-          }
-        }
-      }
-    },
     "dialog.deleteMemberWorktrees": {
       "extractionState": "manual",
       "localizations": {
@@ -298,23 +298,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除 %lld 个工作树？"
-          }
-        }
-      }
-    },
-    "dialog.deleteWorktreeFiles": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deleting a linked worktree permanently removes all its files, including files ignored by Git."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除链接工作树会永久移除其中的所有文件，包括被 Git 忽略的文件。"
           }
         }
       }
@@ -417,23 +400,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入仓库"
-          }
-        }
-      }
-    },
-    "dialog.removeOnlyRecordEntries": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only the workspace entries for the targets below will be removed. No files or branches will be deleted."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅移除以下目标的工作区登记项，不会删除文件或分支。"
           }
         }
       }
@@ -5784,6 +5750,23 @@
         }
       }
     },
+    "ui.addedSetupIncomplete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added · Setup incomplete"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加 · 设置未完成"
+          }
+        }
+      }
+    },
     "ui.addingRepository": {
       "extractionState": "manual",
       "localizations": {
@@ -5848,6 +5831,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "已生效"
+          }
+        }
+      }
+    },
+    "ui.authenticationFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authentication failed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身份验证失败"
           }
         }
       }
@@ -6617,27 +6617,15 @@
       "extractionState": "manual",
       "localizations": {
         "en-US": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Behind %1$lld commit"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Behind %1$lld commits"
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld behind"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "落后 %1$lld 个提交"
+            "value": "落后 %1$lld"
           }
         }
       }
@@ -6723,6 +6711,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "配置"
+          }
+        }
+      }
+    },
+    "ui.configurationCommitted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configuration committed"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已提交配置"
           }
         }
       }
@@ -7029,6 +7034,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前分支"
+          }
+        }
+      }
+    },
+    "ui.defaultBranchUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default branch unavailable"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主分支不可用"
           }
         }
       }
@@ -7353,6 +7375,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在下载安装包…"
+          }
+        }
+      }
+    },
+    "ui.duplicateURL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate URL"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址重复"
           }
         }
       }
@@ -8729,6 +8768,23 @@
         }
       }
     },
+    "ui.pathConflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Path conflict"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "路径冲突"
+          }
+        }
+      }
+    },
     "ui.paused": {
       "extractionState": "manual",
       "localizations": {
@@ -9205,6 +9261,23 @@
         }
       }
     },
+    "ui.repositoryNameConflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository name conflict"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库名称冲突"
+          }
+        }
+      }
+    },
     "ui.repositoryURL": {
       "extractionState": "manual",
       "localizations": {
@@ -9218,6 +9291,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "仓库 URL"
+          }
+        }
+      }
+    },
+    "ui.resource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resource"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "资源"
           }
         }
       }
@@ -11224,19 +11314,19 @@
         }
       }
     },
-    "ui.workingTree2": {
+    "ui.workingTree": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Working tree: %1$@"
+            "value": "Working tree"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作树：%1$@"
+            "value": "工作树"
           }
         }
       }

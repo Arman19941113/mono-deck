@@ -123,7 +123,7 @@ import Testing
 
       model.management.prepareDelete(.group("feature"))
       await model.management.deletePreviewTask?.value
-      #expect(model.management.deletionPresentation.terminalPaths == ["worktrees/feature"])
+      #expect(model.terminal.activePaths(in: fixture.root) == ["worktrees/feature"])
       try #require(model.management.canConfirmDelete)
       model.management.confirmDelete()
       await model.operation?.value
@@ -216,7 +216,7 @@ import Testing
       #expect(quit.replies.isEmpty && !model.presentation.quitPending)
       await model.management.deletePreviewTask?.value
       #expect(model.management.canConfirmDelete)
-      #expect(model.management.deletionPresentation.terminalPaths == ["worktrees/feature"])
+      #expect(model.terminal.activePaths(in: fixture.root) == ["worktrees/feature"])
     }
   }
 

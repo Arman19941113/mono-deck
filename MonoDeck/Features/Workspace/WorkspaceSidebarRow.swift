@@ -10,12 +10,14 @@ struct WorkspaceSidebarRow: View {
   var sidebarFocused: FocusState<Bool>.Binding
   let terminalSessions: [TerminalModel.Session]
   let showTerminal: (TerminalModel.Session) -> Void
+  private let rowHeight = DesignStyle.workspaceRowHeight
+  private let statusWidth: CGFloat = 24
 
   var body: some View {
     let state = workspace.state(for: resource)
     let selected = workspace.selection == resource
     let expanded = resource.kind == .group && workspace.expandedGroups.contains(title)
-    let hasStatus = state?.available == false || state?.dirty == true
+    let unavailable = state?.available == false
     HStack(spacing: 6) {
       if resource.kind == .group {
         Button {
@@ -30,25 +32,27 @@ struct WorkspaceSidebarRow: View {
         sidebarFocused.wrappedValue = true
       } label: {
         HStack(spacing: 6) {
+          if resource.kind != .group {
+            DisclosureIcon(expanded: false).hidden()
+          }
           HStack(spacing: 6) {
             WorkspaceResourceIcon(kind: resource.kind)
-            Text(title).font(
-              .system(size: 13, weight: resource.kind == .group ? .medium : .regular)
-            )
-            .lineLimit(1)
+            Text(title).font(.system(size: 13, weight: resource.kind.labelWeight)).lineLimit(1)
             Spacer(minLength: terminalSessions.isEmpty ? 4 : 0)
           }
-          .frame(height: 28)
+          .frame(height: rowHeight)
           .help(workspace.record?.rootURL.appending(path: resource.path).path ?? resource.path)
-          .padding(.trailing, terminalSessions.isEmpty ? 0 : 24)
-          if state?.available == false {
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary).frame(width: 24)
+          .padding(.trailing, terminalSessions.isEmpty ? 0 : statusWidth)
+          if unavailable {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
+              .frame(width: statusWidth)
               .help(
                 state?.reasonMessage.map(preferences.text.message)
                   ?? preferences.text.string(.uiUnavailable)
               ).accessibilityLabel(preferences.text.string(.uiUnavailable))
-          } else if state?.dirty == true {
-            Circle().fill(.tertiary).frame(width: 7, height: 7).frame(width: 24, height: 20)
+          } else if terminalSessions.isEmpty && state?.dirty == true {
+            Circle().fill(.tertiary).frame(width: 7, height: 7)
+              .frame(width: statusWidth, height: 20)
               .accessibilityLabel(preferences.text.string(.uiWorkingTreeHasChanges))
           }
         }.contentShape(Rectangle())
@@ -61,12 +65,12 @@ struct WorkspaceSidebarRow: View {
       )
       .overlay(alignment: .trailing) {
         if let session = terminalSessions.first {
-          terminalButton(for: session).padding(.trailing, hasStatus ? 24 : 0)
+          terminalButton(for: session).padding(.trailing, unavailable ? statusWidth : 0)
         }
       }
     }
-    .padding(.leading, resource.kind == .member ? 32 : 16)
-    .frame(height: 28)
+    .padding(.leading, resource.groupName == nil ? 0 : DesignStyle.workspaceIndent)
+    .frame(height: rowHeight)
     .modifier(SidebarRowBackground(selected: selected))
     .id(resource.id)
     .contextMenu {
@@ -90,11 +94,10 @@ struct WorkspaceSidebarRow: View {
         showTerminal(session)
       }
     } label: {
-      Image(systemName: "waveform.path.ecg")
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(DesignStyle.terminalActivity)
-        .frame(width: 24, height: 24).contentShape(Rectangle())
+      Circle().fill(DesignStyle.terminalActivity).frame(width: 7, height: 7)
+        .frame(width: statusWidth, height: rowHeight).contentShape(Rectangle())
     }
+    .help(label)
     .accessibilityLabel(label)
     .accessibilityValue(terminalSessions.map(\.resource.path).sorted().joined(separator: "\n"))
   }

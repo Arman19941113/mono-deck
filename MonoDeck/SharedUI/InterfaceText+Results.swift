@@ -1,9 +1,25 @@
 import Foundation
 import MonoDeckCore
 
+extension OperationResult {
+  var resultTableHeading: LocalizedStringResource? {
+    if let branchUpdateCommand {
+      return branchUpdateCommand.targetsWorktrees ? .uiWorktreeUpdateTarget : .uiRepository
+    }
+    guard items.count > 1, status != .confirmationRequired else { return nil }
+    return switch command {
+    case "repo.import": .uiRepository
+    case "workspace.configuration.import": .uiResource
+    case "group.edit": .uiWorktreeUpdateTarget
+    default: nil
+    }
+  }
+}
+
 extension InterfaceText {
   func resultTitle(_ result: OperationResult, isWorkspaceMaintenance: Bool = false) -> String {
-    if let command = result.branchUpdateCommand, !result.items.isEmpty {
+    if let command = result.branchUpdateCommand, !result.items.isEmpty, result.status != .cancelled
+    {
       return string(command.title)
     }
     if isWorkspaceMaintenance, result.command == "workspace.open" {
@@ -34,10 +50,9 @@ extension InterfaceText {
   }
 
   func resultSummaryText(_ result: OperationResult) -> String? {
-    // The import summary includes completed repositories even when the list only shows issues.
-    let items = result.command == "repo.import" ? result.items : resultDisplayItems(result)
-    let isUpdate = result.branchUpdateCommand != nil
-    guard isUpdate ? !items.isEmpty : items.count > 1 else { return nil }
+    guard result.resultTableHeading == nil else { return nil }
+    let items = resultDisplayItems(result)
+    guard items.count > 1 else { return nil }
     var counts: [String: Int] = [:]
     for item in items {
       let status: String
@@ -51,17 +66,11 @@ extension InterfaceText {
       counts[status, default: 0] += 1
     }
     let order = ["warning", "success", "skipped", "failed", "cancelled", "not-processed"]
-    var summary = order.compactMap { status -> String? in
+    return order.compactMap { status -> String? in
       guard let count = counts[status], count > 0 else { return nil }
       let label = status == "warning" ? string(.uiWarnings) : statusText(status)
-      if isUpdate, locale == .english { return number(count) + " " + label.lowercased() }
       return label + " " + number(count)
-    }
-    // Cancellation between items can leave only completed and unprocessed rows.
-    if isUpdate, result.status == .cancelled, counts["cancelled"] == nil {
-      summary.insert(string(.uiCancelled), at: 0)
-    }
-    return summary.joined(separator: " · ")
+    }.joined(separator: " · ")
   }
 
   func resultDiagnostics(_ result: OperationResult) -> String {
@@ -70,14 +79,14 @@ extension InterfaceText {
   }
 
   func resultDisplayItems(_ result: OperationResult) -> [ItemResult] {
-    if result.command == "workspace.configuration.import" {
-      return result.items
-    }
     if result.branchUpdateCommand != nil {
       return result.items.filter {
         $0.status != .success || $0.hasWarning || !$0.effects.isEmpty
           || $0.data?["disposition"] != "up-to-date"
       }
+    }
+    if result.resultTableHeading != nil || result.command == "workspace.configuration.import" {
+      return result.items
     }
     guard result.status != .success || result.hasWarnings else { return result.items }
     return result.items.filter { $0.status != .success || $0.hasWarning }
@@ -105,6 +114,34 @@ extension InterfaceText {
     }
     return statusText(item.status.rawValue) + " · " + statusText(disposition)
   }
+
+  func batchStatus(_ item: ItemResult) -> String {
+    if item.status == .failed, item.data?["disposition"] == "added" {
+      return string(.uiAddedSetupIncomplete)
+    }
+    if item.status == .success {
+      let actions = item.effects.filter { $0.state == "applied" }.map(\.action)
+      if item.resource.kind == .workspace, actions.contains("commit-workspace-files") {
+        return string(.uiConfigurationCommitted)
+      }
+      if actions.contains("create-worktree") { return string(.uiCreated) }
+      if actions.contains("remove-record-entry") { return string(.uiOperationDeleted) }
+    }
+    if let code = item.reasonCode, let reason = Self.batchReasons[code],
+      item.status == .skipped || item.status == .failed, item.data?["disposition"] == nil
+    {
+      return statusText(item.status.rawValue) + " · " + string(reason)
+    }
+    return resultStatus(item)
+  }
+
+  private static let batchReasons: [String: LocalizedStringResource] = [
+    "repository-conflict": .uiRepositoryNameConflict,
+    "duplicate-url": .uiDuplicateURL,
+    "path-conflict": .uiPathConflict,
+    "remote-head-unavailable": .uiDefaultBranchUnavailable,
+    "authentication-failed": .uiAuthenticationFailed,
+  ]
 
   func updateStatus(_ item: ItemResult) -> String {
     guard let skip = updateSkip(item) else { return resultStatus(item) }

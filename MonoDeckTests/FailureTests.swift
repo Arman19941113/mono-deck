@@ -269,6 +269,58 @@ struct FailureTests {
     #expect(launches.count == 1)
   }
 
+  @Test(arguments: ["known", "missing", "unavailable", "add-failed", "retry-failed"])
+  @MainActor func orcaAddsOnlyMissingWorktreesAndRetriesOnce(_ scenario: String) async throws {
+    let root = TestEnvironment.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appending(path: "项目 #&+%?' folder")
+    let app = root.appending(path: "Orca.app")
+    let cli = app.appending(path: "Contents/Resources/bin/orca")
+    for folder in [directory, cli.deletingLastPathComponent()] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    let script = """
+      #!/bin/sh
+      printf '%s\\n' "$@" >> "$0.args"
+      case "\(scenario):$1" in
+        known:open) exit 0 ;;
+        unavailable:open|add-failed:repo) echo "Unavailable" >&2; exit 1 ;;
+        *:repo) touch "$0.added"; exit 0 ;;
+        missing:open) [ -f "$0.added" ] && exit 0 ;;
+      esac
+      echo '{"error":{"code":"selector_not_found","message":"Workspace not found"}}'
+      exit 1
+      """
+    try Data(script.utf8).write(to: cli)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+    let tools = ExternalTools(
+      applicationURL: { $0 == "com.stablyai.orca" ? app : nil },
+      openURL: { _, _ in Issue.record("Orca ignores directories opened as documents.") })
+    let agents = await tools.available().filter { $0.category == "Agent" }
+    let orca = try #require(agents.first { $0.id == "orca" })
+    do {
+      try await tools.open(orca, directory: directory)
+      #expect(scenario == "known" || scenario == "missing")
+    } catch WorkspaceActionIssue.orcaOpenAfterAddFailed(let detail) {
+      #expect(scenario == "retry-failed" && detail == "Workspace not found")
+    } catch let error as MonoDeckError {
+      #expect(scenario == "unavailable" || scenario == "add-failed")
+      #expect(error.message == "Unavailable")
+    }
+    let arguments = try String(contentsOf: cli.appendingPathExtension("args"), encoding: .utf8)
+    let flags = ["--environment", "local", "--json"]
+    let open =
+      ["open", "--new-window", "--worktree", "path:\(directory.path)", "--host", "local"] + flags
+    let add = ["repo", "add", "--path", directory.path] + flags
+    let expected =
+      switch scenario {
+      case "known", "unavailable": open
+      case "add-failed": open + add
+      default: open + add + open
+      }
+    #expect(arguments.split(separator: "\n").map(String.init) == expected)
+  }
+
   @Test func cliInstallationUsesLocalBinAndMigratesOnlyManagedLinks() async throws {
     let directory = TestEnvironment.temporaryDirectory.appending(
       path: "mono-deck-install-tests-\(UUID().uuidString)")
