@@ -536,7 +536,7 @@ struct RepositoryUpdateTests {
   }
 }
 
-private struct UpdateGate {
+struct UpdateGate {
   let service: WorkspaceService
   let probe: URL
   private let uploadPack: URL

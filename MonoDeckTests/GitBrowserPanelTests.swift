@@ -14,20 +14,20 @@ import Testing
     let worktree = record.memberURL("feature", "repo")
     let git = fixture.service.git
     _ = try await git.run(["commit", "--allow-empty", "-m", "Base advance"], at: worktree)
-    _ = try await git.run(["update-ref", "refs/remotes/origin/main", "HEAD"], at: worktree)
+    _ = try await git.run(["push", "origin", "HEAD:main"], at: worktree)
 
     let defaults = try fixture.makeDefaults()
     let details = GitBrowserModel(service: fixture.service, defaults: defaults)
     details.refresh(resource, in: record)
     details.selectTab(.terminal)
-    await details.waitForDetail()
+    await details.detailTask?.value
     let oldHead = try #require(details.detail.summary?.headOID)
     #expect(details.detail.summary?.head == "feature")
     #expect(details.detail.behindCommits?.isEmpty == true)
 
     _ = try await git.run(["switch", "-c", "other", "HEAD^"], at: worktree)
     details.refresh(resource, in: record, userInitiated: true)
-    await details.waitForDetail()
+    await details.detailTask?.value
 
     #expect(details.selectedTab == .terminal)
     #expect(details.detail.summary?.head == "other")
@@ -37,7 +37,7 @@ import Testing
 
     try Data("new file".utf8).write(to: worktree.appending(path: "from-terminal.txt"))
     details.selectTab(.changes)
-    await details.waitForDetail()
+    await details.detailTask?.value
     #expect(details.detail.changes?.map(\.path) == ["from-terminal.txt"])
     #expect(details.detail.changesPanel(loading: false).count == 1)
   }

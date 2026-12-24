@@ -32,17 +32,19 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
 ## Update branches
 
+MonoDeck automatically checks the remote default branch for updates. Press **⌘R** to refresh manually. Refreshing leaves your local branches and files unchanged.
+
 | Sidebar action | What it does |
 | --- | --- |
-| **Sync Default Branch** | Fast-forwards the local branch that shares the remote default branch’s name. |
-| **Follow Default Branch** | Updates the current branch from the remote default branch. Rebases only if you can still push without force. |
-| **Follow Remote Branch** | Updates the current branch from its same-name remote branch. Rebases on divergence and skips missing branches. |
+| **Sync Default Branch** | Fast-forwards the matching local branch to each repository’s remote default branch. |
+| **Follow Default Branch** | Updates the current branch from the remote default branch. Rebases on divergence only if no force push is needed. |
+| **Follow Remote Branch** | Updates the current branch from the remote branch of the same name. Rebases on divergence and skips worktrees without a match. |
 
-Both follow actions require a clean worktree, a local branch, and no Git operation in progress. Resolve conflicts and continue the rebase, or abort it. See [update rules](GLOSSARY.md#operations-and-boundaries).
+Both follow actions require a checked-out local branch, a clean worktree, and no Git operation in progress. See [update rules](GLOSSARY.md#operations-and-boundaries).
 
 ## Workspace structure
 
-`repositories/` holds each repository’s main worktree. Under `worktrees/`, each task group contains one linked worktree per selected repository.
+`repositories/` holds each repository’s main worktree. `worktrees/` groups linked worktrees by task.
 
 ```text
 example-workspace/
@@ -56,7 +58,7 @@ example-workspace/
         └── storefront-web/
 ```
 
-Expand a group in the sidebar to see its member worktrees.
+To share a workspace configuration, export or import it as YAML in Settings.
 
 ## CLI and agents
 
@@ -69,11 +71,11 @@ mono-deck group create feature-refunds --repo order-service --repo storefront-we
 
 ## Usage notes
 
-- Deleting a worktree or group permanently removes the affected worktrees and their current local branches. Uncommitted changes are lost and unmerged commits may be lost. Deleting a repository removes its worktrees and their current local branches across all groups before moving the local clone to the Trash.
+- Deleting a worktree or group permanently removes the affected worktrees and their current local branches. Uncommitted changes are lost and unmerged commits may be lost.
+- Deleting a repository removes its worktrees and their current local branches across all groups before moving the local clone to the Trash.
 - Check results after cancellation or failure. Completed changes may remain.
 - Closing a pane, switching workspaces, or deleting a checkout closes the affected terminals. Quitting or restarting MonoDeck closes all built-in terminals.
 - Creating a member worktree requires a starting commit without Git submodules.
-- Share workspace configurations by exporting or importing YAML in Settings.
 
 ### Workspace files and automatic commits
 

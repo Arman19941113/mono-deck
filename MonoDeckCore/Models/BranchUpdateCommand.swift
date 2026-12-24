@@ -21,4 +21,20 @@ public enum BranchUpdateCommand: String, Sendable {
 
 extension OperationResult {
   public var branchUpdateCommand: BranchUpdateCommand? { BranchUpdateCommand(rawValue: command) }
+
+  public func fetchedDefaultBranches(in record: WorkspaceRecord) -> Set<Resource> {
+    guard workspace == record.root, !dryRun,
+      branchUpdateCommand == .syncDefaultBranch || branchUpdateCommand == .followDefaultBranch
+    else { return [] }
+    var fetched = Set(items.filter { $0.data?["base"] != nil }.map(\.resource))
+    if branchUpdateCommand == .followDefaultBranch, reasonCode == nil {
+      // Follow Default Branch omits worktrees that were already up to date after fetching.
+      let reported = Set(items.map(\.resource))
+      fetched.formUnion(
+        record.registeredResources.filter {
+          $0.kind != .repository && !reported.contains($0)
+        })
+    }
+    return fetched
+  }
 }

@@ -357,7 +357,7 @@ import Testing
   @Test(arguments: [
     Resource.repository("repo"), Resource.member(groupName: "feature", repositoryID: "repo"),
   ])
-  func selectionReadsLocalBaseWithoutFetchingAndRefreshesCachedCommits(_ resource: Resource)
+  func selectionFetchesOnceAndRefreshesCachedCommitsDuringCooldown(_ resource: Resource)
     async throws
   {
     let fixture = try await Fixture(template: .singleRepository)
@@ -431,7 +431,7 @@ import Testing
     model.workspace.selection = nil
     await model.workspace.detailPreloadTask?.value
     let commands = try String(contentsOf: trace, encoding: .utf8).split(separator: "\n")
-    #expect(!commands.contains { $0.contains("built-in: git fetch ") })
+    #expect(commands.filter { $0.contains("built-in: git fetch ") }.count == 1)
   }
 
   @Test func behindCommitsLoadAllAndDiscardStaleComparisons() async throws {
@@ -523,6 +523,7 @@ import Testing
     #expect(visibleResources.allSatisfy { model.workspace.state(for: $0)?.dirty == true })
     await model.workspace.detailPreloadTask?.value
     await model.workspace.details.snapshotPreloadTask?.value
+    #expect(!String(decoding: try Data(contentsOf: trace), as: UTF8.self).contains("git fetch "))
     for (resource, file, head) in [
       (Resource.repository("repo"), "main.txt", "main"),
       (.group("feature"), "group.txt", "feature"),
@@ -535,7 +536,7 @@ import Testing
     }
     await model.workspace.detailPreloadTask?.value
     let commands = try String(contentsOf: trace, encoding: .utf8).split(separator: "\n")
-    #expect(!commands.contains { $0.contains("built-in: git fetch ") })
+    #expect(commands.filter { $0.contains("built-in: git fetch ") }.count == 1)
     await model.workspace.stopReads()
   }
 
@@ -572,18 +573,8 @@ import Testing
       ).status == 1)
     model.workspace.refreshDetail()
     try await waitForDetail(model)
-    #expect(
-      model.workspace.detail.summary?.hasRemotes == false
-        && model.workspace.detail.summary?.baseError == nil)
-    #expect(
-      model.workspace.details.pendingFailure?.error.code == "base-unavailable"
-        && model.workspace.details.pendingFailure?.keepsPreviousResult == true)
+    #expect(model.workspace.details.pendingFailure == nil)
     #expect(model.workspace.detail.changes?.map(\.path) == ["group.txt"])
-
-    _ = try await fixture.service.git.run(
-      ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], at: path)
-    model.workspace.refreshDetail()
-    try await waitForDetail(model)
     #expect(model.workspace.detail.summary?.base == "origin/main")
     #expect(model.workspace.detail.uniqueCommits?.map(\.subject) == ["group change"])
 

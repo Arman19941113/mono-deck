@@ -5,6 +5,96 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct ActivationReadSchedulingTests {
+  @Test func automaticFetchSharesCooldownAndManualRefreshDiscoversANewDefault() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try f.service.store.load(f.root)
+    let git = f.service.git
+    let source = f.directory.appending(path: "source")
+    let path = record.repositoryDirectoryURL("repo")
+    let original = try #require(await git.oid("HEAD", at: path))
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
+    let details = GitBrowserModel(
+      service: f.service, defaults: try f.makeDefaults(), now: { clock.now },
+      diagnostics: counts.diagnostics)
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    details.refresh(.repository("repo"), in: record)
+    await details.detailTask?.value
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: source)
+    _ = try await git.run(["push", f.remoteURL, "HEAD:main"], at: source)
+    clock.advance(.seconds(299))
+    details.refresh(member, in: record)
+    await details.detailTask?.value
+    #expect(counts.count("detail.fetch") == 1 && details.detail.summary?.baseOID == original)
+    clock.advance(.seconds(1))
+    details.activate(member, in: record)
+    await details.detailTask?.value
+    #expect(counts.count("detail.fetch") == 2)
+    #expect(details.detail.behindCommits?.map(\.subject) == ["upstream"])
+    _ = try await git.run(["push", f.remoteURL, "HEAD:trunk"], at: source)
+    _ = try await git.run(
+      ["symbolic-ref", "HEAD", "refs/heads/trunk"], at: f.directory.appending(path: "repo.git"))
+    details.refresh(member, in: record, userInitiated: true)
+    details.refresh(member, in: record, userInitiated: true)
+    await details.detailTask?.value
+    #expect(counts.count("detail.fetch") == 3 && details.detail.summary?.base == "origin/trunk")
+    details.refresh(.repository("repo"), in: record)
+    await details.detailTask?.value
+    #expect(details.detail.summary?.base == "origin/trunk" && counts.count("detail.fetch") == 3)
+    #expect(try await git.oid("HEAD", at: path) == original)
+    #expect(try await git.oid("HEAD", at: record.memberURL("feature", "repo")) == original)
+  }
+
+  @Test func failedFetchKeepsLocalChangesAndOnlyReportsManualFailures() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    try Data("pending".utf8).write(to: path.appending(path: "pending.txt"))
+    try FileManager.default.moveItem(
+      at: f.directory.appending(path: "repo.git"), to: f.directory.appending(path: "offline.git"))
+    let counts = RepositoryReadCounts()
+    let details = GitBrowserModel(
+      service: f.service, defaults: try f.makeDefaults(), diagnostics: counts.diagnostics)
+    let resource = Resource.repository("repo")
+    details.refresh(resource, in: record)
+    await details.detailTask?.value
+    details.selectTab(.terminal)
+    details.selectTab(.changes)
+    await details.detailTask?.value
+    #expect(counts.count("detail.fetch") == 1 && details.pendingFailure == nil)
+    #expect(details.detail.changes?.map(\.path) == ["pending.txt"])
+    details.refresh(resource, in: record, userInitiated: true)
+    await details.detailTask?.value
+    #expect(
+      counts.count("detail.fetch") == 2 && details.failureForPresentation?.userInitiated == true)
+    #expect(details.detail.changes?.map(\.path) == ["pending.txt"])
+  }
+
+  @Test(arguments: [BranchUpdateCommand.syncDefaultBranch, .followDefaultBranch])
+  func branchUpdatesStartTheSharedFetchCooldown(_ command: BranchUpdateCommand) async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try f.service.store.load(f.root)
+    let counts = RepositoryReadCounts()
+    let model = AppModel(
+      defaults: try f.makeDefaults(), service: f.service, diagnostics: counts.diagnostics)
+    model.workspace.record = record
+    let result =
+      command == .syncDefaultBranch
+      ? await f.service.updateRepositories(at: f.root)
+      : await f.service.updateWorktrees(at: f.root)
+    model.workspace.invalidateResources(after: result)
+    model.workspace.selection = .repository("repo")
+    await model.workspace.details.detailTask?.value
+    #expect(model.workspace.detail.summary?.base == "origin/main")
+    #expect(counts.count("detail.fetch") == 0)
+    await model.workspace.stopReads()
+  }
+
   @Test(arguments: [Resource.repository("repo"), Resource.group("feature")], [false, true])
   func startupMaintenanceOnlyRereadsDetailsAffectedByItsChanges(
     _ resource: Resource, _ changesWorkspaceGit: Bool
@@ -107,7 +197,8 @@ import Testing
       let reads = counts.count("detail.read")
       clock.advance(.milliseconds(9_999))
       details.refresh(resource, in: record)
-      #expect(details.detailTask == nil && !details.snapshotLoading)
+      #expect(!details.snapshotLoading)
+      await details.detailTask?.value
       #expect(details.detail.summary != nil && details.detail.uniqueCommits != nil)
       #expect(counts.count("detail.read") == reads && counts.count("detail.selection.hit") == 1)
 

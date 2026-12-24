@@ -115,11 +115,11 @@ struct GitBrowserView<TerminalContent: View>: View {
         Color.clear.frame(height: 22).accessibilityElement()
           .accessibilityLabel(preferences.text.string(.uiLoadingSummary))
       }
-      Spacer(minLength: 0)
       if workspace.detailLoading, selectedTab == .terminal || workspace.detail.summary != nil {
         ProgressView().controlSize(.mini)
           .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
       }
+      Spacer(minLength: 0)
     }
   }
 

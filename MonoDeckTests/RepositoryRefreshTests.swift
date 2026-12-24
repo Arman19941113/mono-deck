@@ -6,6 +6,34 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct RepositoryRefreshTests {
+  @Test func switchingSelectionCancelsFetchAfterPublishingLocalDetails() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareEmptyGroup("other")
+    let record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    let gate = try UpdateGate(f)
+    try await gate.configure(path)
+    try Data("pending".utf8).write(to: path.appending(path: "pending.txt"))
+    let details = GitBrowserModel(service: gate.service, defaults: try f.makeDefaults())
+    details.refresh(.repository("repo"), in: record, userInitiated: true)
+    do {
+      try await gate.waitForStarts(1)
+      let fetching = try #require(details.detailTask)
+      #expect(details.detailLoading && details.detail.changes?.map(\.path) == ["pending.txt"])
+      details.refresh(.group("other"), in: record)
+      await fetching.value
+      await details.detailTask?.value
+      #expect(fetching.isCancelled && details.pendingFailure == nil)
+      #expect(details.detail.summary?.head == "other" && !details.detailLoading)
+    } catch {
+      try? gate.releaseAll()
+      details.stop()
+      await details.waitForReads()
+      throw error
+    }
+  }
+
   @Test(arguments: [false, true])
   func cancelledBackgroundScanDrainsBeforeStopOrWrites(_ startsWrite: Bool) async throws {
     let f = try await Fixture(template: .singleRepository)

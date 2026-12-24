@@ -31,7 +31,11 @@ final class WorkspaceModel {
   }
   let details: GitBrowserModel
   enum MaintenanceState { case pending, maintaining, ready, failed }
-  var maintenanceState: MaintenanceState = .ready
+  var maintenanceState: MaintenanceState = .ready {
+    didSet {
+      details.defersFetch = maintenanceState == .pending || maintenanceState == .maintaining
+    }
+  }
   private(set) var maintenanceFailure: OperationResult?
   private(set) var maintenanceFailurePending = false
   @ObservationIgnored var onMaintenanceFailure: (() -> Void)?
@@ -795,6 +799,7 @@ final class WorkspaceModel {
 
   func invalidateResources(after outcome: OperationResult, ignoring actions: Set<String> = []) {
     guard let record else { return }
+    details.recordDefaultBranchFetches(outcome.fetchedDefaultBranches(in: record), in: record)
     let changed = outcome.items.filter { $0.effects.contains { !actions.contains($0.action) } }.map(
       \.resource)
     let repositories = Set(changed.compactMap(\.repositoryID))

@@ -4,59 +4,57 @@
 
 ### Model responsibilities and lifecycle
 
-- Before writing, pause related reads and wait for cancellation to finish so reads and writes cannot overlap. When switching workspaces or quitting, cancel tasks tied to the current context as needed and wait for cleanup to prevent stale results from being published. See [WorkspaceModel](MonoDeck/Features/Workspace/WorkspaceModel.swift) and [AppModel](MonoDeck/App/AppModel.swift).
-- Workspace changes are blocked while a management form or deletion confirmation is open. Repository addition and worktree group creation forms stay bound to the workspace that was current when they opened; group editing is dismissed if the workspace changes through internal coordination. When creating a group, Core revalidates the selected repository identities under the lock to catch stale selections. See [ManagementModel](MonoDeck/Features/Management/ManagementModel.swift) and [WorktreeGroupService](MonoDeckCore/Workflows/WorktreeGroupService.swift).
+[WorkspaceModel](MonoDeck/Features/Workspace/WorkspaceModel.swift) must pause related reads and await cancellation before writes. On workspace switches and shutdown, [AppModel](MonoDeck/App/AppModel.swift) cancels work tied to the old context and waits for cleanup. Check the workspace and selection before publishing results.
+
+[ManagementModel](MonoDeck/Features/Management/ManagementModel.swift) blocks workspace switching during forms and deletion confirmation. Bind repository addition and group creation to the original workspace. Dismiss group editing on an internal switch. [WorktreeGroupService](MonoDeckCore/Workflows/WorktreeGroupService.swift) revalidates selected repository identities under lock before creation.
 
 ### Git reads and caching
 
-- Git Browser and CLI queries read only local data. The app's submodule visibility rules apply to browsing. Write safety checks use live Git state. See [GitInspection](MonoDeckCore/Infrastructure/Git/GitInspection.swift).
-- [GitBrowserModel](MonoDeck/Features/GitBrowser/GitBrowserModel.swift) prioritizes the selected resource over background reads. It can display a saved snapshot while checking the current local state. If history fails to load, the detail pane keeps the last complete snapshot for that checkout when available. The sidebar can still show the latest working tree status. Check the selection and workspace again before publishing results.
-- [RepositoryHistoryReader](MonoDeckCore/Workflows/RepositoryHistoryReader.swift) reads unique and behind commits concurrently. It checks [history state](MonoDeckCore/Workflows/RepositoryHistoryCache.swift) before and after the comparison. A successful range can be reused in memory if the other range fails. Only complete comparisons go to [RepositoryDiskCache](MonoDeckCore/Infrastructure/Persistence/RepositoryDiskCache.swift).
-- Set `MONO_DECK_READ_DIAGNOSTICS=1` in the target process's environment to see read phases, command counts, and cache statistics on stderr. See [RepositoryReadDiagnostics](MonoDeckCore/Models/RepositoryReadDiagnostics.swift).
+- **Refresh.** Show local details first. [BranchFetch](MonoDeckCore/Workflows/BranchFetch.swift) fetches the selected repository's default branch through its main worktree. All worktrees in a repository share a five-minute cooldown for automatic fetches, even after failure. ⌘R bypasses the cooldown and joins any in-flight fetch. A changed base invalidates details across the repository. Sidebar preloads and CLI inspection stay local. Write safety checks use live [Git state](MonoDeckCore/Infrastructure/Git/GitInspection.swift).
+- **Scheduling.** [GitBrowserModel](MonoDeck/Features/GitBrowser/GitBrowserModel.swift) prioritizes the current selection. It can show a saved snapshot during refresh. If history fails, keep the checkout's last complete details when available. The sidebar can still show newer local changes.
+- **Cache.** [RepositoryHistoryReader](MonoDeckCore/Workflows/RepositoryHistoryReader.swift) reads both commit ranges concurrently and checks [history state](MonoDeckCore/Workflows/RepositoryHistoryCache.swift) before and after. A single successful range can be reused in memory. Only complete comparisons reach the [disk cache](MonoDeckCore/Infrastructure/Persistence/RepositoryDiskCache.swift).
+- **Diagnostics.** Set `MONO_DECK_READ_DIAGNOSTICS=1` on the target process to log [read phases, command counts, and cache statistics](MonoDeckCore/Models/RepositoryReadDiagnostics.swift) to stderr.
 
 ### Workspace loading and maintenance
 
-- Automatic refreshes and workspace record change notifications trigger read-only synchronization. Maintenance handles directory repair, workspace record cleanup, and bundled workflow synchronization. See [WorkspaceModel](MonoDeck/Features/Workspace/WorkspaceModel.swift) for refresh scheduling and failure recovery, and [Workspace files and automatic commits](README.md#workspace-files-and-automatic-commits) for the impact on users.
-- Automatic commits require a local branch and include only the specified files, preserving the user's other staged changes. Adding a repository rechecks commit prerequisites before moving the repository into the workspace to avoid leaving partial changes when the branch is unsuitable. See [RepositoryService](MonoDeckCore/Workflows/RepositoryService.swift) and [GitWorkspace](MonoDeckCore/Infrastructure/Git/GitWorkspace.swift).
+[Automatic record synchronization](MonoDeck/Features/Workspace/WorkspaceModel.swift) is read-only. Maintenance repairs directories, cleans the record, and syncs bundled workflows. [Automatic commits](README.md#workspace-files-and-automatic-commits) require a local branch and [preserve unrelated staged changes](MonoDeckCore/Infrastructure/Git/GitWorkspace.swift). [RepositoryService](MonoDeckCore/Workflows/RepositoryService.swift) rechecks these prerequisites before moving a clone into the workspace.
 
 ### Startup and settings
 
-- At startup, restore the saved workspace and current detail view through read-only operations before running maintenance, so browsing can begin sooner. See [AppModel](MonoDeck/App/AppModel.swift) and [AppDelegate](MonoDeck/App/AppDelegate.swift) for startup and shutdown coordination.
-- Initialize or recover a missing workspace record only after onboarding confirmation or a manual workspace switch in Settings. Preserve corrupt records and records with unsupported versions. See [SetupModel](MonoDeck/Features/Setup/SetupModel.swift) and [WorkspaceRecovery](MonoDeckCore/Workflows/WorkspaceRecovery.swift).
+At [startup](MonoDeck/App/AppModel.swift), restore the saved workspace and selection with read-only operations before maintenance. Only initialize or [recover a missing record](MonoDeckCore/Workflows/WorkspaceRecovery.swift) after [Setup confirmation](MonoDeck/Features/Setup/SetupModel.swift) or a manual switch in Settings. Preserve corrupt and unsupported records.
 
 ### Automatic updates
 
-- Download and install updates after user confirmation. The app completes shutdown preparation and confirms that the independent installer is ready before quitting. The installer then replaces and relaunches the app. See [AppUpdateModel](MonoDeck/Features/Updates/AppUpdateModel.swift), [AppUpdateInstaller](MonoDeckCore/Infrastructure/AppUpdateInstaller.swift), and [CI and package requirements](#ci-and-package-requirements).
+[AppUpdateService](MonoDeckCore/Infrastructure/AppUpdateService.swift) checks GitHub's latest-release asset `MonoDeck-update.json` for newer stable versions. Only HTTP 404 triggers a fallback to the Releases API. Invalid manifests and other HTTP failures are errors.
+
+[AppUpdateModel](MonoDeck/Features/Updates/AppUpdateModel.swift) requires user confirmation before downloading and installing. Verify the DMG size and SHA-256 digest. Quit only after shutdown preparation and confirmation that the [independent installer](MonoDeckCore/Infrastructure/AppUpdateInstaller.swift) is ready to replace and relaunch the app.
 
 ### CLI and domain contracts
 
-- See [External data and CLI contract](GLOSSARY.md#external-data-and-cli-contract) for public formats, previews, and confirmation rules.
-- Workspace YAML import clones outside the workspace lock so network waits do not hold it. Revalidate the workspace record and target paths under the lock before publishing changes. Retries can reuse verified worktrees. See [YAMLService](MonoDeckCore/Workflows/YAMLService.swift) and [WorktreeGroupService](MonoDeckCore/Workflows/WorktreeGroupService.swift).
-- During deletion, revalidate Git ownership and authorized targets under the lock to prevent accidental deletion based on a stale preview. When eligible, defer physical file cleanup to the background to shorten the synchronous wait. See [DeletionService](MonoDeckCore/Workflows/DeletionService.swift) and [WorktreeCleanup](MonoDeckCore/Infrastructure/FileSystem/WorktreeCleanup.swift).
+See [External data and CLI contract](GLOSSARY.md#external-data-and-cli-contract) for formats and authorization.
+
+- [YAML import](MonoDeckCore/Workflows/YAMLService.swift) clones outside the workspace lock. Revalidate the record and target paths under lock before applying changes. Retries may reuse verified worktrees.
+- [Deletion](MonoDeckCore/Workflows/DeletionService.swift) revalidates Git ownership and authorized targets under lock. Eligible [file cleanup](MonoDeckCore/Infrastructure/FileSystem/WorktreeCleanup.swift) runs in the background.
 
 ## Building, running, and debugging
 
-Run these commands from the repository root with a full Xcode installation, including the command line tools, and Task 3. See [CI](.github/workflows/ci.yml) and the [Xcode project](MonoDeck.xcodeproj/project.pbxproj) for the toolchain and deployment target.
+Install Task 3 and full Xcode with its command line tools. Run [tasks](Taskfile.yml) from the repository root. See [CI](.github/workflows/ci.yml) for the toolchain and the [Xcode project](MonoDeck.xcodeproj/project.pbxproj) for the deployment target.
 
-| Purpose | Command |
+**Prefer an isolated mock.** Without a mock, `run`, `debug`, `logs`, and `telemetry` stop existing MonoDeck instances first. Debug builds share workspace data, locks, and the CLI with release builds. Quitting a mock stops foreground tasks in demo and user-created panes without confirmation.
+
+| Command | Purpose |
 | --- | --- |
-| Launch and activate an isolated temporary Git scenario | `task mock` |
-| Preview running terminal tasks in the same scenario | `task mock -- --terminal` |
-| Verify startup in isolation, print the PID, and leave the instance running | `task verify -- --mock linked-worktree-selected` |
-| Launch the development build | `task run` |
-| Clear the saved workspace selection and launch the development build | `task run -- --reset` |
+| `task mock` | Open a temporary Git workspace. Add `-- --terminal` for active terminal sessions. |
+| `task verify -- --mock linked-worktree-selected` | Check process launch only, print the PID, and leave the app running. |
+| `task run` | Launch the development build. Add `-- --reset` to clear the saved workspace selection. |
 
-- The terminal preview runs `/bin/sleep 3600` in four built-in terminals. Click a green dot to open a member’s terminal or expand the collapsed group. Ctrl-C ends one demo session. Quitting stops foreground tasks in both demo and user-created panes without confirmation.
-- Startup verification only checks that the app process launches. Before launching, review [Key risks](AGENTS.md#key-risks). After verification, follow [Cleaning up temporary instances](#cleaning-up-temporary-instances).
-- Append `-- --mock linked-worktree-selected` to `task debug`, `task logs`, or `task telemetry` to use the mock scenario. Enter `run` in LLDB to launch. Logs are scoped to the current instance's PID. Once collection starts, Ctrl-C stops only the log stream. For full build output, pass `--verbose` after the Task argument separator, as in `task debug -- --mock linked-worktree-selected --verbose`.
-- Mock launches reuse development build artifacts by default. Set `MONO_DECK_DERIVED_DATA_PATH` to a dedicated path when you need separate artifacts. Use `task --dry --verbose <task>` to inspect the command. See [Taskfile.yml](Taskfile.yml) and [build_and_run.sh](script/build_and_run.sh) for tasks and arguments.
-- The Task build, test, and package commands approve [the pinned SwiftTerm build plugin](script/swiftpm_plugins.json) in a temporary Xcode profile. For a build started directly in Xcode, approve `SwiftTermBuildInfoPlugin` when prompted. When updating SwiftTerm, review its build plugin and update the fingerprint alongside `Package.resolved`.
+- Append `-- --mock linked-worktree-selected` to `task debug`, `task logs`, or `task telemetry` for isolation. Enter `run` in LLDB. Ctrl-C stops the PID-scoped log stream only. [Clean up temporary instances](#cleaning-up-temporary-instances) after verification.
+- Inspect commands with `task --dry --verbose <task>`. For full [build output](script/build_and_run.sh), use `task debug -- --mock linked-worktree-selected --verbose`. Set `MONO_DECK_DERIVED_DATA_PATH` to isolate build artifacts.
+- Task builds, tests, and packaging approve the [pinned SwiftTerm plugin](script/swiftpm_plugins.json) in a temporary Xcode profile. In Xcode, approve `SwiftTermBuildInfoPlugin` when prompted. Review the plugin and update its fingerprint alongside `Package.resolved` when upgrading SwiftTerm.
 
 ## Formatting Swift code
 
-Use `task format` to format all Swift source directories, or `task format -- <path>` to format a specific file or directory. Both use the default `swift-format` settings from the selected Xcode toolchain.
-
-Run `task format:check` to check Swift files in `MonoDeck`, `MonoDeckCore`, `MonoDeckCLI`, `MonoDeckTests`, and `script`. The `Format` job runs the same check on pull requests.
+Use `task format` for all Swift sources or `task format -- <path>` for a file or directory. Run `task format:check` for the same `swift-format` check as pull requests.
 
 ## Running and diagnosing tests
 
@@ -71,11 +69,10 @@ See [Verification and delivery](AGENTS.md#verification-and-delivery) for test sc
 | Run standalone Python script tests (no Xcode required) | `python3 -B -m unittest discover -s script/tests -v` |
 | Run the opt-in Git read and cache benchmarks | `TEST_RUNNER_MONO_DECK_READ_BENCHMARK=1 task test TEST_FILTER=MonoDeckTests/RepositoryReadPerformanceTests` |
 
-- `task test` runs the Swift suite, including AppKit integration, Swift cancellation propagation, and the update manifest contract. Pure shell and Python behavior is tested separately under `script/tests` using the Python standard library. These tests need no Xcode; macOS process lookup, lifecycle, and test-runner cleanup cases require macOS and are explicitly skipped on Linux. Run both suites when changing shared scripts or fixtures.
-- In the sandbox, use read-only checks to verify write access to the user-level SwiftPM cache. If elevated permissions are required, request them on the first test run.
-- A run fails if it finds no tests or skips every test, except when enumerating tests. On failure, check the full log at the path reported in the output. Append `-- --verbose` to stream the log. The runner removes result bundles by default. If it cannot verify test environment cleanup, it preserves the artifacts and returns a failure.
-- The [test runner](script/run_tests.py) and [mock workspace setup](script/prepare_mock_workspace.py) share [process group management](script/process_groups.py). [TestTaskTests](MonoDeckTests/TestTaskTests.swift) and [MockWorkspacePreparationTests](MonoDeckTests/MockWorkspacePreparationTests.swift) cover cancellation and cleanup.
-- The benchmarks write `BENCHMARK` records with timings, Git command counts, and cache statistics to the test log.
+Run both suites when changing shared scripts or fixtures. Linux skips macOS-specific process and cleanup tests. For cancellation and cleanup, see the [test runner](script/run_tests.py) and [mock setup](script/prepare_mock_workspace.py), which share [process group management](script/process_groups.py).
+
+- Except during enumeration, zero tests or all skipped tests fail the run. Check the reported log or append `-- --verbose` to stream it. Look for `BENCHMARK` records for timings, Git command counts, and cache statistics.
+- Result bundles are removed by default. If cleanup cannot be verified, the runner preserves artifacts and fails the run.
 
 ## Cleaning up temporary instances
 
@@ -85,25 +82,31 @@ See [Verification and delivery](AGENTS.md#verification-and-delivery) for test sc
 
 ## Packaging and releases
 
-- Maintain the product version and build number in [Version.xcconfig](Version.xcconfig). `task package` builds and packages the arm64 DMG and opens it automatically when `CI` is unset or empty. See [generate_version.sh](script/generate_version.sh) and [package_app.sh](script/package_app.sh).
-- Run `task package` on Apple Silicon. On macOS 27 and later, it uses `diskutil image create` because macOS 27 deprecates `hdiutil create`. On macOS 26, it uses `hdiutil create`.
-- The [release skill](.agents/skills/release-mono-deck/SKILL.md) checks `main` and release tags on `upstream` or, if absent, `origin`. It requires one of these remotes, updates only `Version.xcconfig` and `CHANGELOG.md`, and verifies the local commit.
-- The user decides whether to push the branch and whether to open a PR. The [PR skill](.agents/skills/pr-to-monodeck/SKILL.md) takes its target from the fetch URL of the local `upstream` remote and requires that remote to be configured. Merging a PR that increases the product version and build number authorizes automatic publication by the Release workflow. Retain the administrator's PR-only bypass mode.
+### Local packaging
+
+Maintain the product version and build number in [Version.xcconfig](Version.xcconfig). On Apple Silicon, `task package` [builds the arm64 DMG](script/package_app.sh) and opens it when `CI` is unset or empty.
+
+Set `GITHUB_REPOSITORY=OWNER/REPO` at build time for [automatic updates](#automatic-updates) and the About link. GitHub Actions sets it automatically. An empty or missing value disables network checks and the link, and the app reports it is up to date. Use the publishing repository when [generating the manifest](script/update_manifest.py) manually.
 
 ### CI and package requirements
 
-- The [CI workflow](.github/workflows/ci.yml) runs `Format`, `Build`, and Ubuntu-based `Script Tests` in parallel on pull requests. After script tests pass, the required `Test` job runs all Python script tests on macOS before the Swift suite. A Python failure stops the job. `Build` uploads the arm64 DMG to the workflow run. To run CI manually, select `all`, `test`, or `build` in the Actions tab; `test` includes script tests. The default is `all`.
-- Set `GITHUB_REPOSITORY=OWNER/REPO` at build time to enable updates from that repository's Releases and show its link in the About panel. GitHub Actions supplies this variable automatically. If it is unset or empty, the app reports that it is up to date, skips network checks, and omits the repository link.
-- When generating an update manifest manually, set `GITHUB_REPOSITORY=OWNER/REPO` to the repository that will publish the DMG.
-- The [Release workflow](.github/workflows/release.yml) uses a `Version.xcconfig` path filter on pushes to `main`, including in forks with Actions enabled. The push that creates `main` can publish the initial release. Subsequent releases require increasing both the product version and build number. Every release requires matching changelog notes. The workflow packages and tests the exact pushed commit in parallel. `Release Test` runs the Python script tests on macOS before the Swift suite, and either suite failing blocks publication. After both packaging and tests pass, the workflow creates its annotated `vX.Y.Z` tag and publishes the DMG and update manifest in the repository running the workflow. Tag pushes do not trigger the Release workflow.
-- Tag creation and publication happen in the same workflow using `GITHUB_TOKEN`, so no PAT, GitHub App, or branch-protection bypass is needed. Later `main` pushes do not cancel an active release, and publishing the same version is serialized.
-- Retry failures with **Re-run failed jobs** on the original Release run to retain its commit and version. Existing tags must point to that exact commit and are never replaced. Publishing uploads both assets to a draft before making it public; a failed upload can leave the tag and draft in place. A retry reuses them, and an already published release with both assets is left unchanged. Conflicting tags or a published release missing assets require manual investigation. A newer stable tag prevents publishing an older version.
-- The [release tests](script/tests/test_release_workflow.py) exercise [release selection, tag validation, and draft recovery](script/release_workflow.py) with temporary local repositories and a simulated GitHub CLI. See [Running and diagnosing tests](#running-and-diagnosing-tests) for the Python command.
-- The Release workflow publishes `MonoDeck-update.json` alongside the DMG, with its size and SHA-256 digest generated by [update_manifest.py](script/update_manifest.py). Update checks download this manifest through GitHub's latest-release asset link without using the REST API quota. Only a missing manifest (HTTP 404) falls back to the API for older releases; other HTTP failures and invalid manifests remain errors. Checks accept only newer stable releases. Automatic installation requires a valid SHA-256 digest for the asset and verifies the downloaded file's size and digest. See [AppUpdateService](MonoDeckCore/Infrastructure/AppUpdateService.swift) and [AppUpdateInstaller](MonoDeckCore/Infrastructure/AppUpdateInstaller.swift).
+[Pull request CI](.github/workflows/ci.yml) checks formatting, builds the arm64 DMG, runs Python tests on Ubuntu and macOS, and runs the Swift suite on macOS. Download the DMG from the workflow run. Manual runs accept `all` (default), `test` (including script tests), or `build`.
+
+### Release workflow
+
+- The [release skill](.agents/skills/release-mono-deck/SKILL.md) checks `main` and tags on `upstream` or, if absent, `origin`. It updates only `Version.xcconfig` and `CHANGELOG.md` and verifies the local commit. The user decides separately whether to push and whether to open a PR. The [PR skill](.agents/skills/pr-to-monodeck/SKILL.md) requires the `upstream` fetch URL. Retain the administrator's PR-only bypass mode.
+- **Merging a version bump into `main` authorizes publication.** The [Release workflow](.github/workflows/release.yml) runs on pushes to `main` touching `Version.xcconfig`, including in forks with Actions enabled. Creating `main` can publish the initial release. Later releases require increases to both version and build number. All releases require matching changelog notes. Tag pushes do not trigger publication.
+- Packaging and both test suites must pass on the pushed commit. The workflow uses `GITHUB_TOKEN` to create an annotated `vX.Y.Z` tag and publish the DMG and `MonoDeck-update.json` in the repository running the workflow. Later pushes leave active runs intact. Publication is serialized per version.
+
+### Release recovery
+
+Use **Re-run failed jobs** on the original run to keep its commit and version. A failed upload may leave a tag and draft. [Retries](script/release_workflow.py) reuse them only if the tag points to the original commit. Tags are never replaced. A complete public release stays unchanged.
+
+Investigate conflicting tags or missing public assets manually. A newer stable tag blocks older versions. [Release tests](script/tests/test_release_workflow.py) cover these cases with local repositories and a simulated GitHub CLI.
 
 ## Maintaining documentation and prompts
 
-- Write repository documentation and prompts in English. Retain the glossary's Simplified Chinese term column alongside the English definitions. Keep [README.md](README.md) and its Simplified Chinese counterpart [README_CN.md](README_CN.md) in sync, with language links near the top of both.
-- Document product usage and user-facing risks in the README files, domain terms and public fields in [GLOSSARY.md](GLOSSARY.md), and repository collaboration conventions in [AGENTS.md](AGENTS.md). Use this guide for development entry points and cross-module constraints. Refer to the implementation and tests for specific rules and arguments.
-- When changing the CLI contract, review the usage docs, bundled workflow, and [CLIContractTests](MonoDeckTests/CLIContractTests.swift). When changing prompts, review the description, default prompt, and invocation policy together. See the [bundled workflow](MonoDeck/Resources/mono-deck-workflow/SKILL.md), [bundled workflow configuration](MonoDeck/Resources/mono-deck-workflow/agents/openai.yaml), and [release skill configuration](.agents/skills/release-mono-deck/agents/openai.yaml).
-- For documentation-only changes, verify paths, commands, section links, and `git diff --check`.
+Follow the [documentation principles](AGENTS.md#documentation). For documentation-only changes, verify paths, commands, section links, and `git diff --check`.
+
+- For CLI changes, review both READMEs, the [CLI contract](GLOSSARY.md#external-data-and-cli-contract), the [bundled workflow](MonoDeck/Resources/mono-deck-workflow/SKILL.md), and [CLIContractTests](MonoDeckTests/CLIContractTests.swift).
+- For prompt changes, review the description, default prompt, and invocation policy together in the relevant configuration, such as the [bundled workflow](MonoDeck/Resources/mono-deck-workflow/agents/openai.yaml) or [release skill](.agents/skills/release-mono-deck/agents/openai.yaml).

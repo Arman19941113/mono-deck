@@ -407,6 +407,7 @@ struct Fixture: Sendable {
     try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
     var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
     environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    environment["GIT_ALLOW_PROTOCOL"] = "file"
     environment["GIT_CONFIG_GLOBAL"] = directory.appending(path: "gitconfig").path
     environment["GIT_AUTHOR_NAME"] = "MonoDeck Test"
     environment["GIT_AUTHOR_EMAIL"] = "test@example.invalid"

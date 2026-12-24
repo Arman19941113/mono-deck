@@ -1,6 +1,42 @@
 import Foundation
 
 extension WorkspaceService {
+  public func refreshDefaultBranch(in context: ResourceReadContext, comparing summary: GitSummary)
+    async -> (needsRefresh: Bool, error: MonoDeckError?)
+  {
+    do {
+      guard let result = try await fetchDefaultBranch(in: context) else { return (false, nil) }
+      return (
+        result.changed || result.defaultChanged || summary.base != result.branch.trackingName
+          || summary.baseOID != result.oid, nil
+      )
+    } catch let failure as RemoteFetchFailure {
+      // A tracking ref may already have moved before updating origin/HEAD failed.
+      return (!failure.effects.isEmpty, failure.error)
+    } catch {
+      return (false, .wrap(error))
+    }
+  }
+
+  private func fetchDefaultBranch(in context: ResourceReadContext) async throws -> FetchedBranch? {
+    try checkCancellation()
+    let record = try store.load(context.workspace.rootURL)
+    guard context.isValid(in: record) else {
+      throw MonoDeckError("repository-changed", .repositoryChangedDuringUpdate)
+    }
+    // All linked worktrees share the main worktree's remote-tracking refs.
+    let main = try record.checkedMainWorktreeURL(for: context.resource)
+    guard let origin = try await resolvedOriginURL(at: main) else { return nil }
+    if let repository = record.repositories.first(where: { $0.id == context.resource.repositoryID })
+    {
+      try await git.checkFetchOrigin(repository.url, at: main)
+    } else if try await git.configuredFetchOriginURL(at: main) == nil {
+      return nil
+    }
+    try validateReadContext(context)
+    return try await fetchDefaultBranch(at: main, origin: origin)
+  }
+
   func fetchDefaultBranch(at path: URL, origin: String) async throws -> FetchedBranch {
     let repository = try FetchRepository(path: path, origin: origin)
     try await repository.validate(using: self)
