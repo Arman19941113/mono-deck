@@ -19,6 +19,7 @@ enum DesignStyle {
   static let field = adaptive(light: 0xf5f5f5, dark: 0x303030)
   static let secondary = adaptive(light: 0x7c7c80, dark: 0xa5a5aa)
   static let gitSecondary = adaptive(light: 0x6c6c70, dark: 0xa5a5aa)
+  static let gitActionHover = adaptive(light: 0x3676ad, dark: 0x80b3df)
   static let terminalActivity = adaptive(light: 0x68b77f, dark: 0x609e75)
   static let branchBehind = adaptive(light: 0x925628, dark: 0xffb680)
   static let branchBehindTint = adaptive(light: 0xd9873d, dark: 0xff8e48)

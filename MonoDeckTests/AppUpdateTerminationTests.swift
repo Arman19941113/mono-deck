@@ -39,11 +39,12 @@ import Testing
     #expect(delegate.terminationTask == nil && !model.updates.needsTerminationPreparation)
   }
 
-  @Test func quittingRechecksNewTasksAfterUpdateCleanupAndRestoresInputOnCancel() async throws {
+  @Test func quittingStopsTasksStartedDuringUpdateCleanup() async throws {
     let fixture = try AppUpdateFixture()
     defer { fixture.remove() }
-    let busy = TerminalProcessStub(hasForegroundTask: true)
-    let idle = TerminalProcessStub(hasForegroundTask: false)
+    let busy = TerminalProcessStub()
+    busy.showsSidebarActivity = true
+    let idle = TerminalProcessStub()
     var processes = [busy, idle]
     let terminal = TerminalModel(makeProcess: { processes.removeFirst() })
     let model = try makeModel(fixture, terminal: terminal)
@@ -64,29 +65,20 @@ import Testing
       do { try await Task.sleep(for: .seconds(30)) } catch { await cleanup.wait() }
     }
     try await waitUntil { started }
-    var prompts: [[String]] = []
-    let delegate = AppDelegate(
-      confirmTerminalTermination: { _, paths, _ in
-        #expect(busy.inputSuspended && idle.inputSuspended)
-        prompts.append(paths)
-        return paths == ["worktrees/busy"]
-      },
-      terminate: { _ in Issue.record("Cancelling the second confirmation must keep MonoDeck open.")
-      })
-    delegate.model = model
+    let quit = QuitProbe()
+    let delegate = quit.attach(to: model)
 
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
     let preparation = try #require(delegate.terminationTask)
     try await waitUntil { cleanup.waiting }
-    #expect(prompts == [["worktrees/busy"]])
     #expect(busy.inputSuspended && idle.inputSuspended)
-    idle.hasForegroundTask = true
+    #expect(busy.stopCount == 0 && idle.stopCount == 0)
+    idle.showsSidebarActivity = true
     cleanup.release()
     await preparation.value
 
-    #expect(prompts == [["worktrees/busy"], ["worktrees/idle"]])
-    #expect(!busy.inputSuspended && !idle.inputSuspended && !model.presentation.quitPending)
-    #expect(busy.stopCount == 0 && idle.stopCount == 0)
+    #expect(quit.replies == [.terminateNow])
+    #expect(busy.stopCount == 1 && idle.stopCount == 1)
   }
 
   @Test func updateInstallerIsReadyBeforeTheFinalQuitAndFailureAllowsAnotherHandoff() async throws {
@@ -116,6 +108,11 @@ import Testing
       model.workspace.selection = .group("feature")
       try await waitUntil { !model.workspace.detailLoading }
       #expect(model.workspace.detail.changes?.isEmpty == true)
+      let process = TerminalProcessStub()
+      process.showsSidebarActivity = true
+      try await model.terminal.open(
+        in: record.groupURL("feature"), workspace: record.rootURL, resource: .group("feature"),
+        process: process)
       updates.restart(afterPreparing: prepared)
       #expect(restartRequests == 1 && updates.restartPending)
       #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
@@ -123,6 +120,7 @@ import Testing
       #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
       await preparation.value
       #expect(quit.replies == [.terminateNow])
+      #expect(process.stopCount == 1 && model.terminal.activePaths().isEmpty)
       #expect(updates.restartPending && updates.needsTerminationPreparation)
       #expect(!model.workspace.details.hasActiveReads)
       try Data("during quit".utf8).write(

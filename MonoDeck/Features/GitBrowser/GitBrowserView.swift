@@ -4,6 +4,7 @@ import SwiftUI
 
 struct GitBrowserView<TerminalContent: View>: View {
   let workspace: WorkspaceModel
+  let terminal: TerminalModel
   var preferences: AppPreferences
   var tools: [ExternalTool]
   var preferredToolIDs: [String: String]
@@ -84,7 +85,12 @@ struct GitBrowserView<TerminalContent: View>: View {
     switch tab {
     case .changes: workspace.detail.changesPanel(loading: workspace.detailLoading).count
     case .commits: workspace.detail.commitsPanel(loading: workspace.detailLoading).count
-    case .terminal: nil
+    case .terminal:
+      if let root = workspace.record?.rootURL, let resource = workspace.selection {
+        terminal.tab(in: root, for: resource)?.activePaneCount
+      } else {
+        nil
+      }
     }
   }
 
@@ -203,7 +209,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
     case .unavailable(let error):
       readFailure(title: .uiChangesUnavailable, error: error)
     case .empty:
-      emptyState(title: text.string(.uiNoLocalChanges), symbol: "checkmark.circle")
+      GitBrowserEmptyState(title: text.string(.uiNoLocalChanges), icon: "EmptyChanges")
     case .rows(let changes):
       changeList(changes)
     }
@@ -221,21 +227,12 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
         description: text.string(.uiBaseBranchUnavailableDescription)
       ).help(text.baseBranchHelp(summary))
     case .empty(let base):
-      emptyState(
+      GitBrowserEmptyState(
         title: text.string(base.map { .uiNoCommitsAheadOf($0) } ?? .uiNoUniqueCommits),
-        symbol: "arrow.triangle.branch")
+        icon: "EmptyCommits")
     case .rows(let commits):
       commitList(commits)
     }
-  }
-
-  private func emptyState(title: String, symbol: String) -> some View {
-    VStack(spacing: 6) {
-      Image(systemName: symbol).font(.system(size: 20)).accessibilityHidden(true)
-      Text(title).font(.system(size: 14, weight: .medium)).multilineTextAlignment(.center)
-    }
-    .foregroundStyle(DesignStyle.gitSecondary)
-    .padding(.horizontal, 24)
   }
 
   private func readFailure(title: LocalizedStringResource, error: MonoDeckError?) -> some View {
@@ -373,6 +370,56 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
       return nil
     }
     return path
+  }
+}
+
+struct GitBrowserEmptyState: View {
+  let title: String
+  let icon: String
+  var action: (() -> Void)?
+  @State private var hovered = false
+
+  var body: some View {
+    Group {
+      if let action {
+        Button(title, action: action)
+          .buttonStyle(ActionStyle(icon: icon, hovered: hovered))
+          .onHover { hovered = $0 }
+      } else {
+        VStack(spacing: 6) {
+          DesignIcon(name: icon, size: 24)
+          Text(title)
+        }
+        .foregroundStyle(DesignStyle.gitSecondary)
+      }
+    }
+    .font(.system(size: 14, weight: .medium))
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 24)
+    .padding(.bottom, 64)
+  }
+
+  private struct ActionStyle: ButtonStyle {
+    let icon: String
+    let hovered: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      let pressed = enabled && configuration.isPressed
+      let highlighted = enabled && (hovered || pressed)
+      VStack(spacing: 6) {
+        DesignIcon(name: icon, size: 24)
+          .background(Circle().fill(Color.accentColor.opacity(pressed ? 0.14 : 0)))
+        configuration.label
+          .foregroundStyle(highlighted ? DesignStyle.gitActionHover : DesignStyle.gitSecondary)
+          .underline(enabled)
+          .opacity(pressed ? 0.65 : 1)
+      }
+      .foregroundStyle(DesignStyle.gitSecondary)
+      .contentShape(Rectangle())
+      .pointerStyle(enabled ? .link : nil)
+      .opacity(enabled ? 1 : 0.5)
+    }
   }
 }
 

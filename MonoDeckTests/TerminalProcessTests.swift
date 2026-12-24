@@ -40,12 +40,12 @@ struct TerminalProcessTests {
     terminal.feed(text: String(repeating: "\r\n", count: terminal.terminalDimensions.rows))
     terminal.feed(text: "visible output\r\n$ pending command")
 
-    let commandK = try keyK(in: window, modifiers: .command)
+    let commandK = try commandKey("k", code: 40, in: window)
     try #require(window.makeFirstResponder(nil))
     #expect(!window.performKeyEquivalent(with: commandK))
     process.focus()
     try #require(window.firstResponder === terminal)
-    let shiftedCommandK = try keyK(in: window, modifiers: [.command, .shift])
+    let shiftedCommandK = try commandKey("K", code: 40, in: window, shift: true)
     #expect(!window.performKeyEquivalent(with: shiftedCommandK))
     let original = String(decoding: terminal.getBufferAsData(), as: UTF8.self)
     #expect(original.contains("scrollback output"))
@@ -252,7 +252,7 @@ struct TerminalProcessTests {
       _ = try await waitForJob(job, executable: "/bin/sleep", session: shell)
       #expect(process.showsSidebarActivity)
 
-      try await process.stop(scope: .foregroundOnly)
+      try await process.stop()
       #expect(exit != nil)
       #expect(getsid(job) != shell)
       #expect(getsid(shell) != shell)
@@ -366,7 +366,7 @@ struct TerminalProcessTests {
       let group = getpgid(pid)
       try #require(group > 1 && group != pid && group != shell)
       try await waitForForegroundState(process, active: true)
-      try await process.stop(scope: .foregroundOnly)
+      try await process.stop()
       #expect(!job.isRunning)
     }
   }
@@ -384,12 +384,12 @@ struct TerminalProcessTests {
 
       terminal.send(txt: "fg\r")
       try await waitForForegroundState(process, active: true)
-      // An elevated job may be absent from the child snapshot and never send an exit event.
+      // Foreground ownership can change without a new shell event.
       let activity = TerminalActivity()
       defer { activity.clear() }
       let info = try #require(TerminalSessionProcesses.processInfo(shell))
       let started = ContinuousClock.now
-      activity.refresh(shell: .init(info), hasAttachedChildren: false) {
+      activity.refresh(shell: .init(info)) {
         process.hasForegroundTask ? pid : nil
       }
       #expect(!activity.isVisible)
@@ -411,15 +411,14 @@ struct TerminalProcessTests {
     }
   }
 
-  @Test func reopeningWaitsForDisownedJobsAfterTheShellExits() async throws {
+  @Test func reopeningAfterShellExitLeavesDisownedJobsRunning() async throws {
     let root = TestEnvironment.temporaryDirectory.appending(path: UUID().uuidString)
     let resource = Resource.group("feature")
     let directory = root.appending(path: resource.path)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    // Keep the job alive during graceful termination so the shell exits before cleanup finishes.
     let command = """
-      /bin/sh -c 'trap "" HUP TERM; exec /bin/sleep 15' </dev/null >/dev/null 2>&1 &!
+      /bin/sh -c 'trap "" HUP; exec /bin/sleep 15' </dev/null >/dev/null 2>&1 &!
       print -r -- $! > background.pid
       read -r input
       exit 42
@@ -444,7 +443,7 @@ struct TerminalProcessTests {
       let reopened = try await model.open(in: directory, workspace: root, resource: resource)
       #expect(reopened !== session && reopened.isRunning)
       #expect(session.exit == .exited(42))
-      #expect(!child.isRunning)
+      #expect(child.isRunning)
       try await model.endSessions()
     } catch {
       try? await model.endSessions()
@@ -453,53 +452,73 @@ struct TerminalProcessTests {
   }
 
   @Test(arguments: [false, true])
-  func stopsDetachedTasksOwnedByTheExitingSession(_ shellExitsNaturally: Bool) async throws {
+  func detachedTasksSurviveSessionEnd(_ shellExitsNaturally: Bool) async throws {
     let fixture = try DetachedProcessFixture.make()
     defer { fixture.remove() }
-    let otherFixture = try DetachedProcessFixture.make()
-    defer { otherFixture.remove() }
     let process = fixture.makeTerminal()
-    let otherProcess = otherFixture.makeTerminal()
-    var exit: TerminalProcessExit?
-    var job: VerifiedJob?
-    var jobWasRunningAtExit: Bool?
-    process.start(in: fixture.directory) {
-      jobWasRunningAtExit = job?.isRunning
-      exit = $0
-    }
-    otherProcess.start(in: otherFixture.directory) { _ in }
-
+    let model = TerminalModel()
+    let resource = Resource.group("feature")
+    let session = try await model.open(
+      in: fixture.directory, workspace: fixture.directory, resource: resource, process: process)
     do {
       let detached = try await fixture.waitForJob()
-      job = detached
-      let otherJob = try await otherFixture.waitForJob()
       #expect(getsid(detached.pid) == detached.pid)
-      #expect(!process.hasForegroundTask)
-      #expect(!process.showsSidebarActivity)
+      #expect(!process.hasForegroundTask && !process.showsSidebarActivity)
 
       if shellExitsNaturally {
         try Data().write(to: fixture.directory.appending(path: "exit-shell"))
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(4)
-        while exit == nil, clock.now < deadline {
-          try await clock.sleep(for: .milliseconds(20))
-        }
-        try #require(exit == .exited(42))
+        try await eventually { session.exit == .exited(42) }
       } else {
-        try await process.stop()
-        #expect(exit != nil)
+        try await model.endSessions(in: fixture.directory, resources: [resource])
       }
 
-      #expect(jobWasRunningAtExit == false)
-      #expect(!detached.isRunning)
-      #expect(!process.hasForegroundTask)
-      #expect(otherJob.isRunning)
-      #expect(!otherProcess.hasForegroundTask)
-      try await otherProcess.stop(scope: .foregroundOnly)
-      #expect(otherJob.isRunning)
+      #expect(model.openSessions().isEmpty && !process.shellIsRunning)
+      #expect(detached.isRunning)
     } catch {
-      try? await process.stop()
-      try? await otherProcess.stop()
+      try? await model.endSessions()
+      throw error
+    }
+  }
+
+  @Test func splitInheritsTheShellDirectoryAndStopsOnlyItsOwnForegroundJob() async throws {
+    let root = TestEnvironment.temporaryDirectory.appending(path: UUID().uuidString)
+    let resource = Resource.group("feature")
+    let directory = root.appending(path: resource.path)
+    let subdirectory = directory.appending(path: "测试 子目录")
+    try FileManager.default.createDirectory(at: subdirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = TerminalModel(makeProcess: {
+      SwiftTermProcess(shell: "/bin/zsh", arguments: ["-f", "-i"])
+    })
+    func startJob(in session: TerminalModel.Session, name: String) async throws -> VerifiedJob {
+      let view = try #require(session.process.view as? LocalProcessTerminalView)
+      let shell = view.process.shellPid
+      view.send(txt: "/bin/sh -c 'echo $$ > \(name).pid; exec /bin/sleep 15'\r")
+      let pid = try await readPID(subdirectory.appending(path: "\(name).pid"))
+      return try await waitForJob(pid, executable: "/bin/sleep", session: shell)
+    }
+    do {
+      let first = try await model.open(in: directory, workspace: root, resource: resource)
+      let tab = try #require(model.tab(in: root, for: resource))
+      let source = try #require(first.process.view as? LocalProcessTerminalView)
+      source.send(txt: "cd '测试 子目录'\r")
+      let left = try await startJob(in: first, name: "left")
+      defer { if left.isRunning { kill(left.pid, SIGKILL) } }
+      let second = try model.split(first, toward: .right)
+      let right = try await startJob(in: second, name: "right")
+      defer { if right.isRunning { kill(right.pid, SIGKILL) } }
+      try await eventually { tab.activePaneCount == 2 }
+      try await model.close(second)
+      #expect(!right.isRunning && left.isRunning && tab.activePaneCount == 1)
+      #expect(second.process.workingDirectory == nil)
+      try #require(left.isRunning && kill(left.pid, SIGTERM) == 0)
+      try await eventually { tab.activePaneCount == 0 }
+      #expect(first.isRunning && tab.layout?.focused === first)
+      source.send(txt: "exit\r")
+      try await eventually { tab.layout == nil }
+      #expect(model.activePaths().isEmpty)
+    } catch {
+      try? await model.endSessions()
       throw error
     }
   }
@@ -541,14 +560,6 @@ struct TerminalProcessTests {
     }
     #expect(exit == .exited(126))
     try await process.stop()
-  }
-
-  private func keyK(in window: NSWindow, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
-    try #require(
-      NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, characters: "k",
-        charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
   }
 
   private func readPID(_ url: URL) async throws -> pid_t {

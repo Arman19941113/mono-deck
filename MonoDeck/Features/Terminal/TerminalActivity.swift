@@ -7,14 +7,12 @@ final class TerminalActivity {
 
   private(set) var isVisible = false
   @ObservationIgnored private var currentGroup: pid_t?
-  @ObservationIgnored private var hasAttachedChildren = false
   @ObservationIgnored private var pendingDisplay: Task<Void, Never>?
   @ObservationIgnored private var groupWatcher: Task<Void, Never>?
 
   func refresh(
-    shell: Identity, hasAttachedChildren: Bool, foreground: @escaping @MainActor () -> pid_t?
+    shell: Identity, foreground: @escaping @MainActor () -> pid_t?
   ) {
-    self.hasAttachedChildren = hasAttachedChildren
     update(foreground)
     guard groupWatcher == nil else { return }
     // fg and Ctrl-Z can transfer the terminal without a fork, exec or exit.
@@ -28,8 +26,8 @@ final class TerminalActivity {
           return
         }
         if info.e_tpgid != UInt32(currentGroup ?? shell.pid) { update(foreground) }
-        // An elevated job can resume with fg even when absent from the child snapshot.
-        if !self.hasAttachedChildren, currentGroup == nil,
+        // A background or stopped job can resume with fg without a shell event.
+        if currentGroup == nil,
           !TerminalSessionProcesses.hasOtherProcesses(on: info.e_tdev, besides: shell.pid)
         {
           groupWatcher = nil

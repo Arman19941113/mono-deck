@@ -133,8 +133,9 @@ struct WorkspaceSidebar: View {
 
   private func showTerminal(_ session: TerminalModel.Session) {
     guard let root = workspace.record?.rootURL, session.isRunning,
-      terminal.session(in: root, for: session.resource) === session
+      terminal.tab(in: root, for: session.resource)?.contains(session) == true
     else { return }
+    session.didFocus()
     workspace.selectTerminal(session.resource)
     session.process.focus()
   }

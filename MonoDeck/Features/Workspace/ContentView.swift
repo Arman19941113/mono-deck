@@ -203,11 +203,12 @@ struct ContentView: View {
       workspaceHome(record)
     } else {
       GitBrowserView(
-        workspace: model.workspace, preferences: model.preferences, tools: model.tools,
+        workspace: model.workspace, terminal: model.terminal, preferences: model.preferences,
+        tools: model.tools,
         preferredToolIDs: model.preferredToolIDs, openTool: { model.openTool($0) },
         terminalContent: { resource, context in
           TerminalPane(
-            terminal: model.terminal, workspace: model.workspace,
+            terminal: model.terminal, workspace: model.workspace, presentation: model.presentation,
             resource: resource, context: context,
             canStart: {
               !model.busy && !model.presentation.quitPending && model.management.sheet == nil

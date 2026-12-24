@@ -82,7 +82,8 @@ struct WorkspaceSidebarRow: View {
 
   private func terminalButton(for session: TerminalModel.Session) -> some View {
     let text = preferences.text
-    let expandsGroup = terminalSessions.count > 1
+    let paths = Set(terminalSessions.map(\.resource.path))
+    let expandsGroup = paths.count > 1
     let label =
       expandsGroup
       ? text.string(.terminalExpandGroup(title, text.number(terminalSessions.count)))
@@ -99,6 +100,6 @@ struct WorkspaceSidebarRow: View {
     }
     .help(label)
     .accessibilityLabel(label)
-    .accessibilityValue(terminalSessions.map(\.resource.path).sorted().joined(separator: "\n"))
+    .accessibilityValue(paths.sorted().joined(separator: "\n"))
   }
 }

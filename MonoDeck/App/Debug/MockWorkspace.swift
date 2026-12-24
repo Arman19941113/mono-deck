@@ -10,7 +10,6 @@
       groupName: "feature-store-pickup", repositoryID: "order-service")
     let suite: String
     private let startsTerminals: Bool
-    private(set) var demoSessionIDs = Set<UUID>()
 
     init(workspace: URL, startsTerminals: Bool = false) throws {
       let fixture = try MockWorkspaceFixture(workspace: workspace)
@@ -69,18 +68,13 @@
           let directory = try? PathSafety.child(
             resource.path, of: record.rootURL, allowMissing: false)
         else { continue }
-        // End the session with the demo so a later user command gets its own quit confirmation.
         let process = SwiftTermProcess(
           shell: "/bin/zsh",
           arguments: [
             "-f", "-i", "-c", "print 'Demo task · Ctrl-C to stop'; /bin/sleep 3600; exit",
           ])
-        guard
-          let session = try? await model.terminal.open(
-            in: directory, workspace: record.rootURL, resource: resource, process: process),
-          session.process === process
-        else { continue }
-        demoSessionIDs.insert(session.id)
+        _ = try? await model.terminal.open(
+          in: directory, workspace: record.rootURL, resource: resource, process: process)
       }
     }
 

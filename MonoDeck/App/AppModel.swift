@@ -21,7 +21,6 @@ final class AppModel {
   private var toolLaunches: [ToolLaunchKey: Task<Void, Never>] = [:]
   private(set) var started = false
   private(set) var startupCLIInstallation: CLIInstallation?
-  @ObservationIgnored private var languageBeforeRestart: AppLanguage?
   #if DEBUG
     @ObservationIgnored var mockWorkspace: MockWorkspace?
   #endif
@@ -138,7 +137,6 @@ final class AppModel {
     self.updates.onRestartFailure = { [weak self] in self?.resumeAfterFailedQuit() }
     self.relaunch.onFailure = { [weak self] error in
       guard let self else { return }
-      languageBeforeRestart = nil
       resumeAfterFailedQuit()
       let text = self.text
       self.presentation.presentMessage(
@@ -371,21 +369,12 @@ final class AppModel {
 
   func changeLanguageAndRestart(_ language: AppLanguage) {
     guard canChangeLanguage else { return }
-    languageBeforeRestart = preferences.appLanguage
     preferences.appLanguage = language
     var environment: [String: String] = [:]
     #if DEBUG
       if let mockWorkspace { environment["MONO_DECK_TEST_DEFAULTS"] = mockWorkspace.suite }
     #endif
     relaunch.restart(environment: environment)
-  }
-
-  func cancelRelaunch(restoringLanguage: Bool) {
-    relaunch.cancelRestart()
-    if restoringLanguage, let languageBeforeRestart {
-      preferences.appLanguage = languageBeforeRestart
-    }
-    languageBeforeRestart = nil
   }
 
   func cancel() { operations.cancel() }

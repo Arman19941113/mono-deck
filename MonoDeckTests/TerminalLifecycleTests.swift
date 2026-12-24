@@ -16,6 +16,9 @@ import Testing
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1024, height: 720),
         styleMask: [.titled], backing: .buffered, defer: false)
+      let delegate = AppDelegate()
+      delegate.model = model
+      delegate.observeMainWindow(window)
       window.contentView = NSHostingView(rootView: ContentView(model: model))
       window.isReleasedWhenClosed = false
       // An offscreen layout alone doesn't exercise SwiftUI's removal of the old panel.
@@ -23,23 +26,83 @@ import Testing
       window.orderBack(nil)
       defer { window.close() }
 
-      @MainActor func waitForAttachment(_ process: TerminalProcessStub) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while process.view.window !== window, ContinuousClock.now < deadline {
-          try await Task.sleep(for: .milliseconds(20))
+      @MainActor func waitForFocus(_ process: TerminalProcessStub) async throws {
+        try await eventually(diagnostics: "Expected focus on \(process.startDirectories)") {
+          process.view.window === window && window.firstResponder === process.view
         }
-        try #require(process.view.window === window)
       }
 
-      try await waitForAttachment(first)
+      let commandD = try commandKey("d", code: 2, in: window)
+      let shiftCommandD = try commandKey("D", code: 2, in: window, shift: true)
+      let commandW = try commandKey("w", code: 13, in: window)
+      try await waitForFocus(first)
+      let originalWidth = first.view.bounds.width
+      let tab = try #require(model.terminal.tab(in: fixture.root, for: .group("feature")))
+      try #require(window.performKeyEquivalent(with: commandD))
+      let split = try #require(tab.layout?.focused.process as? TerminalProcessStub)
+      try await waitForFocus(split)
+      #expect(first.view.window === window && first.view.bounds.width < originalWidth)
+      try #require(window.performKeyEquivalent(with: shiftCommandD))
+      let bottom = try #require(tab.layout?.focused.process as? TerminalProcessStub)
+      try await waitForFocus(bottom)
+      #expect(tab.sessions.count == 3 && split.view.bounds.height < first.view.bounds.height)
+      bottom.reportExit(.exited(0))
+      try await waitForFocus(split)
       model.workspace.selectSidebarRow(.group("other"))
-      try await waitForAttachment(second)
+      try await waitForFocus(second)
       #expect(first.view.window == nil)
       model.workspace.selectTerminal(.group("feature"))
-      try await waitForAttachment(first)
-      #expect(second.view.window == nil)
+      try await waitForFocus(split)
+      #expect(first.view.window === window && second.view.window == nil)
+      window.close()
+      window.contentView = nil
+      #expect(!delegate.mainWindowIsOpen && tab.sessions.count == 2)
+      #expect(first.shellIsRunning && split.shellIsRunning && second.shellIsRunning)
+      window.contentView = NSHostingView(rootView: ContentView(model: model))
+      window.orderBack(nil)
+      try await waitForFocus(split)
+      try #require(window.performKeyEquivalent(with: commandW))
+      try await waitForFocus(first)
+      #expect(split.view.window == nil && first.view.bounds.width == originalWidth)
+      #expect(!window.performKeyEquivalent(with: commandW))
+      #expect(first.shellIsRunning && split.stopCount == 1)
       try await model.terminal.endSessions()
     }
+  }
+
+  @Test func splitShortcutsAndMenuRequireRoomForBothPanes() async throws {
+    let model = TerminalModel(makeProcess: { TerminalProcessStub() })
+    let root = TestEnvironment.temporaryDirectory
+    let session = try await model.open(in: root, workspace: root, resource: .group("feature"))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    let host = TerminalProcessView.HostView()
+    let text = InterfaceText(locale: .english)
+    var splitCount = 0
+    host.pane = TerminalProcessView(
+      session: session, text: text, isFocused: true, hasSplit: true, enabled: true,
+      split: { _ in splitCount += 1 }, close: {})
+    window.contentView?.addSubview(host)
+    defer { host.detach() }
+    session.process.focus()
+
+    let right = (try commandKey("d", code: 2, in: window), text.string(.terminalSplitRight))
+    let down = (
+      try commandKey("D", code: 2, in: window, shift: true), text.string(.terminalSplitDown)
+    )
+    for (width, height, (key, title), allowed) in [
+      (361, 99, right, false), (361, 100, right, true),
+      (179, 201, down, false), (180, 201, down, true),
+    ] {
+      host.setFrameSize(NSSize(width: width, height: height))
+      let item = try #require(host.menu(for: key)?.item(withTitle: title))
+      #expect(item.isEnabled == allowed, "\(title) at \(host.bounds.size)")
+      splitCount = 0
+      try #require(window.performKeyEquivalent(with: key))
+      #expect(splitCount == (allowed ? 1 : 0), "\(title) at \(host.bounds.size)")
+    }
+    try await model.endSessions()
   }
 
   @Test func workspaceSwitchEndsOnlyTheOldWorkspacesSessions() async throws {
@@ -135,6 +198,27 @@ import Testing
     }
   }
 
+  @Test func partialPaneCleanupReportsBothOutcomesForOneWorktree() async throws {
+    try await withModel { model, fixture in
+      let process = try await startSession(in: fixture, model: model)
+      let session = try #require(model.terminal.session(in: fixture.root, for: .group("feature")))
+      let split = try model.terminal.split(session, toward: .right)
+      process.stopError = TerminalProcessStopError.timedOut
+      model.management.prepareDelete(.group("feature"))
+      await model.management.deletePreviewTask?.value
+      try #require(model.management.canConfirmDelete)
+      model.management.confirmDelete()
+      await model.operation?.value
+      let interruption = try #require(model.presentation.deletionInterruption)
+      #expect(
+        interruption.terminalCleanup == [.init(path: "worktrees/feature", closed: 1, remaining: 1)])
+      #expect(interruption.remainingWorktreePaths == ["worktrees/feature"])
+      #expect(session.isRunning && !split.isRunning)
+      process.stopError = nil
+      try await model.terminal.endSessions()
+    }
+  }
+
   @Test(arguments: [false, true])
   func interruptedDeletionReportsEndedSessionsAndRemainingWorktrees(_ cancel: Bool) async throws {
     try await withModel { model, fixture in
@@ -163,7 +247,8 @@ import Testing
       #expect(model.presentation.result?.status == (cancel ? .cancelled : .failed))
       if !cancel { #expect(model.presentation.result?.reasonCode == "confirmation-changed") }
       let interruption = try #require(model.presentation.deletionInterruption)
-      #expect(interruption.endedTerminalPaths == ["worktrees/feature"])
+      #expect(
+        interruption.terminalCleanup == [.init(path: "worktrees/feature", closed: 1, remaining: 0)])
       #expect(interruption.remainingWorktreePaths == ["worktrees/feature"])
       #expect(model.terminal.activePaths(in: fixture.root).isEmpty)
       #expect(PathSafety.exists(worktree))
@@ -184,13 +269,12 @@ import Testing
       let process = try await startSession(in: fixture, model: model)
       process.holdStop = true
       defer { process.releaseStop() }
-      let quit = TerminalQuitProbe()
+      let quit = QuitProbe()
       let delegate = quit.attach(to: model)
 
       #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
       let termination = try #require(delegate.terminationTask)
       try await process.waitForStop()
-      #expect(quit.promptedPaths.isEmpty)
       #expect(quit.replies.isEmpty)
 
       process.releaseStop()
@@ -204,8 +288,10 @@ import Testing
   @Test func failedQuitRestoresAnInterruptedDeletionPreview() async throws {
     try await withModel { model, fixture in
       let process = try await startSession(in: fixture, model: model)
+      let session = try #require(model.terminal.session(in: fixture.root, for: .group("feature")))
+      let split = try model.terminal.split(session, toward: .right)
       process.stopError = TerminalProcessStopError.timedOut
-      let quit = TerminalQuitProbe()
+      let quit = QuitProbe()
       let delegate = quit.attach(to: model)
       model.management.prepareDelete(.group("feature"))
       let preview = try #require(model.management.deletePreviewTask)
@@ -213,33 +299,29 @@ import Testing
       #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
       await (try #require(delegate.terminationTask)).value
       #expect(preview.isCancelled && process.stopCount == 1)
-      #expect(quit.replies.isEmpty && !model.presentation.quitPending)
+      #expect(quit.replies.isEmpty && !model.presentation.quitPending && !process.inputSuspended)
+      #expect(!split.isRunning && session.isRunning)
+      #expect(
+        model.presentation.message?.contains(model.text.string(.terminalCleanupSummary("1", "1")))
+          == true)
       await model.management.deletePreviewTask?.value
       #expect(model.management.canConfirmDelete)
       #expect(model.terminal.activePaths(in: fixture.root) == ["worktrees/feature"])
+      process.stopError = nil
+      try await model.terminal.endSessions()
     }
   }
 
-  @Test func quitOnlyPromptsForTerminalSessionsWithForegroundTasks() async throws {
+  @Test func quittingStopsAllPanesAndWaitsForPendingCleanup() async throws {
     try await withModel(groups: ["feature", "idle"]) { model, fixture in
       let process = try await startSession(in: fixture, model: model)
-      process.hasForegroundTask = true
+      process.showsSidebarActivity = true
+      let session = try #require(model.terminal.session(in: fixture.root, for: .group("feature")))
+      let split = try model.terminal.split(session, toward: .right)
+      let splitProcess = try #require(split.process as? TerminalProcessStub)
       let idle = try await startSession(in: fixture, model: model, group: "idle")
-      let quit = TerminalQuitProbe()
+      let quit = QuitProbe()
       let delegate = quit.attach(to: model)
-
-      model.management.prepareDelete(.group("feature"))
-      let preview = try #require(model.management.deletePreviewTask)
-      #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
-      await (try #require(delegate.terminationTask)).value
-      #expect(quit.promptedPaths == [["worktrees/feature"]])
-      #expect(process.stopCount == 0 && idle.stopCount == 0 && !model.presentation.quitPending)
-      #expect(quit.replies.isEmpty)
-      await preview.value
-      #expect(!preview.isCancelled && model.management.canConfirmDelete)
-      model.management.sheet = nil
-
-      quit.confirmed = true
       process.holdStop = true
       defer { process.releaseStop() }
       #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
@@ -251,10 +333,8 @@ import Testing
       process.releaseStop()
       await termination.value
 
-      #expect(quit.promptedPaths == [["worktrees/feature"], ["worktrees/feature"]])
       #expect(quit.replies == [.terminateNow])
-      #expect(idle.stopCount == 1)
-      #expect(process.stopScope == .foregroundOnly && idle.stopScope == .foregroundOnly)
+      #expect(idle.stopCount == 1 && splitProcess.stopCount == 1 && process.stopCount == 1)
       #expect(model.terminal.activePaths().isEmpty)
     }
   }
@@ -287,27 +367,5 @@ import Testing
     let session = try await model.terminal.open(
       in: fixture.root.appending(path: resource.path), workspace: fixture.root, resource: resource)
     return try #require(session.process as? TerminalProcessStub)
-  }
-}
-
-@MainActor final class TerminalQuitProbe {
-  var confirmed = false
-  var promptedPaths: [[String]] = []
-  private(set) var replies: [NSApplication.TerminateReply] = []
-  private weak var delegate: AppDelegate?
-
-  func attach(to model: AppModel) -> AppDelegate {
-    let delegate = AppDelegate(
-      confirmTerminalTermination: { _, paths, _ in
-        self.promptedPaths.append(paths)
-        return self.confirmed
-      }, terminate: request)
-    self.delegate = delegate
-    delegate.model = model
-    return delegate
-  }
-
-  private func request(_ sender: NSApplication) {
-    if let delegate { replies.append(delegate.applicationShouldTerminate(sender)) }
   }
 }

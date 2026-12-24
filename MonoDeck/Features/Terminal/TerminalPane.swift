@@ -4,10 +4,12 @@ import SwiftUI
 struct TerminalPane: View {
   let terminal: TerminalModel
   let workspace: WorkspaceModel
+  let presentation: OperationPresentation
   let resource: Resource
   let context: UUID
   var canStart: @MainActor () -> Bool
-  @State private var needsConnection = true
+  private enum OpenRequest { case automatic, manual }
+  @State private var openRequest: OpenRequest? = .automatic
   @State private var connectionError: String?
 
   var body: some View {
@@ -16,41 +18,25 @@ struct TerminalPane: View {
       if let connectionError {
         failure(connectionError)
       } else if workspace.contextID == context, let root = workspace.record?.rootURL,
-        let session = terminal.session(in: root, for: resource)
+        let layout = terminal.tab(in: root, for: resource)?.layout
       {
-        if case .failed(let message) = session.exit {
-          failure(message)
-        } else {
-          VStack(spacing: 0) {
-            TerminalProcessView(process: session.process)
-              .id(session.id)
-              .padding(12)
-              .accessibilityIdentifier("embeddedTerminal")
-            if session.exit != nil, !session.isEnding, !needsConnection {
-              Button(text.string(.terminalOpen), action: requestConnection)
-                .disabled(!startAllowed)
-                .padding([.horizontal, .bottom], 12)
-            }
-          }
-        }
-      } else if !needsConnection {
-        ContentUnavailableView {
-          Label(text.string(.terminalSessionEnded), systemImage: "terminal")
-        } actions: {
-          Button(text.string(.terminalOpen), action: requestConnection).disabled(!startAllowed)
-        }
+        panes(layout, focused: layout.focused, hasSplit: false)
+      } else if openRequest == nil {
+        GitBrowserEmptyState(
+          title: text.string(.terminalOpen), icon: "EmptyTerminal", action: requestConnection
+        ).disabled(!startAllowed)
       } else {
         ProgressView().controlSize(.small)
           .accessibilityLabel(text.string(.terminalConnecting))
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .task(id: needsConnection && startAllowed) {
-      guard needsConnection, !Task.isCancelled, workspace.contextID == context,
+    .task(id: openRequest != nil && startAllowed) {
+      guard let openRequest, !Task.isCancelled, workspace.contextID == context,
         workspace.selection == resource, let root = workspace.record?.rootURL
       else { return }
-      if terminal.session(in: root, for: resource)?.isRunning == true {
-        needsConnection = false
+      if openRequest == .automatic, terminal.tab(in: root, for: resource) != nil {
+        self.openRequest = nil
       } else if startAllowed {
         await connect(in: root)
       }
@@ -59,27 +45,95 @@ struct TerminalPane: View {
 
   private var text: InterfaceText { workspace.text }
 
-  private func failure(_ description: String) -> some View {
+  private func panes(
+    _ layout: TerminalLayout, focused: TerminalModel.Session, hasSplit: Bool
+  ) -> AnyView {
+    switch layout {
+    case .pane(let session):
+      return AnyView(pane(session, focused: session === focused, hasSplit: hasSplit).id(session.id))
+    case .split(let divider, let first, let second):
+      let axis: KeyPath<CGSize, CGFloat> = divider.direction == .right ? \.width : \.height
+      return AnyView(
+        TerminalSplitView(
+          divider: divider,
+          first: panes(first, focused: focused, hasSplit: true),
+          second: panes(second, focused: focused, hasSplit: true),
+          firstMinimum: first.minimumSize[keyPath: axis],
+          secondMinimum: second.minimumSize[keyPath: axis]
+        ).id(ObjectIdentifier(divider)))
+    }
+  }
+
+  @ViewBuilder private func pane(
+    _ session: TerminalModel.Session, focused: Bool, hasSplit: Bool
+  ) -> some View {
+    if case .failed(let reason) = session.exit, !session.isEnding {
+      failure(reason, session: session)
+    } else {
+      TerminalProcessView(
+        session: session, text: text, isFocused: focused, hasSplit: hasSplit,
+        enabled: canStart() && !session.isEnding,
+        split: { direction in changePanes { try terminal.split(session, toward: direction) } },
+        close: { close(session) }
+      )
+      .accessibilityIdentifier("embeddedTerminal")
+    }
+  }
+
+  private func failure(_ description: String, session: TerminalModel.Session? = nil) -> some View {
     ContentUnavailableView {
       Label(text.string(.terminalCannotStart), systemImage: "terminal")
     } description: {
       Text(description).textSelection(.enabled)
     } actions: {
-      Button(text.string(.uiRetry), action: requestConnection).disabled(!canStart())
+      if let session {
+        Button(text.string(.uiRetry)) { changePanes { try terminal.retry(session) } }
+          .disabled(!canStart())
+        Button(text.string(.terminalClosePane)) { close(session) }.disabled(!canStart())
+      } else {
+        Button(text.string(.uiRetry), action: requestConnection).disabled(!canStart())
+      }
+    }
+  }
+
+  private func changePanes(_ action: () throws -> Void) {
+    guard openingIsCurrent() else { return }
+    do {
+      try action()
+    } catch {
+      guard !(error is CancellationError) else { return }
+      presentation.enqueueActionError(
+        error, title: text.string(.terminalCannotStart),
+        contextID: context, target: resource.path)
+    }
+  }
+
+  private func close(_ session: TerminalModel.Session) {
+    Task {
+      guard openingIsCurrent() else { return }
+      do {
+        try await terminal.close(session)
+      } catch {
+        guard workspace.contextID == context else { return }
+        presentation.enqueueActionError(
+          error, title: text.string(.terminalCannotEndSessions),
+          contextID: context, target: resource.path)
+      }
     }
   }
 
   private func requestConnection() {
     connectionError = nil
-    needsConnection = true
+    openRequest = .manual
+  }
+
+  private func openingIsCurrent() -> Bool {
+    !Task.isCancelled && workspace.contextID == context
+      && workspace.selection == resource && workspace.details.selectedTab == .terminal
+      && canStart()
   }
 
   private func connect(in root: URL) async {
-    func openingIsCurrent() -> Bool {
-      !Task.isCancelled && workspace.contextID == context
-        && workspace.selection == resource && workspace.details.selectedTab == .terminal
-        && canStart()
-    }
     do {
       let directory = try workspace.toolDirectory()
       try await terminal.open(
@@ -96,6 +150,6 @@ struct TerminalPane: View {
         default: text.message(error)
         }
     }
-    if openingIsCurrent() { needsConnection = false }
+    if openingIsCurrent() { openRequest = nil }
   }
 }

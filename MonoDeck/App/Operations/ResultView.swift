@@ -85,7 +85,22 @@ struct ResultView: View {
 
   private func deletionSummary(_ interruption: DeletionInterruption) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      deletionPaths(.resultDeletionEndedTerminalSessions, paths: interruption.endedTerminalPaths)
+      if interruption.terminalCleanup.contains(where: { $0.remaining > 0 }) {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(text.string(.uiTerminal)).fontWeight(.semibold)
+          ForEach(interruption.terminalCleanup, id: \.path) { item in
+            Text(item.path).font(DialogTypography.path)
+            Text(
+              text.string(
+                .terminalCleanupSummary(text.number(item.closed), text.number(item.remaining)))
+            )
+            .font(DialogTypography.auxiliary).foregroundStyle(DesignStyle.secondary)
+          }
+        }
+      } else {
+        deletionPaths(
+          .resultDeletionEndedTerminalSessions, paths: interruption.terminalCleanup.map(\.path))
+      }
       if interruption.remainingWorktreePaths.isEmpty {
         Text(text.string(.resultDeletionNoWorktreesRemain))
       } else {

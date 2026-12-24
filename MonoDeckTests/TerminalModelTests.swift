@@ -75,7 +75,6 @@ import Testing
     #expect(model.session(in: fixture.root, for: first) == nil)
     #expect(model.session(in: fixture.root, for: second) === secondSession)
     #expect(backend.stopCount == 1 && frontend.stopCount == 0)
-    #expect(backend.stopScope == .session)
     try await model.endSessions()
   }
 
@@ -88,12 +87,13 @@ import Testing
     let replacement = TerminalProcessStub()
     var processes = [original, replacement]
     let model = TerminalModel(makeProcess: { processes.removeFirst() })
-    try await model.open(in: directory, workspace: fixture.root, resource: resource)
+    let previous = try await model.open(in: directory, workspace: fixture.root, resource: resource)
 
     try FileManager.default.moveItem(
       at: directory, to: fixture.root.appending(path: "previous-feature"))
     try fixture.createDirectory(for: resource)
     #expect(model.session(in: fixture.root, for: resource) == nil)
+    #expect(throws: WorkspaceActionIssue.self) { try model.split(previous, toward: .right) }
     var record = WorkspaceRecord(root: fixture.root.path)
     record.groups["feature"] = WorktreeGroup(branchName: "feature")
     try await model.reconcile(record)
@@ -105,7 +105,77 @@ import Testing
     try await model.endSessions()
   }
 
-  @Test func keepsNaturallyExitedSessionUntilRestart() async throws {
+  @Test func nestedSplitsInheritDirectoriesAndCloseIndependently() async throws {
+    let fixture = try TerminalWorkspace()
+    defer { fixture.remove() }
+    let resource = Resource.repository("service")
+    let directory = try fixture.createDirectory(for: resource)
+    let subdirectory = directory.appending(path: "测试 子目录")
+    try FileManager.default.createDirectory(at: subdirectory, withIntermediateDirectories: false)
+    let model = TerminalModel(makeProcess: { TerminalProcessStub() })
+    let left = try await model.open(in: directory, workspace: fixture.root, resource: resource)
+    let first = try #require(left.process as? TerminalProcessStub)
+    first.workingDirectory = subdirectory
+    first.showsSidebarActivity = true
+    let right = try model.split(left, toward: .right)
+    let second = try #require(right.process as? TerminalProcessStub)
+    #expect(second.startDirectories == [subdirectory])
+    second.workingDirectory = directory.appending(path: "missing")
+    second.showsSidebarActivity = true
+    let bottom = try model.split(right, toward: .down)
+    let third = try #require(bottom.process as? TerminalProcessStub)
+    #expect(third.startDirectories == [directory])
+    let tab = try #require(model.tab(in: fixture.root, for: resource))
+    #expect(tab.sessions.map(\.id) == [left.id, right.id, bottom.id])
+    #expect(tab.layout?.focused === bottom)
+    #expect(tab.activePaneCount == 2 && model.activePaths() == [resource.path])
+    left.didFocus()
+    #expect(model.sidebarSessions(in: fixture.root, expandedGroups: [])[resource]?.first === left)
+    #expect(
+      try await model.open(in: directory, workspace: fixture.root, resource: resource) === left)
+
+    try await model.close(right)
+    #expect(second.stopCount == 1 && first.stopCount == 0 && third.stopCount == 0)
+    #expect(tab.sessions.map(\.id) == [left.id, bottom.id])
+    #expect(tab.layout?.focused === left && tab.activePaneCount == 1)
+    first.reportExit(.exited(0))
+    #expect(tab.layout?.focused === bottom && tab.activePaneCount == 0)
+    #expect(throws: CancellationError.self) { try model.split(left, toward: .right) }
+    try await model.close(bottom)
+    #expect(tab.layout == nil && model.tab(in: fixture.root, for: resource) === tab)
+    try await model.endSessions()
+    #expect(model.tab(in: fixture.root, for: resource) == nil)
+  }
+
+  @Test func concurrentCloseSharesCleanupAndFailureKeepsOtherPanes() async throws {
+    let fixture = try TerminalWorkspace()
+    defer { fixture.remove() }
+    let resource = Resource.repository("service")
+    let directory = try fixture.createDirectory(for: resource)
+    let model = TerminalModel(makeProcess: { TerminalProcessStub() })
+    let first = try await model.open(in: directory, workspace: fixture.root, resource: resource)
+    let second = try model.split(first, toward: .right)
+    let process = try #require(first.process as? TerminalProcessStub)
+    process.holdStop = true
+    process.stopError = TerminalProcessStopError.timedOut
+    defer { process.releaseStop() }
+    let close = Task { try await model.close(first) }
+    try await process.waitForStop()
+    #expect(process.inputSuspended)
+    #expect(throws: CancellationError.self) { try model.split(first, toward: .down) }
+    Task { process.releaseStop() }
+    await #expect(throws: TerminalProcessStopError.self) { try await model.close(first) }
+    await #expect(throws: TerminalProcessStopError.self) { try await close.value }
+    #expect(
+      process.stopCount == 1 && !process.inputSuspended && first.isRunning && second.isRunning)
+    await #expect(throws: TerminalProcessStopError.self) { try await model.endSessions() }
+    #expect(model.session(in: fixture.root, for: resource) === first && !second.isRunning)
+    process.stopError = nil
+    try await model.endSessions()
+    #expect(model.activePaths().isEmpty)
+  }
+
+  @Test func naturallyExitedShellCollapsesUntilManuallyReopened() async throws {
     let fixture = try TerminalWorkspace()
     defer { fixture.remove() }
     let resource = Resource.repository("service")
@@ -118,7 +188,8 @@ import Testing
 
     first.reportExit(.exited(7))
     #expect(model.activePaths().isEmpty)
-    #expect(model.session(in: fixture.root, for: resource) === exited)
+    #expect(model.session(in: fixture.root, for: resource) == nil)
+    #expect(model.tab(in: fixture.root, for: resource) != nil)
     #expect(exited.exit == .exited(7))
 
     let restarted = try await model.open(in: directory, workspace: fixture.root, resource: resource)
@@ -138,35 +209,29 @@ import Testing
     let model = TerminalModel(makeProcess: { processes.removeFirst() })
     let previous = try await model.open(in: directory, workspace: fixture.root, resource: resource)
 
-    original.needsCleanup = true
-    original.stopError = TerminalProcessStopError.timedOut
-    original.reportExit(.exited(0))
-    await #expect(throws: TerminalProcessStopError.self) {
-      try await model.open(in: directory, workspace: fixture.root, resource: resource)
-    }
-    #expect(model.session(in: fixture.root, for: resource) === previous)
-    #expect(previous.exit == .exited(0))
-    #expect(original.stopCount == 1 && replacement.startDirectories.isEmpty)
-
-    original.stopError = nil
     original.holdStop = true
     defer { original.releaseStop() }
+    let close = Task { try await model.close(previous) }
+    try await original.waitForStop()
     var stillSelected = true
+    var attemptedReopen = false
     let first = Task {
       try await model.open(in: directory, workspace: fixture.root, resource: resource) {
-        stillSelected
+        attemptedReopen = true
+        return stillSelected
       }
     }
-    try await original.waitForStop()
-    #expect(previous.isEnding && previous.exit == .exited(0))
+    try await eventually { attemptedReopen }
+    #expect(previous.isEnding && replacement.startDirectories.isEmpty)
     stillSelected = false
     Task { original.releaseStop() }
     let reopened = try await model.open(in: directory, workspace: fixture.root, resource: resource)
 
+    try await close.value
     await #expect(throws: CancellationError.self) { try await first.value }
     #expect(reopened !== previous && reopened.isRunning)
     #expect(replacement.startDirectories == [directory])
-    #expect(original.stopCount == 2)
+    #expect(original.stopCount == 1)
     try await model.endSessions()
   }
 
@@ -212,22 +277,22 @@ import Testing
 }
 
 @MainActor final class TerminalProcessStub: TerminalProcess {
-  let view = NSView()
+  private final class InputView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+  }
+  let view: NSView = InputView()
+  var workingDirectory: URL?
   var showsSidebarActivity = false
   var shellIsRunning: Bool { onExit != nil }
-  var hasForegroundTask: Bool
-  var needsCleanup = false
   var holdStop = false
   var stopError: Error?
   private(set) var startDirectories: [URL] = []
   private(set) var inputSuspended = false
   private(set) var stopCount = 0
-  private(set) var stopScope: TerminalStopScope?
   private var stopContinuation: CheckedContinuation<Void, Never>?
   private var onExit: ((TerminalProcessExit) -> Void)?
 
-  init(hasForegroundTask: Bool = false, stopError: Error? = nil) {
-    self.hasForegroundTask = hasForegroundTask
+  init(stopError: Error? = nil) {
     self.stopError = stopError
   }
 
@@ -236,7 +301,7 @@ import Testing
     self.onExit = onExit
   }
 
-  func focus() {}
+  func focus() { view.window?.makeFirstResponder(view) }
   func clearOutput() {}
   func setInputSuspended(_ suspended: Bool) { inputSuspended = suspended }
 
@@ -245,12 +310,10 @@ import Testing
     onExit = nil
   }
 
-  func stop(scope: TerminalStopScope) async throws {
-    stopScope = scope
+  func stop() async throws {
     stopCount += 1
     if holdStop { await withCheckedContinuation { stopContinuation = $0 } }
     if let stopError { throw stopError }
-    needsCleanup = false
     reportExit(.exited(0))
   }
 

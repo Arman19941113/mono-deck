@@ -71,7 +71,7 @@ mono-deck group create feature-refunds --repo order-service --repo storefront-we
 
 - Deleting a worktree or group permanently removes the affected worktrees and their current local branches. Uncommitted changes are lost and unmerged commits may be lost. Deleting a repository removes its worktrees and their current local branches across all groups before moving the local clone to the Trash.
 - Check results after cancellation or failure. Completed changes may remain.
-- Switching workspaces or deleting a checkout ends affected terminal sessions. Quitting may stop background tasks without prompting.
+- Closing a pane, switching workspaces, or deleting a checkout closes the affected terminals. Quitting or restarting MonoDeck closes all built-in terminals.
 - Creating a member worktree requires a starting commit without Git submodules.
 - Share workspace configurations by exporting or importing YAML in Settings.
 

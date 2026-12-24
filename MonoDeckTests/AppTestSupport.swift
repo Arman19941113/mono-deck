@@ -5,6 +5,16 @@ import Testing
 
 @testable import MonoDeck
 
+@MainActor func commandKey(
+  _ key: String, code: UInt16, in window: NSWindow, shift: Bool = false
+) throws -> NSEvent {
+  try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: shift ? [.command, .shift] : .command,
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+      charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+}
+
 @MainActor func eventually(
   diagnostics: @autoclosure () -> String = "", sourceLocation: SourceLocation = #_sourceLocation,
   _ condition: () -> Bool
@@ -19,6 +29,13 @@ import Testing
 @MainActor final class QuitProbe {
   weak var delegate: AppDelegate?
   var replies: [NSApplication.TerminateReply] = []
+
+  func attach(to model: AppModel) -> AppDelegate {
+    let delegate = AppDelegate(terminate: request)
+    self.delegate = delegate
+    delegate.model = model
+    return delegate
+  }
 
   func request(_ application: NSApplication) {
     guard let delegate else {

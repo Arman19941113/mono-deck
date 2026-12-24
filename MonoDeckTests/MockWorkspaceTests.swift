@@ -55,7 +55,7 @@
       }
     }
 
-    @Test func mockPreviewShowsActivityAndQuitsWithoutPromptingForDemoTasks() async throws {
+    @Test func mockPreviewShowsActivityAndQuitsWithBothDemoAndUserTasks() async throws {
       let fixture = try await MockWorkspacePreparation.prepare()
       defer { fixture.remove() }
       let model = try AppModel.makeForLaunch(arguments: [
@@ -78,21 +78,17 @@
           activity() == [mock.initialSelection: 1, inventory: 1, .group("fix-overselling"): 2]
         }
 
+        let user = TerminalProcessStub()
+        user.showsSidebarActivity = true
         try await model.terminal.endSessions(resources: [inventory])
         try await model.terminal.open(
           in: fixture.root.appending(path: inventory.path), workspace: fixture.root,
-          resource: inventory, process: TerminalProcessStub(hasForegroundTask: true))
-        let quit = TerminalQuitProbe()
+          resource: inventory, process: user)
+        let quit = QuitProbe()
         let delegate = quit.attach(to: model)
         #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
         await (try #require(delegate.terminationTask)).value
-        #expect(quit.promptedPaths == [[inventory.path]])
-        #expect(quit.replies.isEmpty)
-
-        try await model.terminal.endSessions(resources: [inventory])
-        #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
-        await (try #require(delegate.terminationTask)).value
-        #expect(quit.promptedPaths == [[inventory.path]])
+        #expect(user.stopCount == 1)
         #expect(quit.replies == [.terminateNow])
         #expect(model.terminal.activePaths().isEmpty)
       }

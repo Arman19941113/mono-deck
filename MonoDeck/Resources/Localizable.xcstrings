@@ -5410,6 +5410,40 @@
         }
       }
     },
+    "terminal.cleanupSummary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ closed, %2$@ pending cleanup."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭 %1$@ 个终端会话，待清理 %2$@ 个。"
+          }
+        }
+      }
+    },
+    "terminal.closePane": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Pane"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭窗格"
+          }
+        }
+      }
+    },
     "terminal.connecting": {
       "extractionState": "manual",
       "localizations": {
@@ -5440,40 +5474,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "终端工作目录不可用。"
-          }
-        }
-      }
-    },
-    "terminal.endSessionsAndQuit": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End Sessions and Quit"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "结束会话并退出"
-          }
-        }
-      }
-    },
-    "terminal.endSessionsAndRestart": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End Sessions and Restart"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "结束会话并重新启动"
           }
         }
       }
@@ -5546,23 +5546,6 @@
         }
       }
     },
-    "terminal.sessionEnded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal session ended"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "终端会话已结束"
-          }
-        }
-      }
-    },
     "terminal.sessionsWillEnd": {
       "extractionState": "manual",
       "localizations": {
@@ -5580,19 +5563,36 @@
         }
       }
     },
-    "terminal.unfinishedTasks": {
+    "terminal.splitDown": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Foreground tasks are still running in these worktrees."
+            "value": "Split Down"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "以下工作树中仍有前台任务在运行。"
+            "value": "上下分屏"
+          }
+        }
+      }
+    },
+    "terminal.splitRight": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Right"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左右分屏"
           }
         }
       }

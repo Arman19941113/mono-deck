@@ -178,7 +178,13 @@ final class OperationPresentation {
 }
 
 struct DeletionInterruption {
-  let endedTerminalPaths: [String]
+  struct TerminalCleanup: Equatable {
+    let path: String
+    let closed: Int
+    let remaining: Int
+  }
+
+  let terminalCleanup: [TerminalCleanup]
   let remainingWorktreePaths: [String]
 }
 

@@ -195,38 +195,6 @@ import Testing
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateNow)
   }
 
-  @Test func cancellingTerminalConfirmationRestoresTheLanguagePreference() async throws {
-    let fixture = try AppUpdateFixture()
-    defer { fixture.remove() }
-    let defaults = try fixture.preferences().defaults
-    defaults.set(AppLanguage.english.rawValue, forKey: "appLanguage")
-    let relaunch = AppRelaunchModel(helper: nil, requestRestart: {})
-    let terminal = TerminalModel(makeProcess: { TerminalProcessStub(hasForegroundTask: true) })
-    let model = AppModel(defaults: defaults, relaunch: relaunch, terminal: terminal)
-    let resource = Resource.group("feature")
-    let directory = fixture.directory.appending(path: resource.path)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try await terminal.open(in: directory, workspace: fixture.directory, resource: resource)
-    var promptedPaths: [String] = []
-    let delegate = AppDelegate(
-      confirmTerminalTermination: { _, paths, _ in
-        promptedPaths = paths
-        return false
-      }, terminate: { _ in Issue.record("Cancelling the confirmation must keep the app open.") })
-    delegate.model = model
-
-    model.changeLanguageAndRestart(.simplifiedChinese)
-    #expect(model.appLanguage == .simplifiedChinese && relaunch.restartPending)
-    #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
-    await (try #require(delegate.terminationTask)).value
-
-    #expect(promptedPaths == [resource.path])
-    #expect(terminal.activePaths() == [resource.path])
-    #expect(!relaunch.restartPending && !model.presentation.quitPending)
-    #expect(model.appLanguage == .english && model.preferences.activeLocale == .english)
-    #expect(defaults.string(forKey: "appLanguage") == AppLanguage.english.rawValue)
-  }
-
   @Test func finalQuitWaitsForHelperReadinessAndHandoffFailureAllowsRetry() async throws {
     let fixture = try AppUpdateFixture()
     var helperExited = true
@@ -253,8 +221,13 @@ import Testing
     var requests = 0
     let relaunch = AppRelaunchModel(
       relauncher: relauncher, helper: helper, requestRestart: { requests += 1 })
+    let process = TerminalProcessStub()
+    process.showsSidebarActivity = true
     let model = AppModel(
       defaults: try fixture.preferences().defaults, service: browsing.service, relaunch: relaunch)
+    try await model.terminal.open(
+      in: record.groupURL("feature"), workspace: record.rootURL, resource: .group("feature"),
+      process: process)
     let quit = QuitProbe()
     let delegate = AppDelegate(terminate: quit.request)
     quit.delegate = delegate
@@ -282,6 +255,7 @@ import Testing
       #expect(
         PathSafety.exists(prepared.ready) && relaunch.restartPending
           && quit.replies == [.terminateNow])
+      #expect(process.stopCount == 1 && model.terminal.activePaths().isEmpty)
       #expect(!model.workspace.details.hasActiveReads)
       try Data("during quit".utf8).write(
         to: record.groupURL("feature").appending(path: "pending.txt"))

@@ -237,20 +237,24 @@ final class ManagementModel {
           return
         }
       }
-      var endedTerminalPaths: [String] = []
+      var terminalCleanup: [DeletionInterruption.TerminalCleanup] = []
       if !deleting.isEmpty {
-        let activePaths = terminal.activePaths(in: root, resources: deleting)
+        let sessions = terminal.openSessions(in: root, resources: deleting)
         let cleanup = await Result {
           try await endTerminalsForDeletion(deleting, root: root, contextID: contextID)
         }
-        let remaining = Set(terminal.activePaths(in: root, resources: deleting))
-        endedTerminalPaths = activePaths.filter { !remaining.contains($0) }
+        let remaining = Set(terminal.openSessions(in: root, resources: deleting).map(\.id))
+        terminalCleanup = Dictionary(grouping: sessions, by: \.resource.path).map { path, panes in
+          let count = panes.count { remaining.contains($0.id) }
+          return DeletionInterruption.TerminalCleanup(
+            path: path, closed: panes.count - count, remaining: count)
+        }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
         if case .failure(let error) = cleanup {
           guard operations.isCurrent(operationID) else { return }
           progressPresentation = nil
           let cancelled = error is CancellationError
           if let interruption = deletionInterruption(
-            ending: endedTerminalPaths, targets: deletionTargets, root: root)
+            terminalCleanup, targets: deletionTargets, root: root)
           {
             let failure = MonoDeckError(
               "terminal-cleanup-failed", Git.sanitize(error.localizedDescription),
@@ -279,7 +283,7 @@ final class ManagementModel {
         operations.finish(operationID)
         return
       }
-      if outcome.status == .failed, !outcome.hasEffects, endedTerminalPaths.isEmpty, sheet != nil,
+      if outcome.status == .failed, !outcome.hasEffects, terminalCleanup.isEmpty, sheet != nil,
         sheet != .delete,
         !presentation.quitPending
       {
@@ -299,7 +303,7 @@ final class ManagementModel {
       deletion = []
       if outcome.status != .success,
         let interruption = deletionInterruption(
-          ending: endedTerminalPaths, targets: deletionTargets, root: root)
+          terminalCleanup, targets: deletionTargets, root: root)
       {
         presentation.presentInterruptedDeletion(outcome, interruption: interruption)
       } else if let branchUpdate {
@@ -493,14 +497,14 @@ final class ManagementModel {
   }
 
   private func deletionInterruption(
-    ending paths: [String], targets: [DeletionTarget], root: URL
+    _ terminalCleanup: [DeletionInterruption.TerminalCleanup], targets: [DeletionTarget], root: URL
   ) -> DeletionInterruption? {
-    guard !paths.isEmpty else { return nil }
+    guard terminalCleanup.contains(where: { $0.closed > 0 }) else { return nil }
     let remainingWorktreePaths = targets.map(\.resource.path).filter {
       (try? PathSafety.child($0, of: root, allowMissing: false)) != nil
     }.sorted()
     return DeletionInterruption(
-      endedTerminalPaths: paths, remainingWorktreePaths: remainingWorktreePaths)
+      terminalCleanup: terminalCleanup, remainingWorktreePaths: remainingWorktreePaths)
   }
 
   private func endTerminalsForDeletion(
