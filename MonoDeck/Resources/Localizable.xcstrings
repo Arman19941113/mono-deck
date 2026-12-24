@@ -6443,23 +6443,6 @@
         }
       }
     },
-    "ui.chooseWorkspace": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Workspace"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择工作区"
-          }
-        }
-      }
-    },
     "ui.clean": {
       "extractionState": "manual",
       "localizations": {
@@ -7970,23 +7953,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "安装并重新启动"
-          }
-        }
-      }
-    },
-    "ui.installMonoDeckCli": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install mono-deck"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装 mono-deck"
           }
         }
       }
@@ -11395,6 +11361,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法加载工作区数据"
+          }
+        }
+      }
+    },
+    "ui.workspaceFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace Folder"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区文件夹"
           }
         }
       }

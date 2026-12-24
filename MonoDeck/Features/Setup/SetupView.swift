@@ -31,7 +31,7 @@ struct SetupView: View {
           HStack(spacing: 16) {
             stepGraphic("ToolIcons/Terminal")
             VStack(alignment: .leading, spacing: 4) {
-              Text(model.text.string(.uiInstallMonoDeckCli)).fontWeight(.semibold)
+              Text(verbatim: "MonoDeck CLI").fontWeight(.semibold)
               pathLabel(model.installer.commandLink)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if setup.cliReady && setup.cliActivity == nil {
@@ -53,7 +53,7 @@ struct SetupView: View {
           HStack(spacing: 16) {
             stepGraphic("DesignIcons/Finder").opacity(setup.canSelectWorkspace ? 1 : 0.4)
             VStack(alignment: .leading, spacing: 4) {
-              Text(model.text.string(.uiChooseWorkspace)).fontWeight(.semibold)
+              Text(model.text.string(.uiWorkspaceFolder)).fontWeight(.semibold)
               if let workspace = setup.selectedWorkspace {
                 pathLabel(workspace).accessibilityIdentifier("workspaceCandidate")
               } else {
