@@ -359,7 +359,7 @@ import Testing
     await details.detailTask?.value
     #expect(!details.detailLoading && details.failureForPresentation?.keepsPreviousResult == false)
     #expect(details.takeFailureForPresentation()?.error.code == "history-failed")
-    details.refresh(resource, in: record, userInitiated: true)
+    details.refresh(resource, in: record, trigger: .retry)
     await details.detailTask?.value
     #expect(details.pendingFailure == nil)
     details.dismissFailure()
@@ -369,7 +369,7 @@ import Testing
     await details.detailTask?.value
     #expect(details.detail.uniqueCommitsError?.code == "history-failed")
     #expect(details.pendingFailure == nil)
-    details.refresh(resource, in: record, userInitiated: true)
+    details.refresh(resource, in: record, trigger: .retry)
     await details.detailTask?.value
     #expect(details.pendingFailure?.userInitiated == true)
     details.refresh(resource, in: record)
@@ -419,7 +419,7 @@ import Testing
     reader.blocked = true
     if !manualRetry { reader.failuresRemaining = 2 }
     let calls = reader.calls
-    details.refresh(resource, in: record, userInitiated: manualRetry)
+    details.refresh(resource, in: record, trigger: manualRetry ? .retry : .automatic)
     do {
       try await eventually { reader.calls == calls + 2 }
       #expect(details.detailLoading && details.pendingFailure == nil)

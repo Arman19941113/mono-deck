@@ -26,7 +26,7 @@ import Testing
     #expect(details.detail.behindCommits?.isEmpty == true)
 
     _ = try await git.run(["switch", "-c", "other", "HEAD^"], at: worktree)
-    details.refresh(resource, in: record, userInitiated: true)
+    details.refresh(resource, in: record, trigger: .manual)
     await details.detailTask?.value
 
     #expect(details.selectedTab == .terminal)

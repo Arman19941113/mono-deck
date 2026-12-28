@@ -633,8 +633,8 @@ final class WorkspaceModel {
     ensureRecordMonitoring()
     if selection == previousSelection { refreshDetail() }
   }
-  func refreshDetail(userInitiated: Bool = false) {
-    details.refresh(selection, in: record, userInitiated: userInitiated)
+  func refreshDetail(trigger: GitBrowserModel.RefreshTrigger = .automatic) {
+    details.refresh(selection, in: record, trigger: trigger)
   }
 
   func setActive(_ active: Bool, refresh: Bool = true) {
@@ -799,7 +799,6 @@ final class WorkspaceModel {
 
   func invalidateResources(after outcome: OperationResult, ignoring actions: Set<String> = []) {
     guard let record else { return }
-    details.recordDefaultBranchFetches(outcome.fetchedDefaultBranches(in: record), in: record)
     let changed = outcome.items.filter { $0.effects.contains { !actions.contains($0.action) } }.map(
       \.resource)
     let repositories = Set(changed.compactMap(\.repositoryID))

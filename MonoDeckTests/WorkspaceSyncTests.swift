@@ -102,7 +102,7 @@ import Testing
       clock.advance(.seconds(31))
       model.workspace.setVisibleResources([current], in: record.root)
       model.workspace.setVisibleResources([current, sidebar], in: record.root)
-      model.workspace.refreshDetail(userInitiated: true)
+      model.workspace.refreshDetail(trigger: .manual)
       #expect(!model.workspace.details.hasActiveReads)
       #expect(
         model.workspace.detail.summary == summary

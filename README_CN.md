@@ -32,7 +32,7 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
 ## 更新分支
 
-MonoDeck 会自动获取远端默认分支的最新状态，也可以按 **⌘R** 手动刷新。刷新不会修改本地分支或文件。
+Git 浏览器默认读取本地数据。按 **⌘R** 可获取当前仓库的远端默认分支并刷新提交对比。
 
 | 侧栏操作 | 作用 |
 | --- | --- |

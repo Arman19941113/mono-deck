@@ -28,7 +28,7 @@ struct AppCommands: Commands {
     }
     CommandGroup(after: .newItem) {
       Button(model.text.string(.uiRefreshGitDetails)) {
-        model.workspace.refreshDetail(userInitiated: true)
+        model.workspace.refreshDetail(trigger: .manual)
       }.keyboardShortcut("r").disabled(model.workspace.selection == nil)
       Button(model.text.string(.uiOpenWorkspaceInCodex)) {
         openWindow(id: "main")

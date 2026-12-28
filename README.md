@@ -32,7 +32,7 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
 ## Update branches
 
-MonoDeck automatically checks the remote default branch for updates. Press **⌘R** to refresh manually. Refreshing leaves your local branches and files unchanged.
+Git Browser uses local data by default. Press **⌘R** to fetch the selected repository’s remote default branch and refresh the commit comparison.
 
 | Sidebar action | What it does |
 | --- | --- |

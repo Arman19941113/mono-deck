@@ -16,12 +16,14 @@ import Testing
     try await gate.configure(path)
     try Data("pending".utf8).write(to: path.appending(path: "pending.txt"))
     let details = GitBrowserModel(service: gate.service, defaults: try f.makeDefaults())
-    details.refresh(.repository("repo"), in: record, userInitiated: true)
+    details.refresh(.repository("repo"), in: record, trigger: .manual)
     do {
       try await gate.waitForStarts(1)
       let fetching = try #require(details.detailTask)
-      #expect(details.detailLoading && details.detail.changes?.map(\.path) == ["pending.txt"])
+      #expect(
+        details.manualRefreshLoading && details.detail.changes?.map(\.path) == ["pending.txt"])
       details.refresh(.group("other"), in: record)
+      #expect(!details.manualRefreshLoading)
       await fetching.value
       await details.detailTask?.value
       #expect(fetching.isCancelled && details.pendingFailure == nil)
@@ -383,7 +385,7 @@ import Testing
     do {
       try await eventually { PathSafety.exists(probe.appending(path: "started")) }
       try Data("latest".utf8).write(to: record.groupURL("feature").appending(path: "new.txt"))
-      for _ in 0..<10 { details.refresh(.group("feature"), in: record, userInitiated: true) }
+      for _ in 0..<10 { details.refresh(.group("feature"), in: record, trigger: .manual) }
       #expect(!reading.isCancelled)
       try Data().write(to: probe.appending(path: "release"))
       await reading.value
@@ -413,7 +415,7 @@ import Testing
     try await settle(details)
     details.setActive(false)
     try Data("edit".utf8).write(to: record.groupURL("feature").appending(path: "new.txt"))
-    details.refresh(.group("feature"), in: record, userInitiated: true)
+    details.refresh(.group("feature"), in: record, trigger: .manual)
     #expect(details.detailTask == nil && details.detail.changes?.isEmpty == true)
     details.setActive(true)
     try await settle(details)

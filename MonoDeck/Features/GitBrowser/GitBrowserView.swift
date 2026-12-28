@@ -115,7 +115,7 @@ struct GitBrowserView<TerminalContent: View>: View {
         Color.clear.frame(height: 22).accessibilityElement()
           .accessibilityLabel(preferences.text.string(.uiLoadingSummary))
       }
-      if workspace.detailLoading, selectedTab == .terminal || workspace.detail.summary != nil {
+      if workspace.details.manualRefreshLoading {
         ProgressView().controlSize(.mini)
           .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
       }
@@ -238,7 +238,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
   private func readFailure(title: LocalizedStringResource, error: MonoDeckError?) -> some View {
     GitBrowserReadFailure(
       title: text.string(title), error: error, text: text, retryDisabled: workspace.detailLoading,
-      retry: { workspace.refreshDetail(userInitiated: true) })
+      retry: { workspace.refreshDetail(trigger: .retry) })
   }
 
   private func changeList(_ changes: [FileChange]) -> some View {

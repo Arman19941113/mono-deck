@@ -30,7 +30,7 @@
 ## Documentation
 
 - Write documentation and prompts in English. Use Simplified Chinese for README_CN.md and the glossary's Chinese names. Keep both READMEs in sync with language links near the top.
-- Assume Git familiarity. Keep standard terms and details developers need to choose actions, predict effects, and assess risks. Skip Git tutorials.
+- Assume Git familiarity. Document defaults, exceptions, and details developers need to choose actions, predict effects, or assess risks. Skip Git tutorials and routine UI feedback.
 - Document each topic once and link to it elsewhere. Repeat critical warnings before actions that risk data loss, stop processes, or publish releases.
 
 | Document | Scope |

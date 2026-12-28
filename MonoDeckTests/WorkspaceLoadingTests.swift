@@ -1657,7 +1657,7 @@ import Testing
       try Data("new change".utf8).write(to: record.groupURL("feature").appending(path: "new.txt"))
       model.workspace.selection = nil
       model.workspace.selection = .group("feature")
-      model.workspace.refreshDetail(userInitiated: true)
+      model.workspace.refreshDetail(trigger: .manual)
       model.workspace.setVisibleResources([.group("feature")], in: record.root)
       model.workspace.setActive(false)
       model.workspace.setActive(true)

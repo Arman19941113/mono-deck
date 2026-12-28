@@ -33,17 +33,15 @@ final class GitBrowserModel {
   }
   var needsCacheTermination: Bool { diskCache != nil }
   var detailLoading: Bool { detailTask != nil }
+  var manualRefreshLoading: Bool { detailLoading && manualRefresh }
   func state(for resource: Resource) -> ResourceState? { sidebarStates[resource]?.value }
 
   private(set) var detailTask: Task<Void, Never>?
   private(set) var detailPreloadTask: Task<Void, Never>?
   private(set) var snapshotPreloadTask: Task<Void, Never>?
   private var pendingRefresh = false
-  private enum FetchIntent { case automatic, forced }
-  private var pendingFetch: FetchIntent?
+  private var manualRefresh = false
   var defersFetch = false
-  @ObservationIgnored private var lastFetch: [RepositoryCacheIdentity: ContinuousClock.Instant] =
-    [:]
   private var revalidateConfiguration = false
   private var userInitiatedRefresh = false
   private var presentedFailure: GitBrowserFailure?
@@ -180,8 +178,11 @@ final class GitBrowserModel {
     if leftTerminal { refresh(selection, in: workspace) }
   }
 
-  func refresh(_ selection: Resource?, in workspace: WorkspaceRecord?, userInitiated: Bool = false)
-  {
+  enum RefreshTrigger { case automatic, retry, manual }
+
+  func refresh(
+    _ selection: Resource?, in workspace: WorkspaceRecord?, trigger: RefreshTrigger = .automatic
+  ) {
     let changedSelection = self.selection != selection
     applyWorkspace(workspace)
     if changedSelection {
@@ -200,19 +201,20 @@ final class GitBrowserModel {
       onIdle?()
       return
     }
-    if changedSelection, !userInitiated, active, !suspended, hasRecentDetailAttempt(for: selection),
+    if changedSelection, trigger == .automatic, active, !suspended,
+      hasRecentDetailAttempt(for: selection),
       resources[selection]?.lastSuccessfulDetail != nil,
       let context = resources[selection]?.detailContext,
       context.isValid(in: workspace)
     {
       diagnostics?.record("detail.selection.hit")
-      requestFetchIfNeeded(for: selection)
       onIdle?()
       return
     }
-    userInitiatedRefresh = userInitiatedRefresh || userInitiated
+    if trigger == .manual { manualRefresh = true }
+    if trigger != .automatic { userInitiatedRefresh = true }
     diagnostics?.record("detail.request.refresh")
-    requestRefresh(userInitiated: userInitiated)
+    requestRefresh()
   }
 
   func activate(_ selection: Resource?, in workspace: WorkspaceRecord?) {
@@ -227,46 +229,19 @@ final class GitBrowserModel {
     }
     if hasRecentDetailAttempt(for: selection) {
       diagnostics?.record("detail.activation.hit")
-      requestFetchIfNeeded(for: selection)
       return
     }
     diagnostics?.record("detail.request.activation")
     requestRefresh()
   }
 
-  private func requestRefresh(userInitiated: Bool = false) {
+  private func requestRefresh() {
     guard let selection, workspace != nil else { return }
     pendingRefresh = true
-    if userInitiated || pendingFetch == nil {
-      pendingFetch = userInitiated ? .forced : .automatic
-    }
     revalidateConfiguration = true
     markInvalidated(selection)
     cancelPreload()
     startRefresh()
-  }
-
-  private func requestFetchIfNeeded(for selection: Resource) {
-    guard pendingFetch == nil, fetchTarget(for: selection, intent: .automatic) != nil else {
-      return
-    }
-    pendingFetch = .automatic
-    cancelPreload()
-    startRefresh()
-  }
-
-  private func fetchTarget(for resource: Resource, intent: FetchIntent)
-    -> (ResourceReadContext, GitSummary, RepositoryCacheIdentity)?
-  {
-    guard let entry = resources[resource], let context = entry.detailContext,
-      let summary = entry.summary, summary.hasRemotes, let repository = entry.identity?.repository
-    else { return nil }
-    if intent == .automatic, let previous = lastFetch[repository],
-      previous.duration(to: now()) < .seconds(300)
-    {
-      return nil
-    }
-    return (context, summary, repository)
   }
 
   func setActive(_ active: Bool, refresh: Bool = true) {
@@ -553,15 +528,6 @@ final class GitBrowserModel {
     invalidateStates(resources: affected)
   }
 
-  func recordDefaultBranchFetches(_ fetched: Set<Resource>, in workspace: WorkspaceRecord) {
-    var recorded = Set<String?>()
-    for resource in fetched where recorded.insert(resource.repositoryID).inserted {
-      if let identity = try? service.detailCacheIdentity(resource, in: workspace) {
-        lastFetch[identity.repository] = now()
-      }
-    }
-  }
-
   func invalidateStates(resources affected: Set<Resource>) {
     diagnostics?.record("reads.invalidated", count: affected.count)
     for resource in affected { markInvalidated(resource) }
@@ -582,7 +548,7 @@ final class GitBrowserModel {
 
   private func startRefresh() {
     guard detailTask == nil, !suspended, active,
-      pendingRefresh || (pendingFetch != nil && !defersFetch),
+      pendingRefresh || (manualRefresh && !defersFetch),
       let selection, let workspace
     else {
       return
@@ -599,10 +565,10 @@ final class GitBrowserModel {
       var fetchError: MonoDeckError?
       while active, !suspended {
         if !pendingRefresh {
-          guard let intent = pendingFetch, !defersFetch else { break }
-          pendingFetch = nil
-          guard !fetched,
-            let (context, summary, repository) = fetchTarget(for: selection, intent: intent)
+          guard manualRefresh, !defersFetch, !fetched,
+            let entry = resources[selection], let context = entry.detailContext,
+            let summary = entry.summary, summary.hasRemotes,
+            let repository = entry.identity?.repository
           else { break }
           fetched = true
           await cancellationDrain?.value
@@ -611,7 +577,7 @@ final class GitBrowserModel {
           let result = await service.refreshDefaultBranch(in: context, comparing: summary)
           guard isCurrent(token, resource: selection, root: workspace.root) else { return }
           fetchError = result.error
-          recordFetch(for: repository, needsRefresh: result.needsRefresh)
+          if result.needsRefresh { refreshComparisons(for: repository) }
           continue
         }
         pendingRefresh = false
@@ -624,20 +590,19 @@ final class GitBrowserModel {
         guard isCurrent(token, resource: selection, root: workspace.root) else { return }
       }
       guard isCurrent(token, resource: selection, root: workspace.root) else { return }
-      if let fetchError, userInitiatedRefresh, !pendingRefresh, pendingFailure == nil {
+      if let fetchError, !pendingRefresh, pendingFailure == nil {
         enqueueFailure(fetchError, resource: selection, root: workspace.root, token: token)
       }
       detailTask = nil
       snapshotLoading = false
-      if !pendingRefresh && pendingFetch == nil { userInitiatedRefresh = false }
+      if fetched || (active && !defersFetch) { manualRefresh = false }
+      if !pendingRefresh && !manualRefresh { userInitiatedRefresh = false }
       finishDetail()
       onIdle?()
     }
   }
 
-  private func recordFetch(for repository: RepositoryCacheIdentity, needsRefresh: Bool) {
-    lastFetch[repository] = now()
-    guard needsRefresh else { return }
+  private func refreshComparisons(for repository: RepositoryCacheIdentity) {
     for (resource, entry) in resources where entry.identity?.repository == repository {
       markDetailInvalidated(resource)
     }
@@ -839,7 +804,7 @@ final class GitBrowserModel {
 
   private func cancelCurrent() {
     pendingFailure = nil
-    pendingFetch = nil
+    manualRefresh = false
     userInitiatedRefresh = false
     let task = detailTask
     task?.cancel()
