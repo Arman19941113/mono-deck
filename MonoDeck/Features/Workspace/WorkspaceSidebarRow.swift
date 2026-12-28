@@ -14,10 +14,19 @@ struct WorkspaceSidebarRow: View {
   private let statusWidth: CGFloat = 24
 
   var body: some View {
+    let ready = workspace.details.sidebarIndicatorsReady
     let state = workspace.state(for: resource)
     let selected = workspace.selection == resource
     let expanded = resource.kind == .group && workspace.expandedGroups.contains(title)
     let unavailable = state?.available == false
+    let comparison = ready ? workspace.details.behindStatus(for: resource) : nil
+    let behind = comparison.map {
+      preferences.text.string(.uiBaseHasNewCommits($0.base, $0.count))
+    }
+    let disclosure =
+      resource.kind == .group
+      ? preferences.text.string(expanded ? .uiExpanded : .uiCollapsed) : nil
+    let statusSpacing: CGFloat = behind == nil ? statusWidth : 16
     HStack(spacing: 6) {
       if resource.kind == .group {
         Button {
@@ -42,30 +51,35 @@ struct WorkspaceSidebarRow: View {
           }
           .frame(height: rowHeight)
           .help(workspace.record?.rootURL.appending(path: resource.path).path ?? resource.path)
-          .padding(.trailing, terminalSessions.isEmpty ? 0 : statusWidth)
-          if unavailable {
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
-              .frame(width: statusWidth)
-              .help(
-                state?.reasonMessage.map(preferences.text.message)
-                  ?? preferences.text.string(.uiUnavailable)
-              ).accessibilityLabel(preferences.text.string(.uiUnavailable))
-          } else if terminalSessions.isEmpty && state?.dirty == true {
-            Circle().fill(.tertiary).frame(width: 7, height: 7)
-              .frame(width: statusWidth, height: 20)
-              .accessibilityLabel(preferences.text.string(.uiWorkingTreeHasChanges))
+          HStack(spacing: statusSpacing - statusWidth) {
+            if !terminalSessions.isEmpty {
+              Color.clear.frame(width: statusWidth)
+            } else if ready && !unavailable && state?.dirty == true {
+              Circle().fill(.tertiary).frame(width: 7, height: 7)
+                .frame(width: statusWidth, height: 20)
+                .accessibilityLabel(preferences.text.string(.uiWorkingTreeHasChanges))
+            }
+            if unavailable {
+              Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
+                .frame(width: statusWidth)
+                .help(
+                  state?.reasonMessage.map(preferences.text.message)
+                    ?? preferences.text.string(.uiUnavailable)
+                ).accessibilityLabel(preferences.text.string(.uiUnavailable))
+            } else if let behind {
+              Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
+                .foregroundStyle(DesignStyle.branchBehindTint)
+                .frame(width: statusWidth, height: 20).help(behind)
+            }
           }
         }.contentShape(Rectangle())
       }
       .accessibilityLabel(title).accessibilityAddTraits(selected ? [.isSelected] : [])
-      .accessibilityValue(
-        resource.kind == .group
-          ? (expanded
-            ? preferences.text.string(.uiExpanded) : preferences.text.string(.uiCollapsed)) : ""
-      )
+      .accessibilityValue([disclosure, behind].compactMap { $0 }.joined(separator: ", "))
       .overlay(alignment: .trailing) {
         if let session = terminalSessions.first {
-          terminalButton(for: session).padding(.trailing, unavailable ? statusWidth : 0)
+          terminalButton(for: session)
+            .padding(.trailing, unavailable || behind != nil ? statusSpacing : 0)
         }
       }
     }

@@ -44,6 +44,7 @@
 
 - Review the final diff for correctness, edge cases, errors, cancellation, async context, and related code or documentation changes.
 - **UI previews.** After each UI change, [verify and quit](DEVELOPMENT.md#cleaning-up-temporary-instances) any previous agent-launched preview for this checkout, then run `task mock`. Record the checkout path and process identity in `agent-preview.txt` beside `launch.log`. Leave the new preview running for the user.
+- **App selection.** During verification, locate MonoDeck only by the absolute path to the `MonoDeck.app` bundle built from this checkout. If you cannot confirm that path, stop before interacting with the app. Never look it up by name or bundle ID, as either can launch or select the installed release.
 - Save verification screenshots outside the repository. Change repository screenshots or their README links and alt text only on explicit request.
 - Reuse existing tests. Add cases only for uncovered regression risks in core workflows, user data, public contracts, critical failures, cancellation, or concurrency. Skip tests for copy, styling, simple mappings, implementation details, or coverage alone.
 - Start with the narrowest relevant checks. Expand for cross-workflow changes, failures, or unresolved risks. Consolidate or remove redundant, outdated, or low-value cases.

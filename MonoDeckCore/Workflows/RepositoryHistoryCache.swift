@@ -10,11 +10,12 @@ extension WorkspaceService {
     try Task.checkCancellation()
     let reader = inspectionService()
     let environment = reader.git.runner.environment
+    let worktree = URL(fileURLWithPath: context.path.path, isDirectory: true)
     let shallowPath =
-      environment["GIT_SHALLOW_FILE"].map { URL(fileURLWithPath: $0, relativeTo: context.path) }
+      environment["GIT_SHALLOW_FILE"].map { URL(fileURLWithPath: $0, relativeTo: worktree) }
       ?? context.commonDirectory.appending(path: "shallow")
     let graftsPath =
-      environment["GIT_GRAFT_FILE"].map { URL(fileURLWithPath: $0, relativeTo: context.path) }
+      environment["GIT_GRAFT_FILE"].map { URL(fileURLWithPath: $0, relativeTo: worktree) }
       ?? context.commonDirectory.appending(path: "info/grafts")
     let shallow = try historyFileState(shallowPath)
     let grafts = try historyFileState(graftsPath)

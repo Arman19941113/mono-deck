@@ -3,16 +3,31 @@ import Foundation
 public actor RepositoryHistoryReader {
   public typealias ReadCommits = @Sendable (URL, String, String) async throws -> [GitCommit]
 
+  public struct Inputs: Sendable {
+    let summary: GitSummary
+    let history: RepositoryHistoryCacheState?
+
+    public func baseChanged(since previous: GitSummary?, historyFrom cached: Self?) -> Bool {
+      guard let previous else { return false }
+      if summary.base != previous.base || summary.baseOID != previous.baseOID { return true }
+      guard let history, let previousHistory = cached?.history else { return false }
+      return history != previousHistory
+    }
+  }
+
   public struct Comparison: Sendable {
+    public let inputs: Inputs?
     public let uniqueCommits: [GitCommit]?
     public let behindCommits: [GitCommit]?
     public let uniqueCommitsError: MonoDeckError?
     public let behindCommitsError: MonoDeckError?
     public let needsRefresh: Bool
 
-    fileprivate static func failure(_ error: MonoDeckError, needsRefresh: Bool = false) -> Self {
+    fileprivate static func failure(
+      _ error: MonoDeckError, inputs: Inputs? = nil, needsRefresh: Bool = false
+    ) -> Self {
       .init(
-        uniqueCommits: nil, behindCommits: nil, uniqueCommitsError: error,
+        inputs: inputs, uniqueCommits: nil, behindCommits: nil, uniqueCommitsError: error,
         behindCommitsError: error, needsRefresh: needsRefresh)
     }
   }
@@ -48,6 +63,7 @@ public actor RepositoryHistoryReader {
     guard !Task.isCancelled else { return nil }
     guard let baseOID = summary.baseOID else {
       return Comparison(
+        inputs: summary.hasRemotes ? nil : Inputs(summary: summary, history: nil),
         uniqueCommits: summary.hasRemotes ? nil : [], behindCommits: nil,
         uniqueCommitsError: summary.baseError.map {
           MonoDeckError("base-unavailable", $0, userMessage: summary.baseMessage)
@@ -78,6 +94,7 @@ public actor RepositoryHistoryReader {
         throw MonoDeckError("repository-changed", "Repository identity changed while reading.")
       }
       let comparison = Comparison(
+        inputs: Inputs(summary: summary, history: after),
         uniqueCommits: uniqueResult.commits, behindCommits: behindResult.commits,
         uniqueCommitsError: uniqueResult.error, behindCommitsError: behindResult.error,
         needsRefresh: false)
@@ -93,7 +110,7 @@ public actor RepositoryHistoryReader {
       return comparison
     } catch {
       guard !Task.isCancelled else { return nil }
-      return .failure(.wrap(error))
+      return .failure(.wrap(error), inputs: Inputs(summary: summary, history: nil))
     }
   }
 

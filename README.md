@@ -32,7 +32,7 @@ xattr -dr com.apple.quarantine /Applications/MonoDeck.app
 
 ## Update branches
 
-Git Browser uses local data by default. Press **⌘R** to fetch the selected repository’s remote default branch and refresh the commit comparison.
+Git Browser compares commits using local data by default. An orange **↓** in the sidebar marks repositories and worktrees that are behind the remote default branch. Select a repository or worktree and press **⌘R** to fetch the latest commits from the remote default branch and refresh the comparison.
 
 | Sidebar action | What it does |
 | --- | --- |

@@ -87,6 +87,7 @@ Sources: [workspace UI](MonoDeck/Features/Workspace/), [Git Browser UI](MonoDeck
 | Local changes tree | 本地更改树 | The Changes tab's file tree with staged and unstaged status. | `ChangeNode`, `GitBrowserPanelContent` |
 | Unique commits list | 独有提交列表 | Commits unique to the selected checkout in the Commits tab. | `GitBrowserPanelContent` |
 | Behind count button | 落后提交数按钮 | Opens the behind commits popover from the branch summary. | `BehindCommitsButton`, `N behind` |
+| Behind indicator | 落后指示箭头 | An orange down arrow for a checkout missing commits from the remote default branch. | `WorkspaceSidebarRow`, `GitBrowserModel.behindStatus(for:)` |
 | Behind commits popover | 落后提交弹出面板 | Commits missing from HEAD relative to the named base. | `BehindCommitsPopover`, `N commits behind {base}` |
 | Terminal session | 终端会话 | A local shell bound to a workspace and resource. The session persists across directory, tab, and resource changes and while the main window is closed. | `TerminalModel.Session`, `SwiftTermProcess` |
 | Terminal pane | 终端窗格 | A region of the Terminal tab with its own session. | `TerminalModel.Tab`, `TerminalLayout`, `TerminalPane` |

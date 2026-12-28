@@ -5,6 +5,126 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct RepositoryDiskDetailTests {
+  @Test func activationRetriesFailedInitialHistoryAfterCooldownWithoutRefChanges() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    let record = try fixture.service.store.load(fixture.root)
+    let resource = Resource.repository("repo")
+    let path = record.repositoryDirectoryURL("repo")
+    let git = fixture.service.git
+    let upstream = try await git.run(
+      ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "upstream"], at: path
+    ).text
+    _ = try await git.run(["update-ref", "refs/remotes/origin/main", upstream], at: path)
+    let reader = DiskDetailHistoryReader(git: git)
+    reader.failure = MonoDeckError("history-failed", "History temporarily unavailable.")
+    let clock = RepositoryReadClock()
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(),
+      readCommits: reader.read, now: { clock.now })
+    await details.activateAndWaitForPreload(in: record, including: [resource])
+    #expect(reader.calls == 2 && details.state(for: resource)?.dirty == false)
+    #expect(details.behindStatus(for: resource) == nil)
+
+    reader.failure = nil
+    clock.advance(.seconds(9))
+    await details.activateAndWaitForPreload(in: record, including: [resource])
+    #expect(reader.calls == 2)
+    clock.advance(.seconds(1))
+    await details.activateAndWaitForPreload(in: record, including: [resource])
+    #expect(details.behindStatus(for: resource)?.count == 1)
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test func failedForegroundHistoryStillRefreshesLinkedWorktreesAfterTerminalFetch() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let repository = Resource.repository("repo")
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let git = fixture.service.git
+    let reader = DiskDetailHistoryReader(git: git)
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(), readCommits: reader.read)
+    details.refresh(repository, in: record)
+    await details.detailTask?.value
+    await details.activateAndWaitForPreload(in: record, including: [repository, member])
+    #expect(details.behindStatus(for: member) == nil)
+
+    let source = fixture.directory.appending(path: "source")
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: source)
+    _ = try await git.run(["push", fixture.remoteURL, "HEAD:main"], at: source)
+    _ = try await git.run(["fetch", "origin"], at: record.repositoryDirectoryURL("repo"))
+    reader.failure = MonoDeckError("history-failed", "History temporarily unavailable.")
+    details.refresh(repository, in: record, trigger: .manual)
+    await details.detailTask?.value
+    reader.failure = nil
+    details.drainPreload()
+    await details.snapshotPreloadTask?.value
+    #expect(details.behindStatus(for: member)?.count == 1)
+    #expect(details.failureForPresentation?.keepsPreviousResult == true)
+    #expect(!details.hasActiveReads)
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test(arguments: [false, true])
+  func foregroundBaseChangeRefreshesMemberShowingFallbackAfterFailedPreload(_ unshallow: Bool)
+    async throws
+  {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let path = record.repositoryDirectoryURL("repo")
+    let git = fixture.service.git
+    let reader = DiskDetailHistoryReader(git: git)
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(), readCommits: reader.read)
+    func advanceBase() async throws {
+      _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: path)
+      _ = try await git.run(["update-ref", "refs/remotes/origin/main", "HEAD"], at: path)
+    }
+    func preload() async {
+      details.drainPreload()
+      await details.detailPreloadTask?.value
+      details.drainPreload()
+      await details.snapshotPreloadTask?.value
+    }
+
+    let shallow = path.appending(path: ".git/shallow")
+    if unshallow {
+      let worktree = record.memberURL("feature", "repo")
+      _ = try await git.run(["commit", "--allow-empty", "-m", "local"], at: worktree)
+      let head = try #require(await git.oid("HEAD", at: worktree))
+      try Data((head + "\n").utf8).write(to: shallow)
+    } else {
+      try await advanceBase()
+    }
+    details.setPreloadScope(in: record, including: [member])
+    await preload()
+    #expect(details.behindStatus(for: member)?.count == 1)
+
+    if !unshallow { try await advanceBase() }
+    reader.failure = MonoDeckError("history-failed", "History temporarily unavailable.")
+    details.invalidateStates(resources: [member])
+    await preload()
+    #expect(reader.calls == 4 && details.behindStatus(for: member)?.count == 1)
+
+    reader.failure = nil
+    if unshallow { try FileManager.default.removeItem(at: shallow) }
+    details.refresh(.repository("repo"), in: record)
+    await details.detailTask?.value
+    await preload()
+    #expect(details.state(for: member)?.available == true)
+    #expect(details.behindStatus(for: member)?.count == (unshallow ? nil : 2))
+    details.stop()
+    await details.waitForReads()
+  }
+
   @Test func failedCompletePreloadKeepsThePreviousSuccessAndConsumesItsRequest() async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
@@ -305,6 +425,11 @@ import Testing
     let record = try fixture.service.store.load(fixture.root)
     let defaults = try fixture.makeDefaults()
     let path = record.repositoryDirectoryURL("repo")
+    let upstream = try await fixture.service.git.run(
+      ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "upstream"], at: path
+    ).text
+    _ = try await fixture.service.git.run(
+      ["update-ref", "refs/remotes/origin/main", upstream], at: path)
     _ = try await fixture.service.git.run(["commit", "--allow-empty", "-m", "old head"], at: path)
     let reader = DiskDetailHistoryReader(git: fixture.service.git)
     let cache = RepositoryDiskCache(directory: fixture.directory.appending(path: "detail-cache"))
@@ -327,17 +452,22 @@ import Testing
     #expect(details.failureForPresentation?.keepsPreviousResult == true)
     #expect(details.failureForPresentation?.error.code == "history-failed")
     #expect(details.state(for: .repository("repo"))?.dirty == true)
+    #expect(details.detail.behindCommits?.map(\.subject) == ["upstream"])
+    #expect(details.behindStatus(for: .repository("repo"))?.count == 1)
     let context = try await fixture.service.prepareResourceRead(.repository("repo"), in: record)
     await details.flushCache()
     let stored = await cache.loadDetail(for: try ResourceDetailCacheIdentity(context: context))
     #expect(stored?.summary.headOID == original)
 
     reader.failure = nil
+    _ = try await fixture.service.git.run(
+      ["update-ref", "refs/remotes/origin/main", updated], at: path)
     details.refresh(.repository("repo"), in: record)
     await details.detailTask?.value
     #expect(
       details.detail.summary?.headOID == updated
         && details.detail.changes?.map(\.path) == ["new.txt"])
+    #expect(details.behindStatus(for: .repository("repo")) == nil)
     #expect(details.pendingFailure == nil)
     details.stop()
     await details.waitForReads()

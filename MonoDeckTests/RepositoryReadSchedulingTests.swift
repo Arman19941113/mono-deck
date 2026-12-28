@@ -59,6 +59,124 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func expandingMemberRefreshesVisibleWorktreesAfterTerminalFetch(_ selected: Bool) async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    for name in ["first", "second"] {
+      try await fixture.prepareGroup(name, repositoryIDs: ["repo"])
+    }
+    let record = try fixture.service.store.load(fixture.root)
+    let repository = Resource.repository("repo")
+    let first = Resource.member(groupName: "first", repositoryID: "repo")
+    let second = Resource.member(groupName: "second", repositoryID: "repo")
+    let details = GitBrowserModel(service: fixture.service, defaults: try fixture.makeDefaults())
+    details.onIdle = { [weak details] in details?.drainPreload() }
+    func preload(_ visible: Set<Resource>) async throws {
+      details.setPreloadScope(in: record, including: visible)
+      details.drainPreload()
+      try await eventually { !details.hasActiveReads }
+    }
+    if selected { details.refresh(repository, in: record) }
+    try await preload([repository, first])
+    #expect(details.behindStatus(for: repository) == nil && details.behindStatus(for: first) == nil)
+
+    let git = fixture.service.git
+    let source = fixture.directory.appending(path: "source")
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: source)
+    _ = try await git.run(["push", fixture.remoteURL, "HEAD:main"], at: source)
+    _ = try await git.run(["fetch", "origin"], at: record.repositoryDirectoryURL("repo"))
+    try await preload([repository, first, second])
+    #expect(details.behindStatus(for: second)?.count == 1)
+    #expect(details.behindStatus(for: repository)?.count == 1)
+    #expect(details.behindStatus(for: first)?.count == 1)
+    if selected { #expect(details.detail.behindCommits?.count == 1) }
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test(arguments: [false, true])
+  func preloadFinishesWithWorktreeSpecificHistory(_ moveBaseDuringRead: Bool) async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let path = record.repositoryDirectoryURL("repo")
+    var git = fixture.service.git
+    let upstream = try await git.run(
+      ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "upstream"], at: path
+    ).text
+    let update = ["update-ref", "refs/remotes/origin/main", upstream]
+    if !moveBaseDuringRead { _ = try await git.run(update, at: path) }
+    git.runner.environment["GIT_GRAFT_FILE"] = "grafts"
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    try Data().write(to: record.memberURL("feature", "repo").appending(path: "grafts"))
+
+    let counts = RepositoryReadCounts()
+    let history = SchedulingHistoryReader(git: git)
+    let details = GitBrowserModel(
+      service: WorkspaceService(store: fixture.service.store, git: git),
+      defaults: try fixture.makeDefaults(), readCommits: history.read,
+      diagnostics: counts.diagnostics)
+    let rows: Set<Resource> = [.repository("repo"), member]
+    details.onIdle = { [weak details] in details?.drainPreload() }
+    details.activatePreload(in: record, including: rows)
+    do {
+      try await history.waitForBothReads()
+      try #require(await history.started == 2)
+      if moveBaseDuringRead { _ = try await git.run(update, at: path) }
+      await history.release()
+      let expectedReads = moveBaseDuringRead ? 3 : 2
+      try await eventually {
+        !details.hasActiveReads || counts.count("detail.preload.read") > expectedReads
+      }
+      #expect(details.sidebarIndicatorsReady && !details.hasActiveReads)
+      #expect(counts.count("detail.preload.read") == expectedReads)
+      #expect(await history.started == 2 * expectedReads)
+      for row in rows { #expect(details.behindStatus(for: row)?.count == 1) }
+    } catch {
+      await history.release()
+      details.stop()
+      await details.waitForReads()
+      throw error
+    }
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test func activationClearsBehindArrowAfterUnshallowingWithoutMovingRefs() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let context = try await fixture.service.prepareResourceRead(member, in: record)
+    let git = fixture.service.git
+    _ = try await git.run(["commit", "--allow-empty", "-m", "local"], at: context.path)
+    let head = try #require(await git.oid("HEAD", at: context.path))
+    let shallow = context.commonDirectory.appending(path: "shallow")
+    // Hide the parent at origin/main until the shallow boundary is removed.
+    try Data((head + "\n").utf8).write(to: shallow)
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(), now: { clock.now },
+      diagnostics: counts.diagnostics)
+    await details.activateAndWaitForPreload(in: record, including: [member])
+    #expect(details.behindStatus(for: member)?.count == 1)
+    clock.advance(.seconds(10))
+    await details.activateAndWaitForPreload(in: record, including: [member])
+    #expect(counts.count("detail.preload.read") == 1)
+
+    try FileManager.default.removeItem(at: shallow)
+    clock.advance(.seconds(10))
+    await details.activateAndWaitForPreload(in: record, including: [member])
+    #expect(details.state(for: member)?.available == true)
+    #expect(details.behindStatus(for: member) == nil)
+    details.stop()
+    await details.waitForReads()
+  }
+
   @Test func completePreloadsWaitForForegroundHistoryAndReadOneResourceAtATime() async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
@@ -94,7 +212,10 @@ import Testing
       details.drainPreload()
       await details.detailPreloadTask?.value
       details.drainPreload()
+      #expect(!details.sidebarIndicatorsReady)
       await details.snapshotPreloadTask?.value
+      details.drainPreload()
+      #expect(details.sidebarIndicatorsReady)
       #expect(await history.started == 6)
       #expect(await history.maximumConcurrentResources == 1)
       #expect(details.detail.summary?.headOID == selectedHead && details.pendingFailure == nil)
@@ -102,6 +223,9 @@ import Testing
       #expect(
         details.detail.uniqueCommits?.first?.subject
           == Resource.member(groupName: "second", repositoryID: "repo").id)
+      #expect(details.sidebarIndicatorsReady)
+      details.applyWorkspace(nil)
+      #expect(!details.sidebarIndicatorsReady)
       details.stop()
       await details.waitForReads()
     } catch {
@@ -127,6 +251,14 @@ import Testing
       details.drainPreload()
       await details.detailPreloadTask?.value
       #expect(details.state(for: resource)?.available == false)
+      details.setActive(false)
+      details.drainPreload()
+      #expect(!details.sidebarIndicatorsReady)
+      details.setActive(true)
+      details.drainPreload()
+      await details.snapshotPreloadTask?.value
+      details.drainPreload()
+      #expect(details.sidebarIndicatorsReady)
       clock.advance(.seconds(29))
       details.setPreloadScope(in: record, including: [])
       details.setPreloadScope(in: record, including: [resource])

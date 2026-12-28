@@ -978,14 +978,16 @@ import Testing
         !model.workspace.detailLoading && model.workspace.detail.changes?.map(\.path) == ["new.txt"]
       )
       #expect(model.workspace.state(for: .repository("repo"))?.dirty == true)
+      #expect(!model.workspace.details.sidebarIndicatorsReady)
       try Data().write(to: probe.appending(path: "release"))
       #expect(await startup.value == false)
-      await model.workspace.detailPreloadTask?.value
+      try await eventually { model.workspace.details.sidebarIndicatorsReady }
       #expect(model.workspace.state(for: .repository(other.id))?.available == true)
+      await model.workspace.stopReads()
     } catch {
       try? Data().write(to: probe.appending(path: "release"))
       _ = await startup.value
-      await model.workspace.detailPreloadTask?.value
+      await model.workspace.stopReads()
       throw error
     }
   }

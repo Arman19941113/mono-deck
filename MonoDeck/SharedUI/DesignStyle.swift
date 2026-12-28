@@ -10,7 +10,7 @@ enum DesignStyle {
   static let windowTitle = Font.system(size: 17, weight: .semibold)
   static let welcomeTitle = Font.system(size: 19, weight: .semibold)
   static let background = adaptive(light: 0xffffff, dark: 0x202020)
-  static let sidebar = adaptive(light: 0xf7f7f8, dark: 0x252525)
+  static let sidebar = adaptive(light: 0xf9f9f9, dark: 0x252525)
   static let sidebarHover = adaptive(light: 0xeeeeef, dark: 0x343436)
   static let sidebarSelection = adaptive(light: 0xdce9fa, dark: 0x294966)
   static let sidebarHeader = adaptive(light: 0x6c6c70, dark: 0xa5a5aa)

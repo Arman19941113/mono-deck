@@ -48,7 +48,8 @@ extension WorkspaceService {
   public func inspectStates(
     _ record: WorkspaceRecord, including included: Set<Resource>, concurrency: Int = 2,
     session: ResourceReadSession? = nil, revalidateConfiguration: Bool = false,
-    publish: @Sendable (ResourceState) async -> Void = { _ in }
+    comparingTo comparisons: [Resource: RepositoryHistoryReader.Inputs] = [:],
+    publish: @Sendable (ResourceState, Bool) async -> Void = { _, _ in }
   ) async -> OperationResult {
     var result = OperationResult(command: "workspace.inspect", workspace: record.root)
     do { try store.checkBoundary(record.rootURL) } catch {
@@ -58,12 +59,14 @@ extension WorkspaceService {
     let reader = inspectionService()
     let configured = record.registeredResources.filter(included.contains)
     let cycle = InspectionSession(service: reader, record: record)
-    let items = await inspectResources(configured, concurrency: concurrency, publish: publish) {
-      resource in
-      await reader.inspectState(
-        resource, in: record, cycle: cycle, session: session,
-        revalidateConfiguration: revalidateConfiguration)
-    }
+    let items = await inspectResources(
+      configured, concurrency: concurrency,
+      publish: { await publish($0.state, $0.comparisonChanged) },
+      inspect: { resource in
+        await reader.inspectState(
+          resource, in: record, cycle: cycle, session: session,
+          revalidateConfiguration: revalidateConfiguration, comparingTo: comparisons[resource])
+      })
     result.items = items
     result.summarize(cancelled: Task.isCancelled || items.contains { $0.status == .cancelled })
     return result
@@ -100,8 +103,9 @@ extension WorkspaceService {
 
   private func inspectState(
     _ resource: Resource, in record: WorkspaceRecord, cycle: InspectionSession,
-    session: ResourceReadSession?, revalidateConfiguration: Bool
-  ) async -> (ResourceState, ItemResult) {
+    session: ResourceReadSession?, revalidateConfiguration: Bool,
+    comparingTo inputs: RepositoryHistoryReader.Inputs?
+  ) async -> ((state: ResourceState, comparisonChanged: Bool), ItemResult) {
     var item = ItemResult(resource)
     do {
       try checkCancellation()
@@ -120,18 +124,31 @@ extension WorkspaceService {
         throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
       }
       let dirty = try await git.hasVisibleChanges(at: context.path, visibility: .application)
+      let changed =
+        (try? await comparisonChanged(since: inputs, in: context, session: session)) ?? true
       try checkCancellation()
       item.data = ["path": context.path.path, "working-tree": dirty ? "dirty" : "clean"]
-      return (.init(resource: resource, available: true, dirty: dirty), item)
+      return ((.init(resource: resource, available: true, dirty: dirty), changed), item)
     } catch {
       fail(&item, error)
-      return (
-        .init(
-          resource: resource, available: false, reason: item.message,
-          reasonMessage: item.userMessage),
-        item
-      )
+      let state = ResourceState(
+        resource: resource, available: false, reason: item.message, reasonMessage: item.userMessage)
+      return ((state, false), item)
     }
+  }
+
+  private func comparisonChanged(
+    since inputs: RepositoryHistoryReader.Inputs?, in context: ResourceReadContext,
+    session: ResourceReadSession?
+  ) async throws -> Bool {
+    guard let inputs else { return false }
+    let summary = inputs.summary
+    guard try await git.oid("HEAD", at: context.path) == summary.headOID else { return true }
+    let base = try await git.localOriginHEAD(at: context.path)
+    if base?.branch.trackingName != summary.base || base?.oid != summary.baseOID { return true }
+    guard let history = inputs.history else { return false }
+    let session = session ?? ResourceReadSession(service: self)
+    return try await historyCacheState(context, session: session) != history
   }
 
   private func inspectResource(

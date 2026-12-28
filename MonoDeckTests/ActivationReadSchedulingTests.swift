@@ -5,7 +5,8 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct ActivationReadSchedulingTests {
-  @Test func onlyManualRefreshFetchesAndDiscoversANewDefault() async throws {
+  @Test(arguments: [false, true])
+  func onlyManualRefreshFetchesAndDiscoversANewDefault(_ fetchedInTerminal: Bool) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     try await f.prepareGroup("feature", repositoryIDs: ["repo"])
@@ -31,11 +32,20 @@ import Testing
     details.activate(member, in: record)
     await details.detailTask?.value
     #expect(counts.count("detail.fetch") == 0 && details.detail.summary?.baseOID == original)
+    let repository = Resource.repository("repo")
+    details.setPreloadScope(in: record, including: [repository, member])
+    #expect(details.behindStatus(for: member) == nil)
+    if fetchedInTerminal { _ = try await git.run(["fetch", "origin"], at: path) }
     details.refresh(member, in: record, trigger: .manual)
     #expect(details.manualRefreshLoading)
     await details.detailTask?.value
     #expect(!details.manualRefreshLoading && counts.count("detail.fetch") == 1)
     #expect(details.detail.behindCommits?.map(\.subject) == ["upstream"])
+    #expect(details.behindStatus(for: member)?.count == 1)
+    details.drainPreload()
+    await details.snapshotPreloadTask?.value
+    #expect(details.behindStatus(for: repository)?.base == "origin/main")
+    #expect(details.behindStatus(for: repository)?.count == 1)
     _ = try await git.run(["push", f.remoteURL, "HEAD:trunk"], at: source)
     _ = try await git.run(
       ["symbolic-ref", "HEAD", "refs/heads/trunk"], at: f.directory.appending(path: "repo.git"))
@@ -48,6 +58,11 @@ import Testing
     #expect(details.detail.summary?.base == "origin/trunk" && counts.count("detail.fetch") == 2)
     #expect(try await git.oid("HEAD", at: path) == original)
     #expect(try await git.oid("HEAD", at: record.memberURL("feature", "repo")) == original)
+    _ = try await git.run(["merge", "--ff-only", "origin/trunk"], at: path)
+    details.refresh(repository, in: record)
+    await details.detailTask?.value
+    #expect(details.behindStatus(for: repository) == nil)
+    #expect(details.behindStatus(for: member)?.base == "origin/trunk")
   }
 
   @Test func localRetrySkipsFetchAndFailedManualRefreshKeepsLocalChanges() async throws {
@@ -268,6 +283,65 @@ import Testing
     clock.advance(.seconds(120))
     await Task.yield()
     #expect(details.detailTask == nil && counts.count("detail.read") == 3)
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test func activationTracksExternalFetchAndFastForwardOnCleanWorktrees() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    let source = f.directory.appending(path: "source")
+    let git = f.service.git
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
+    let details = GitBrowserModel(
+      service: f.service, defaults: try f.makeDefaults(), now: { clock.now },
+      diagnostics: counts.diagnostics)
+    let repository = Resource.repository("repo")
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    func activate() async {
+      clock.advance(.seconds(10))
+      await details.activateAndWaitForPreload(in: record, including: [repository, member])
+    }
+    await activate()
+    #expect(details.behindStatus(for: repository) == nil)
+    #expect(details.behindStatus(for: member) == nil)
+
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: source)
+    _ = try await git.run(["push", f.remoteURL, "HEAD:main"], at: source)
+    _ = try await git.run(["fetch", "origin"], at: path)
+    await activate()
+    #expect(details.behindStatus(for: repository)?.count == 1)
+    #expect(details.behindStatus(for: member)?.count == 1)
+
+    _ = try await git.run(["merge", "--ff-only", "origin/main"], at: path)
+    await activate()
+    #expect(details.behindStatus(for: repository) == nil)
+    #expect(details.behindStatus(for: member)?.count == 1)
+    #expect(counts.count("detail.preload.read") == 5 && counts.count("detail.fetch") == 0)
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test func groupRootShowsItsOwnWorkspaceComparison() async throws {
+    let f = try await Fixture(template: .emptyWorkspace)
+    defer { f.remove() }
+    try await f.prepareEmptyGroup("feature")
+    let record = try f.service.store.load(f.root)
+    let git = f.service.git
+    _ = try await git.run(["remote", "add", "origin", f.remoteURL], at: f.root)
+    _ = try await git.run(["commit", "--allow-empty", "-m", "workspace update"], at: f.root)
+    _ = try await git.run(["update-ref", "refs/remotes/origin/trunk", "HEAD"], at: f.root)
+    _ = try await git.run(["remote", "set-head", "origin", "trunk"], at: f.root)
+    let details = GitBrowserModel(service: f.service, defaults: try f.makeDefaults())
+    let group = Resource.group("feature")
+    details.refresh(group, in: record)
+    await details.detailTask?.value
+    #expect(details.behindStatus(for: group)?.base == "origin/trunk")
+    #expect(details.behindStatus(for: group)?.count == 1)
     details.stop()
     await details.waitForReads()
   }

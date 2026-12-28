@@ -46,6 +46,18 @@ import Testing
   }
 }
 
+extension GitBrowserModel {
+  func activateAndWaitForPreload(in record: WorkspaceRecord, including resources: Set<Resource>)
+    async
+  {
+    activatePreload(in: record, including: resources)
+    await detailPreloadTask?.value
+    drainPreload()
+    await snapshotPreloadTask?.value
+    drainPreload()
+  }
+}
+
 @MainActor final class RepositoryReadClock {
   private(set) var now = ContinuousClock.now
   func advance(_ duration: Duration) { now = now.advanced(by: duration) }

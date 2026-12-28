@@ -129,7 +129,7 @@ struct ResourceReadSessionTests {
     let trace = f.directory.appending(path: "states-trace")
     let service = tracedService(f, trace: trace)
     let received = StateCollection()
-    let result = await service.inspectStates(record, including: [.repository("repo")]) { state in
+    let result = await service.inspectStates(record, including: [.repository("repo")]) { state, _ in
       await received.append(state)
     }
     #expect(result.status == .success && result.items.count == 1)
