@@ -201,16 +201,16 @@ extension WorkspaceService {
       throw WorktreeUpdateSkip("unrelated-histories", .worktreeRebaseUnrelated)
     }
     guard common.status == 0 else { throw Git.failure("merge-base", common) }
-    let range = "\(base.oid)..\(head)"
-    let merges = try await git.run(["rev-list", "--merges", "--max-count=1", range], at: path)
-    guard merges.text.isEmpty else {
-      throw WorktreeUpdateSkip("rebase-merges", .worktreeRebaseContainsMerges)
-    }
     var pushCheck: WorktreePushCheck?
     if mode == .followDefault {
       pushCheck = try await checkWorktreePushTarget(
         for: branch, base: base, at: main, origin: origin, context: context, cache: &cache,
         item: &item)
+    }
+    let range = "\(base.oid)..\(head)"
+    let merges = try await git.run(["rev-list", "--merges", "--max-count=1", range], at: path)
+    guard merges.text.isEmpty else {
+      throw WorktreeUpdateSkip("rebase-merges", .worktreeRebaseContainsMerges)
     }
     try await checkRebasePaths(range: range, head: head, base: base.oid, context: context)
     return pushCheck

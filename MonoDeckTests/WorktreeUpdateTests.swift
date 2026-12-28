@@ -451,7 +451,7 @@ struct WorktreeUpdateTests {
     #expect(try Data(contentsOf: localFile) == localData)
   }
 
-  @Test(arguments: ["unrelated-histories", "rebase-merges"])
+  @Test(arguments: ["unrelated-histories", "require-force-push", "rebase-merges"])
   func skipsHistoriesThatCannotBeReplayedAutomatically(_ reason: String) async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
@@ -468,6 +468,9 @@ struct WorktreeUpdateTests {
       let side = try await commit(at: member, git: git)
       _ = try await writeCommit("task", content: "local work", at: member, git: git)
       _ = try await git.run(["merge", "--no-ff", "-m", "task merge", side], at: member)
+      if reason == "require-force-push" {
+        _ = try await git.run(["push", "origin", "HEAD:refs/heads/dev"], at: member)
+      }
       incoming = try await writeCommit("README", content: "incoming", at: source, git: git)
     }
     _ = try await git.run(["push", fixture.remoteURL, "+\(incoming):refs/heads/main"], at: source)
