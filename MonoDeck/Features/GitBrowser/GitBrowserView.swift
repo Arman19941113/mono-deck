@@ -295,7 +295,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
   private let batchSize = 8
   @State private var preparedRows = 24
   @State private var topChangePath: String?
-  @State private var topCommitID: String?
+  @State private var commitPosition = CommitTable.Position()
   private var text: InterfaceText { preferences.text }
   private var presentation: GitBrowserPresentation { workspace.details.presentationCache }
 
@@ -409,44 +409,7 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
 
   private func commitList(_ commits: [GitCommit]) -> some View {
     let content = presentation.commitRows(commits, locale: preferences.activeLocale)
-    return GeometryReader { geometry in
-      let columnSpacing = min(36, max(8, 12 + (geometry.size.width - 640) / 20))
-      let authorWidth = min(content.authorWidth, geometry.size.width * 0.18)
-      ScrollView {
-        LazyVStack(spacing: 0) {
-          ForEach(content.rows) { row in
-            let commit = row.commit
-            HStack(spacing: 2) {
-              CommitLaneView(index: row.index, count: commits.count, rowHeight: rowHeight)
-                .offset(x: 1)
-              HStack(spacing: columnSpacing) {
-                Text(commit.subject).truncationMode(.tail)
-                  .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).layoutPriority(
-                    -1
-                  ).help(commit.subject)
-                Text(commit.author).font(.system(size: 12)).foregroundStyle(
-                  DesignStyle.secondary
-                )
-                .frame(width: authorWidth, alignment: .leading).help(commit.author)
-                Text(row.date).font(.system(size: 12)).foregroundStyle(DesignStyle.secondary)
-                  .fixedSize(horizontal: true, vertical: false)
-                  .frame(width: content.dateWidth, alignment: .leading).help(commit.date)
-                Text(String(commit.id.prefix(7))).font(.system(size: 12, design: .monospaced))
-                  .foregroundStyle(DesignStyle.secondary)
-                  .fixedSize(horizontal: true, vertical: false)
-                  .frame(width: content.hashWidth, alignment: .trailing).help(commit.id)
-              }.lineLimit(1)
-            }.font(.system(size: 13)).frame(height: rowHeight)
-              .accessibilityElement(children: .combine)
-          }
-        }
-        .scrollTargetLayout()
-        .padding(.leading, 3)
-        .padding(.trailing, 12)
-        .padding(.vertical, 8)
-      }
-      .scrollPosition(id: $topCommitID, anchor: .top)
-    }
+    return CommitTable(content: content, position: commitPosition)
   }
 }
 

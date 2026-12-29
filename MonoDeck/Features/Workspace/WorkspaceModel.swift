@@ -166,7 +166,6 @@ final class WorkspaceModel {
   var detail: GitBrowserState { details.detail }
   var detailLoading: Bool { details.detailLoading }
   var detailPreloadTask: Task<Void, Never>? { details.detailPreloadTask }
-  var sortedRepositories: [Repository] { record?.sortedRepositories ?? [] }
   var currentURL: URL? {
     guard let record else { return nil }
     if let selection {
@@ -887,13 +886,5 @@ final class WorkspaceModel {
       try? JSONDecoder().decode(Resource.self, from: $0)
     }
     selection = saved.flatMap { record.contains($0) ? $0 : nil }
-  }
-}
-
-extension WorkspaceRecord {
-  var sortedRepositories: [Repository] {
-    repositories.sorted {
-      $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
-    }
   }
 }

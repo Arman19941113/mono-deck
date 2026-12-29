@@ -5,11 +5,12 @@ struct WorkspaceSidebarRow: View {
   var workspace: WorkspaceModel
   var management: ManagementModel
   var preferences: AppPreferences
+  let terminal: TerminalModel
   let resource: Resource
   let title: String
+  let selected: Bool
   var sidebarFocused: FocusState<Bool>.Binding
   let terminalSessions: [TerminalModel.Session]
-  let showTerminal: (TerminalModel.Session) -> Void
   @State private var hovered = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let rowHeight = DesignStyle.workspaceRowHeight
@@ -18,7 +19,6 @@ struct WorkspaceSidebarRow: View {
   var body: some View {
     let ready = workspace.details.sidebarIndicatorsReady
     let state = workspace.state(for: resource)
-    let selected = workspace.selection == resource
     let expanded = resource.kind == .group && workspace.expandedGroups.contains(title)
     let unavailable = state?.available == false
     let update = management.sidebarUpdate(for: .init(row: resource))
@@ -161,5 +161,14 @@ struct WorkspaceSidebarRow: View {
     .help(label)
     .accessibilityLabel(label)
     .accessibilityValue(paths.sorted().joined(separator: "\n"))
+  }
+
+  private func showTerminal(_ session: TerminalModel.Session) {
+    guard let root = workspace.record?.rootURL, session.isRunning,
+      terminal.tab(in: root, for: session.resource)?.contains(session) == true
+    else { return }
+    session.didFocus()
+    workspace.selectTerminal(session.resource)
+    session.process.focus()
   }
 }

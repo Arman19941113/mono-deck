@@ -83,13 +83,16 @@ import Testing
     record.repositories[0].url = "https://replacement.invalid/repo10.git"
     model.workspace.record = record
     #expect(!changes.changed)
+    model.management.sheet = .create
+    let originalRows = model.workspace.sidebarStructure.repositories
     #expect(
-      model.workspace.sortedRepositories.first { $0.id == "repo10" }?.url
+      model.management.formSession?.record.repositories.first { $0.id == "repo10" }?.url
         == record.repositories[0].url)
 
     record.repositories[0].displayNameOverride = "First"
     model.workspace.record = record
     #expect(changes.changed && model.workspace.sidebarStructure.repositories.first?.id == "repo10")
+    #expect(model.management.creationRepositories == originalRows)
     record.groups["task2"]?.repositoryIDs = ["repo2"]
     model.workspace.record = record
     #expect(model.workspace.sidebarStructure.groups[1].members.map(\.id) == ["repo2"])

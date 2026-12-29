@@ -88,11 +88,11 @@ struct WorkspaceSidebar: View {
     let sessions = terminal.sidebarSessions(
       in: workspace.record?.rootURL, expandedGroups: workspace.expandedGroups)
     func row(_ resource: Resource, title: String) -> some View {
+      // Reading selection in each row or passing a fresh callback invalidates every row.
       WorkspaceSidebarRow(
-        workspace: workspace, management: management,
-        preferences: preferences, resource: resource, title: title,
-        sidebarFocused: $sidebarFocused, terminalSessions: sessions[resource] ?? [],
-        showTerminal: showTerminal)
+        workspace: workspace, management: management, preferences: preferences, terminal: terminal,
+        resource: resource, title: title, selected: workspace.selection == resource,
+        sidebarFocused: $sidebarFocused, terminalSessions: sessions[resource] ?? [])
     }
     return VStack(spacing: 12) {
       VStack(spacing: 0) {
@@ -133,15 +133,6 @@ struct WorkspaceSidebar: View {
     .animation(expansionAnimation, value: groupsExpanded)
     .animation(expansionAnimation, value: workspace.expandedGroups)
     .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 12)
-  }
-
-  private func showTerminal(_ session: TerminalModel.Session) {
-    guard let root = workspace.record?.rootURL, session.isRunning,
-      terminal.tab(in: root, for: session.resource)?.contains(session) == true
-    else { return }
-    session.didFocus()
-    workspace.selectTerminal(session.resource)
-    session.process.focus()
   }
 
   private var visibleResources: [Resource] {

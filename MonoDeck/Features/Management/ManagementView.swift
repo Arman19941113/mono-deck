@@ -118,7 +118,7 @@ struct ManagementView: View {
     let all = formRepositories
     let query = repositoryFilter.trimmingCharacters(in: .whitespacesAndNewlines)
     let repositories =
-      query.isEmpty ? all : all.filter { $0.displayName.localizedStandardContains(query) }
+      query.isEmpty ? all : all.filter { $0.title.localizedStandardContains(query) }
     let reservedRowCount = min(all.count, 7)
     return VStack(alignment: .leading, spacing: 12) {
       VStack(spacing: 0) {
@@ -194,7 +194,7 @@ struct ManagementView: View {
                   })
               ) {
                 HStack {
-                  Text(repository.displayName).padding(.leading, 2)
+                  Text(repository.title).padding(.leading, 2)
                   Spacer(minLength: 8)
                   if sheet == .edit {
                     WorkingTreeStatus(text: presentation.text, status: memberStatus(repository.id))
@@ -226,8 +226,8 @@ struct ManagementView: View {
     }
   }
 
-  private var formRepositories: [Repository] {
-    sheet == .create ? management.creationRepositories : workspace.sortedRepositories
+  private var formRepositories: [WorkspaceSidebarStructure.RepositoryItem] {
+    sheet == .create ? management.creationRepositories : workspace.sidebarStructure.repositories
   }
 
   private var orderedRepositoryIDs: [String] {

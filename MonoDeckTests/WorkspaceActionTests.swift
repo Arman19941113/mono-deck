@@ -449,7 +449,7 @@ import Testing
       model.workspace.record = stale
       model.management.requestForm(.createGroup)
       await model.management.openingFormTask?.value
-      #expect(model.workspace.sortedRepositories.isEmpty)
+      #expect(model.workspace.sidebarStructure.repositories.isEmpty)
       #expect(model.management.creationRepositories.map(\.id) == ["repo"])
       model.management.create("feature", members: ["repo"])
       await model.operation?.value

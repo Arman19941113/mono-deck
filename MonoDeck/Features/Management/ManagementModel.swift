@@ -24,7 +24,7 @@ final class ManagementModel {
       if sheet != oldValue, let action = ManagementFormAction(sheet: sheet),
         !(sheet == .add && oldValue == .importRepositories), let record = session.record
       {
-        formSession = .init(action: action, contextID: session.contextID, record: record)
+        formSession = makeFormSession(action, record: record)
       }
       if sheet != .add, progressPresentation?.scanningRepositories == true { operations.cancel() }
       if sheet == nil, oldValue == .delete {
@@ -134,7 +134,7 @@ final class ManagementModel {
         }
         formError = nil
         sheet = action.sheet
-        formSession = .init(action: action, contextID: contextID, record: record)
+        formSession = makeFormSession(action, record: record)
       } catch {
         guard !Task.isCancelled, openingFormID == id, session.contextID == contextID,
           !presentation.quitPending, !(error is CancellationError),
@@ -147,8 +147,20 @@ final class ManagementModel {
 
   func cancelOpeningForm() { openingFormTask?.cancel() }
 
-  var creationRepositories: [Repository] {
-    formSession?.record.sortedRepositories ?? session.sortedRepositories
+  var creationRepositories: [WorkspaceSidebarStructure.RepositoryItem] {
+    formSession?.repositories ?? session.sidebarStructure.repositories
+  }
+
+  private func makeFormSession(_ action: ManagementFormAction, record: WorkspaceRecord)
+    -> ManagementFormSession
+  {
+    // The validated record can be newer than the sidebar when the form opens.
+    let structure =
+      action == .createGroup && record.repositories != session.record?.repositories
+      ? WorkspaceSidebarStructure(record: record) : session.sidebarStructure
+    return ManagementFormSession(
+      action: action, contextID: session.contextID, record: record,
+      repositories: structure.repositories)
   }
 
   private func presentEntryError(_ error: Error, title: LocalizedStringResource, contextID: UUID) {
@@ -717,6 +729,7 @@ struct ManagementFormSession {
   let action: ManagementFormAction
   let contextID: UUID
   let record: WorkspaceRecord
+  let repositories: [WorkspaceSidebarStructure.RepositoryItem]
 }
 struct RepositoryImportSelection {
   let root: URL

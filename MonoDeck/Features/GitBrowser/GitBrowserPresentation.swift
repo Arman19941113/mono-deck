@@ -8,14 +8,13 @@ import MonoDeckCore
     let locale: AppLocale
   }
 
-  struct CommitRow: Identifiable {
+  struct CommitRow: Equatable {
     let commit: GitCommit
     let date: String
-    let index: Int
     var id: String { commit.id }
   }
 
-  struct Commits {
+  struct Commits: Equatable {
     let rows: [CommitRow]
     let authorWidth: CGFloat
     let dateWidth: CGFloat
@@ -80,22 +79,25 @@ import MonoDeckCore
     self.locale = locale
     self.timeZone = timeZone.identifier
     self.fonts = fonts
-    let rows = commits.enumerated().map { index, commit in
-      CommitRow(
-        commit: commit, date: commit.displayDate(locale: locale, timeZone: timeZone), index: index)
+    let dateStyle = Date.FormatStyle(
+      date: .abbreviated, time: .shortened, locale: locale.locale, timeZone: timeZone)
+    var authors = Set<String>()
+    var authorWidth: CGFloat = 0
+    var dateWidth: CGFloat = 0
+    let rows = commits.map { commit in
+      let date = commit.displayDate(using: dateStyle)
+      if authors.insert(commit.author).inserted {
+        authorWidth = max(
+          authorWidth, (commit.author as NSString).size(withAttributes: [.font: font]).width)
+      }
+      dateWidth = max(dateWidth, (date as NSString).size(withAttributes: [.font: font]).width)
+      return CommitRow(commit: commit, date: date)
     }
-    var author: CGFloat = 0
-    var date: CGFloat = 0
-    var hash: CGFloat = 0
-    for row in rows {
-      author = max(
-        author, ceil((row.commit.author as NSString).size(withAttributes: [.font: font]).width))
-      date = max(date, ceil((row.date as NSString).size(withAttributes: [.font: font]).width))
-      hash = max(
-        hash,
-        ceil((String(row.id.prefix(7)) as NSString).size(withAttributes: [.font: hashFont]).width))
-    }
-    commitPresentation = Commits(rows: rows, authorWidth: author, dateWidth: date, hashWidth: hash)
+    // All abbreviated object IDs use seven monospaced characters.
+    let hashWidth = ("0000000" as NSString).size(withAttributes: [.font: hashFont]).width
+    commitPresentation = Commits(
+      rows: rows, authorWidth: ceil(authorWidth), dateWidth: ceil(dateWidth),
+      hashWidth: ceil(hashWidth))
     diagnostics?.record("presentation.commit-columns", duration: started.duration(to: .now))
     return commitPresentation
   }
