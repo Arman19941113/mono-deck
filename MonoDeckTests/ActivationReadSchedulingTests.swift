@@ -326,10 +326,11 @@ import Testing
     await details.waitForReads()
   }
 
-  @Test func groupRootShowsItsOwnWorkspaceComparison() async throws {
+  @Test func removingOnlyRemoteClearsWorkspaceComparisonsAcrossGroupRoots() async throws {
     let f = try await Fixture(template: .emptyWorkspace)
     defer { f.remove() }
     try await f.prepareEmptyGroup("feature")
+    try await f.prepareEmptyGroup("other")
     let record = try f.service.store.load(f.root)
     let git = f.service.git
     _ = try await git.run(["remote", "add", "origin", f.remoteURL], at: f.root)
@@ -337,11 +338,22 @@ import Testing
     _ = try await git.run(["update-ref", "refs/remotes/origin/trunk", "HEAD"], at: f.root)
     _ = try await git.run(["remote", "set-head", "origin", "trunk"], at: f.root)
     let details = GitBrowserModel(service: f.service, defaults: try f.makeDefaults())
-    let group = Resource.group("feature")
-    details.refresh(group, in: record)
+    let groups: Set<Resource> = [.group("feature"), .group("other")]
+    await details.activateAndWaitForPreload(in: record, including: groups)
+    for group in groups {
+      #expect(details.behindStatus(for: group)?.base == "origin/trunk")
+      #expect(details.behindStatus(for: group)?.count == 1)
+    }
+
+    _ = try await git.run(["remote", "remove", "origin"], at: f.root)
+    details.refresh(.group("feature"), in: record, trigger: .manual)
     await details.detailTask?.value
-    #expect(details.behindStatus(for: group)?.base == "origin/trunk")
-    #expect(details.behindStatus(for: group)?.count == 1)
+    details.drainPreload()
+    await details.snapshotPreloadTask?.value
+    for group in groups {
+      #expect(details.branchSummary(for: group)?.hasRemotes == false)
+      #expect(details.behindStatus(for: group) == nil)
+    }
     details.stop()
     await details.waitForReads()
   }

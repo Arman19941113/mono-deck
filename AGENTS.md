@@ -18,6 +18,7 @@
 
 ## Engineering conventions
 
+- When implementing or reviewing code, assume no other operation runs while MonoDeck executes a command. Skip safeguards, tests, and review findings that depend solely on overlapping operations. Account for changes between commands and parallel work within a command.
 - Before changes, consult [task references](#task-specific-references), relevant code, and tests. Code defines business rules, data formats, and command arguments.
 - Consult [GLOSSARY.md](GLOSSARY.md) before implementing business logic. For new concepts, propose English and Chinese names, meaning, and code mapping.
 - Preserve target boundaries. Keep business logic and side effects in UI-independent Core. Views render state and forward user intent.

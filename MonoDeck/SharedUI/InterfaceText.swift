@@ -71,9 +71,8 @@ struct InterfaceText {
       case .cloning: .uiCloning
       case .saving: .uiSaving
       case .cleaningUp: .uiCleaningUp
-      case .updatingRepositories: .uiUpdatingRepositories2
-      case .updatingWorktrees: .uiUpdatingWorktrees
-      case .pullingWorktrees: .uiFollowingRemoteBranches
+      case .updatingFromDefaultBranch: .uiUpdatingFromDefaultBranch
+      case .updatingFromMatchingRemoteBranch: .uiUpdatingFromMatchingRemoteBranch
       case .importingRepositories: .uiImportingRepositories
       case .scanningRepositories: .uiScanningLocalRepositories
       case .creatingGroupRootWorktree: .uiCreatingGroupRootWorktree

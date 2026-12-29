@@ -24,10 +24,9 @@ public indirect enum UserMessage: Sendable, Equatable {
   case repositoryDirectoryChangedAndKept(String)
   case repositoryChangedDuringUpdate
   case worktreeChangedDuringUpdate
-  case worktreeUpdateCannotFastForward
   case worktreeUpdateOperationInProgress
   case branchInUseAt(String, String)
-  case localDefaultBranchMissing(String)
+  case remoteBranchMissing(String)
   case worktreeRemoteUnavailable(String)
   case worktreeRebaseNeedsForcePush(String)
   case worktreeRebaseUnrelated
@@ -260,14 +259,12 @@ public indirect enum UserMessage: Sendable, Equatable {
     case .worktreeChangedDuringUpdate:
       return
         "The worktree or its base branch changed during the update. Check the current state before retrying."
-    case .worktreeUpdateCannotFastForward:
-      return "The local default branch can’t be fast-forwarded to the default branch on origin."
     case .worktreeUpdateOperationInProgress:
       return "Finish the Git operation in this worktree before updating it."
     case .branchInUseAt(let branch, let path):
       return "Branch '\(branch)' is in use at \(path)."
-    case .localDefaultBranchMissing(let branch):
-      return "Local default branch '\(branch)' does not exist."
+    case .remoteBranchMissing(let branch):
+      return "Remote branch '\(branch)' does not exist."
     case .worktreeRemoteUnavailable(let remote):
       return "Remote '\(remote)' has no configured URL."
     case .worktreeRebaseNeedsForcePush(let branch):

@@ -4,13 +4,17 @@ import SwiftUI
 
 struct GitBrowserView<TerminalContent: View>: View {
   let workspace: WorkspaceModel
+  let management: ManagementModel
   let terminal: TerminalModel
   var preferences: AppPreferences
   var tools: [ExternalTool]
   var preferredToolIDs: [String: String]
   var openTool: (ExternalTool) -> Void
   @ViewBuilder var terminalContent: (Resource, UUID) -> TerminalContent
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let tabIndicatorInset: CGFloat = 10
+  private let branchRowHeight: CGFloat = 24
+  private let branchSpacing: CGFloat = 2
   private var selectedTab: GitBrowserTab { workspace.details.selectedTab }
 
   var body: some View {
@@ -124,35 +128,133 @@ struct GitBrowserView<TerminalContent: View>: View {
   }
 
   private func branchSummary(_ summary: GitSummary) -> some View {
+    let detail = workspace.detail
+    let remote =
+      detail.remoteBehindCommits?.isEmpty == false && summary.remote != summary.base
+      ? summary.remote : nil
+    let refreshing = workspace.details.refreshingUpdateSource != nil
+    let animate = !reduceMotion && !refreshing
+    return VStack(alignment: .leading, spacing: branchSpacing) {
+      branchRow(
+        summary, command: .fromDefaultBranch, base: summary.base, oid: summary.baseOID,
+        commits: detail.behindCommits, error: detail.behindCommitsError)
+      if let remote {
+        branchRow(
+          summary, command: .fromMatchingRemoteBranch, base: remote, oid: summary.remoteOID,
+          commits: detail.remoteBehindCommits, error: detail.remoteBehindCommitsError
+        )
+        .transition(.opacity)
+      }
+    }
+    .animation(animate ? .easeOut(duration: 0.15) : nil, value: refreshing)
+    .frame(
+      height: remote == nil ? branchRowHeight : 2 * branchRowHeight + branchSpacing,
+      alignment: .topLeading
+    )
+    .animation(animate ? .easeInOut(duration: 0.18) : nil, value: refreshing)
+    .id(workspace.selection)
+  }
+
+  private func branchRow(
+    _ summary: GitSummary, command: BranchUpdateCommand, base: String?, oid: String?,
+    commits: [GitCommit]?, error: MonoDeckError?
+  ) -> some View {
     let text = preferences.text
     let head =
       summary.detachedHeadShortOID.map { text.string(.uiDetachedHeadAt($0)) } ?? summary.head
     return HStack(spacing: 6) {
-      DesignIcon(name: "BaseBranch", size: 15).frame(width: 16, height: 16)
-      Text(head).fontWeight(.semibold).truncationMode(.middle).help(head)
+      DesignIcon(name: "BaseBranch", size: 13).frame(width: 16, height: 16)
+        .foregroundStyle(DesignStyle.gitSecondary)
+      Text(verbatim: head).fontWeight(.medium).foregroundStyle(DesignStyle.workspaceLabel)
+        .truncationMode(.middle).help(head)
         .accessibilityElement()
         .accessibilityLabel(text.string(.uiHeadBranch)).accessibilityValue(head)
       if summary.hasRemotes {
-        let base = summary.base ?? text.string(.uiUnavailable)
+        let name = base ?? text.string(.uiUnavailable)
         Image(systemName: "arrow.left").font(.caption.weight(.medium))
           .foregroundStyle(.secondary).accessibilityHidden(true)
-        Text(base).font(.system(size: 12)).foregroundStyle(DesignStyle.gitSecondary)
+        Text(verbatim: name).font(.system(size: 12)).foregroundStyle(DesignStyle.gitSecondary)
           .truncationMode(.middle).accessibilityElement()
-          .help(summary.base ?? text.baseBranchHelp(summary))
-          .accessibilityLabel(text.string(.uiBaseBranch)).accessibilityValue(base)
+          .help(base ?? text.baseBranchHelp(summary))
+          .accessibilityLabel(text.string(.uiBaseBranch)).accessibilityValue(name)
       }
-      if let commits = workspace.detail.behindCommits, !commits.isEmpty, let base = summary.base {
-        BehindCommitsButton(base: base, commits: commits, text: text)
-          .id(
-            "\(workspace.record?.root ?? "")|\(workspace.selection?.id ?? "")|\(summary.headOID)|\(summary.baseOID ?? "")"
-          )
-      } else if let error = workspace.detail.behindCommitsError {
-        Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
-        Text(text.string(.uiBranchComparisonUnavailable)).foregroundStyle(DesignStyle.secondary)
-          .help(text.message(error))
+      if let commits, !commits.isEmpty, let base {
+        HStack(spacing: 6) {
+          BehindCommitsButton(base: base, commits: commits, text: text)
+            .id(
+              "\(workspace.contextID)|\(workspace.selection?.id ?? "")|\(summary.headOID)|\(base)|\(oid ?? "")"
+            )
+          if let resource = workspace.selection {
+            updateButton(command, resource: resource, summary: summary, base: base)
+          }
+        }
+        .transition(.opacity)
       }
-    }.font(.body).lineLimit(1).frame(height: 22)
+      if let error {
+        let hint = text.message(error)
+        if commits?.isEmpty == false {
+          Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
+            .help(hint).accessibilityLabel(hint)
+        } else {
+          Rectangle().fill(DesignStyle.border).frame(width: 1, height: 14)
+          Text(text.string(.uiBranchComparisonUnavailable)).foregroundStyle(DesignStyle.secondary)
+            .help(hint)
+        }
+      }
+    }.font(.body).lineLimit(1).frame(height: branchRowHeight)
       .accessibilityElement(children: .contain)
+  }
+
+  private func updateButton(
+    _ command: BranchUpdateCommand, resource: Resource, summary: GitSummary, base: String
+  ) -> some View {
+    let target = BranchUpdateTarget(.single(resource), in: workspace, displayed: summary)
+    let updating = management.isUpdating(resource, from: base, summary: summary)
+    let detached = summary.detachedHeadShortOID != nil
+    let disabled = updating || detached || !workspace.canManage
+    let dimmed = !updating && (detached || (!workspace.canManage && !management.hasBranchUpdate))
+    let title = preferences.text.string(
+      updating ? .uiUpdatingFromBranch(base) : .uiUpdateFromBranch(base))
+    return Button {
+      guard workspace.selection == resource else { return }
+      management.updateBranches(command, target: target)
+    } label: {
+      if updating {
+        ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+      } else {
+        Image(command.icon).resizable().scaledToFit().frame(width: 14, height: 14)
+      }
+    }
+    .buttonStyle(BranchUpdateButtonStyle(dimmed: dimmed)).fixedSize().textSelection(.disabled)
+    .disabled(disabled)
+    .help(title)
+    .accessibilityLabel(title)
+  }
+}
+
+private struct BranchUpdateButtonStyle: ButtonStyle {
+  let dimmed: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.modifier(UpdateBackground(pressed: configuration.isPressed, dimmed: dimmed))
+  }
+
+  private struct UpdateBackground: ViewModifier {
+    let pressed: Bool
+    let dimmed: Bool
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+      let opacity = pressed ? 0.15 : (enabled && hovered ? 0.10 : 0.05)
+      content
+        .foregroundStyle(Color.primary.opacity(0.8))
+        .frame(width: 20, height: 20)
+        .background(Color.primary.opacity(opacity), in: RoundedRectangle(cornerRadius: 5))
+        .frame(width: 24, height: 24).contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .opacity(dimmed ? 0.4 : 1)
+    }
   }
 }
 
@@ -334,11 +436,12 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
       .accessibilityElement(children: .contain)
       .accessibilityLabel([path, staged, unstaged].compactMap { $0 }.joined(separator: "\n"))
       .contextMenu {
-        Button(preferences.text.string(.uiRevealInFinder)) {
+        Button(preferences.text.string(.uiRevealInFinder), image: .DesignIcons.revealInFinder) {
           if let url = safeChangedPath(node.id) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
           }
-        }.textSelection(.disabled).disabled(safeChangedPath(node.id) == nil)
+        }.labelStyle(.titleAndIcon).textSelection(.disabled).disabled(
+          safeChangedPath(node.id) == nil)
       }
   }
 

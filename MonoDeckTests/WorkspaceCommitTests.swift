@@ -124,7 +124,7 @@ struct WorkspaceCommitTests {
   }
 
   @Test(arguments: [false, true])
-  func skillPolicyUpdatePreservesWorkspaceChangesAndCommitsOnlyManagedFiles(_ existingPolicy: Bool)
+  func skillUpdatePreservesWorkspaceChangesAndCommitsOnlyManagedFiles(_ existingPolicy: Bool)
     async throws
   {
     let f = try await Fixture(createRemote: false)
@@ -141,13 +141,25 @@ struct WorkspaceCommitTests {
     try FileManager.default.createDirectory(
       at: policy.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("policy:\n  allow_implicit_invocation: false\n".utf8).write(to: policy)
+    let icon = f.directory.appending(path: "assets/monodeck.png")
+    try FileManager.default.createDirectory(
+      at: icon.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data([0x89, 0x50, 0x4e, 0x47]).write(to: icon)
     let extra = f.root.appending(path: ".agents/skills/mono-deck-workflow/notes.txt")
     try Data("user notes\n".utf8).write(to: extra)
     _ = try await f.service.git.run(["add", extra.path], at: f.root)
     try Data("unstaged notes\n".utf8).write(to: extra)
     let opened = await f.service.openWorkspaceWithRecord(f.root, skill: source)
     #expect(opened.result.status == .success && opened.skillError == nil, "\(opened.result.items)")
-    #expect(try await changedPaths(f) == [".agents/skills/mono-deck-workflow/agents/openai.yaml"])
+    #expect(
+      try await changedPaths(f) == [
+        ".agents/skills/mono-deck-workflow/agents/openai.yaml",
+        ".agents/skills/mono-deck-workflow/assets/monodeck.png",
+      ])
+    #expect(
+      try await f.service.git.run(
+        ["show", "HEAD:.agents/skills/mono-deck-workflow/assets/monodeck.png"], at: f.root
+      ).stdout == Data(contentsOf: icon))
     #expect(
       try await f.service.git.run(
         ["show", "HEAD:.agents/skills/mono-deck-workflow/agents/openai.yaml"], at: f.root

@@ -86,35 +86,39 @@ public struct GitDetailSnapshot: Codable, Sendable {
   public let changes: [FileChange]
   public let uniqueCommits: [GitCommit]?
   public let behindCommits: [GitCommit]?
+  public let remoteBehindCommits: [GitCommit]?
   public let observedAt: Date
 
   public init(
     summary: GitSummary, changes: [FileChange], uniqueCommits: [GitCommit]?,
-    behindCommits: [GitCommit]?, observedAt: Date
+    behindCommits: [GitCommit]?, remoteBehindCommits: [GitCommit]? = nil, observedAt: Date
   ) {
     self.summary = summary
     self.changes = changes
     self.uniqueCommits = uniqueCommits
     self.behindCommits = behindCommits
+    self.remoteBehindCommits = remoteBehindCommits
     self.observedAt = observedAt
   }
 
   func hasSameContent(as other: Self) -> Bool {
     summary == other.summary && changes == other.changes && uniqueCommits == other.uniqueCommits
-      && behindCommits == other.behindCommits
+      && behindCommits == other.behindCommits && remoteBehindCommits == other.remoteBehindCommits
   }
 
   var isComplete: Bool {
-    guard summary.baseError == nil, summary.baseMessage == nil else { return false }
+    guard summary.baseError == nil, summary.baseMessage == nil, summary.remoteMessage == nil else {
+      return false
+    }
     if summary.hasRemotes {
       return summary.base != nil && summary.baseOID != nil && uniqueCommits != nil
-        && behindCommits != nil
+        && behindCommits != nil && (summary.remoteOID == nil || remoteBehindCommits != nil)
     }
     return uniqueCommits != nil
   }
 
   private enum CodingKeys: String, CodingKey {
-    case summary, changes, behindCommits, observedAt
+    case summary, changes, behindCommits, remoteBehindCommits, observedAt
     case uniqueCommits = "unique-commits"
   }
 
@@ -124,6 +128,8 @@ public struct GitDetailSnapshot: Codable, Sendable {
     changes = try container.decode([FileChange].self, forKey: .changes)
     uniqueCommits = try container.decodeIfPresent([GitCommit].self, forKey: .uniqueCommits)
     behindCommits = try container.decodeIfPresent([GitCommit].self, forKey: .behindCommits)
+    remoteBehindCommits = try container.decodeIfPresent(
+      [GitCommit].self, forKey: .remoteBehindCommits)
     observedAt = try container.decode(Date.self, forKey: .observedAt)
   }
 
@@ -133,6 +139,7 @@ public struct GitDetailSnapshot: Codable, Sendable {
     try container.encode(changes, forKey: .changes)
     try container.encodeIfPresent(uniqueCommits, forKey: .uniqueCommits)
     try container.encodeIfPresent(behindCommits, forKey: .behindCommits)
+    try container.encodeIfPresent(remoteBehindCommits, forKey: .remoteBehindCommits)
     try container.encode(observedAt, forKey: .observedAt)
   }
 
@@ -142,6 +149,7 @@ public struct GitDetailSnapshot: Codable, Sendable {
     let hasRemotes: Bool
     let base: String?
     let baseOID: String?
+    let remoteOID: String?
 
     init(_ value: GitSummary) {
       head = value.head
@@ -149,10 +157,13 @@ public struct GitDetailSnapshot: Codable, Sendable {
       hasRemotes = value.hasRemotes
       base = value.base
       baseOID = value.baseOID
+      remoteOID = value.remoteOID
     }
 
     var value: GitSummary {
-      GitSummary(head: head, headOID: headOID, hasRemotes: hasRemotes, base: base, baseOID: baseOID)
+      GitSummary(
+        head: head, headOID: headOID, hasRemotes: hasRemotes, base: base, baseOID: baseOID,
+        remoteOID: remoteOID)
     }
   }
 }

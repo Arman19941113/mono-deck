@@ -30,6 +30,8 @@ struct AppCommands: Commands {
       Button(model.text.string(.uiRefreshGitDetails)) {
         model.workspace.refreshDetail(trigger: .manual)
       }.keyboardShortcut("r").disabled(model.workspace.selection == nil)
+        .help(model.text.string(.uiRefreshGitDetailsHelp))
+        .accessibilityHint(model.text.string(.uiRefreshGitDetailsHelp))
       Button(model.text.string(.uiOpenWorkspaceInCodex)) {
         openWindow(id: "main")
         if let codex = ExternalTool.builtIn.first(where: { $0.id == "codex" }) {
@@ -58,23 +60,17 @@ struct AppCommands: Commands {
         openWindow(id: "main")
         model.management.requestForm(.createGroup)
       }.keyboardShortcut("n", modifiers: [.command, .shift])
-      updateButton(.syncDefaultBranch)
-      updateButton(.followDefaultBranch)
-      updateButton(.followRemoteBranch)
+      BranchUpdateMenu(
+        workspace: model.workspace, management: model.management, text: model.text,
+        scope: model.workspace.selection.map { BranchUpdateScope(row: $0) }, showBranchNames: false)
+      if model.operations.branchUpdate != nil {
+        Button(model.text.string(.uiCancelBranchUpdate)) { model.management.cancelBranchUpdate() }
+          .disabled(!model.management.canCancelBranchUpdate)
+      }
       Divider()
       ResourceActions(
         workspace: model.workspace, management: model.management,
         text: model.presentation.text, resource: model.workspace.selection)
     }
-  }
-
-  private func updateButton(_ command: BranchUpdateCommand) -> some View {
-    let title = model.text.string(command.title)
-    let hint = model.text.string(command.help)
-    return Button(title) { model.management.updateBranches(command) }
-      .disabled(!model.workspace.canManage || !model.management.hasTargets(for: command))
-      .help("\(title)\n\(hint)")
-      .accessibilityLabel(title)
-      .accessibilityHint(hint)
   }
 }

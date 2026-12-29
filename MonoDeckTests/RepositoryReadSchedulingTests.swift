@@ -96,6 +96,49 @@ import Testing
   }
 
   @Test(arguments: [false, true])
+  func linkedWorktreesTrackMissingAndRestoredDefault(_ hasMatchingBranch: Bool) async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let repository = Resource.repository("repo")
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let path = record.repositoryDirectoryURL("repo")
+    let git = fixture.service.git
+    if hasMatchingBranch {
+      _ = try await git.run(["update-ref", "refs/remotes/origin/feature", "HEAD"], at: path)
+    }
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: path)
+    _ = try await git.run(["update-ref", "refs/remotes/origin/main", "HEAD"], at: path)
+
+    let clock = RepositoryReadClock()
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(), now: { clock.now })
+    let rows: Set<Resource> = [repository, member]
+    await details.activateAndWaitForPreload(in: record, including: rows)
+    #expect(details.branchSummary(for: repository)?.base == "origin/main")
+    #expect(details.behindStatus(for: member)?.count == 1)
+
+    _ = try await git.run(["remote", "set-head", "origin", "-d"], at: path)
+    details.refresh(member, in: record, trigger: .retry)
+    await details.detailTask?.value
+    await details.activateAndWaitForPreload(in: record, including: rows)
+    #expect(details.branchSummary(for: repository)?.remote == "origin/main")
+    #expect(details.branchSummary(for: repository)?.base == nil)
+    if hasMatchingBranch { #expect(details.behindStatus(for: member) == nil) }
+
+    // Restore the exact ref and tip from the member's last complete snapshot.
+    _ = try await git.run(["remote", "set-head", "origin", "main"], at: path)
+    details.refresh(repository, in: record, trigger: .retry)
+    await details.detailTask?.value
+    await details.activateAndWaitForPreload(in: record, including: rows)
+    #expect(details.branchSummary(for: member)?.base == "origin/main")
+    #expect(details.behindStatus(for: member)?.count == 1)
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test(arguments: [false, true])
   func preloadFinishesWithWorktreeSpecificHistory(_ moveBaseDuringRead: Bool) async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
@@ -140,6 +183,107 @@ import Testing
       await details.waitForReads()
       throw error
     }
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test func activationTracksCheckedOutNamesAndSameNameRefsWithoutMovingHEAD() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let repository = Resource.repository("repo")
+    let path = record.memberURL("feature", "repo")
+    let git = fixture.service.git
+    let upstream = try await git.run(
+      ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "upstream"], at: path
+    ).text
+    let clock = RepositoryReadClock()
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(), now: { clock.now })
+    func activate() async {
+      clock.advance(.seconds(10))
+      await details.activateAndWaitForPreload(in: record, including: [repository, member])
+    }
+    await activate()
+    #expect(details.branchSummary(for: member)?.remote == "origin/feature")
+    #expect(details.branchSummary(for: repository)?.remote == "origin/main")
+    #expect(details.branchSummary(for: repository)?.remoteOID == nil)
+    #expect(details.behindStatus(for: member) == nil)
+
+    _ = try await git.run(["switch", "-c", "topic/Pickup"], at: path)
+    await activate()
+    #expect(details.branchSummary(for: member)?.remote == "origin/topic/Pickup")
+    let ref = "refs/remotes/origin/topic/Pickup"
+    _ = try await git.run(["update-ref", ref, upstream], at: path)
+    await activate()
+    #expect(details.behindStatus(for: member)?.base == "origin/topic/Pickup")
+    #expect(details.behindStatus(for: repository) == nil)
+    _ = try await git.run(["update-ref", "-d", ref], at: path)
+    await activate()
+    #expect(details.behindStatus(for: member) == nil)
+    #expect(details.branchSummary(for: member)?.remote == "origin/topic/Pickup")
+
+    _ = try await git.run(["switch", "--detach"], at: path)
+    await activate()
+    #expect(details.branchSummary(for: member)?.detachedHeadShortOID != nil)
+    #expect(details.branchSummary(for: member)?.remote == nil)
+    _ = try await git.run(["switch", "-c", "(detached)"], at: path)
+    await activate()
+    #expect(details.branchSummary(for: member)?.remote == "origin/(detached)")
+    #expect(details.branchSummary(for: member)?.detachedHeadShortOID == nil)
+    details.invalidateStates(resources: [member])
+    #expect(details.branchSummary(for: member) == nil)
+    #expect(details.branchSummary(for: repository)?.base == "origin/main")
+    details.stop()
+    await details.waitForReads()
+  }
+
+  @Test func activationTracksRemoteConfigurationAndDefaultNamesAtTheSameTip() async throws {
+    let fixture = try await Fixture(template: .emptyWorkspace)
+    defer { fixture.remove() }
+    try await fixture.prepareEmptyGroup("feature")
+    let record = try fixture.service.store.load(fixture.root)
+    let group = Resource.group("feature")
+    let git = fixture.service.git
+    let clock = RepositoryReadClock()
+    let counts = RepositoryReadCounts()
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(), now: { clock.now },
+      diagnostics: counts.diagnostics)
+    func activate() async {
+      clock.advance(.seconds(10))
+      await details.activateAndWaitForPreload(in: record, including: [group])
+    }
+    await activate()
+    #expect(details.branchSummary(for: group)?.hasRemotes == false)
+
+    _ = try await git.run(["remote", "add", "origin", fixture.remoteURL], at: fixture.root)
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: fixture.root)
+    _ = try await git.run(["update-ref", "refs/remotes/origin/feature", "HEAD"], at: fixture.root)
+    await activate()
+    #expect(details.branchSummary(for: group)?.base == nil)
+    #expect(details.behindStatus(for: group)?.base == "origin/feature")
+
+    for name in ["main", "trunk"] {
+      _ = try await git.run(
+        ["update-ref", "refs/remotes/origin/\(name)", "HEAD"], at: fixture.root)
+      _ = try await git.run(["remote", "set-head", "origin", name], at: fixture.root)
+      await activate()
+      #expect(details.branchSummary(for: group)?.base == "origin/\(name)")
+      #expect(
+        details.behindStatuses(for: group).map(\.base) == ["origin/\(name)", "origin/feature"])
+    }
+
+    // Removing only the configuration leaves all tracking refs in place.
+    _ = try await git.run(["config", "--remove-section", "remote.origin"], at: fixture.root)
+    await activate()
+    #expect(details.branchSummary(for: group)?.hasRemotes == false)
+    #expect(details.behindStatus(for: group) == nil)
+    let reads = counts.count("detail.preload.read")
+    await activate()
+    #expect(counts.count("detail.preload.read") == reads)
     details.stop()
     await details.waitForReads()
   }

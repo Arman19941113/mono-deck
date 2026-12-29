@@ -10,8 +10,10 @@ struct WorkspaceSidebarRow: View {
   var sidebarFocused: FocusState<Bool>.Binding
   let terminalSessions: [TerminalModel.Session]
   let showTerminal: (TerminalModel.Session) -> Void
+  @State private var hovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let rowHeight = DesignStyle.workspaceRowHeight
-  private let statusWidth: CGFloat = 24
+  private let statusWidth = DesignStyle.sidebarStatusWidth
 
   var body: some View {
     let ready = workspace.details.sidebarIndicatorsReady
@@ -19,15 +21,28 @@ struct WorkspaceSidebarRow: View {
     let selected = workspace.selection == resource
     let expanded = resource.kind == .group && workspace.expandedGroups.contains(title)
     let unavailable = state?.available == false
-    let comparison = ready ? workspace.details.behindStatus(for: resource) : nil
-    let behind = comparison.map {
-      preferences.text.string(.uiBaseHasNewCommits($0.base, $0.count))
-    }
+    let update = management.sidebarUpdate(for: .init(row: resource))
+    let refreshing =
+      update == nil && !unavailable && workspace.details.refreshingSidebarAfterUpdate(for: resource)
+    let showsCount = (update?.total ?? 0) > 1
+    let comparisons = ready && update == nil ? workspace.details.behindStatuses(for: resource) : []
+    let behind =
+      comparisons.isEmpty
+      ? nil
+      : comparisons.map {
+        preferences.text.string(.uiBaseHasNewCommits($0.base, $0.count))
+      }.joined(separator: "\n")
     let disclosure =
       resource.kind == .group
       ? preferences.text.string(expanded ? .uiExpanded : .uiCollapsed) : nil
-    let statusSpacing: CGFloat = behind == nil ? statusWidth : 16
-    HStack(spacing: 6) {
+    let inlineUpdate = showsCount ? nil : update
+    let hasBranchStatus = behind != nil || inlineUpdate != nil || refreshing
+    let statusSpacing: CGFloat = hasBranchStatus ? 16 : statusWidth
+    let showDots = update == nil && !refreshing
+    let terminalSession = showDots ? terminalSessions.first : nil
+    let dirty = showDots && ready && !unavailable && state?.dirty == true
+    let hasStatus = (unavailable && update == nil) || hasBranchStatus
+    HStack(spacing: 0) {
       if resource.kind == .group {
         Button {
           workspace.toggleGroup(title)
@@ -35,6 +50,7 @@ struct WorkspaceSidebarRow: View {
         } label: {
           DisclosureIcon(expanded: expanded)
         }.accessibilityLabel(preferences.text.disclosureLabel(title, expanded: expanded))
+          .padding(.trailing, 6)
       }
       Button {
         workspace.selectSidebarRow(resource)
@@ -47,19 +63,22 @@ struct WorkspaceSidebarRow: View {
           HStack(spacing: 6) {
             WorkspaceResourceIcon(kind: resource.kind)
             Text(title).font(.system(size: 13, weight: resource.kind.labelWeight)).lineLimit(1)
-            Spacer(minLength: terminalSessions.isEmpty ? 4 : 0)
+              .allowsTightening(false).truncationMode(.tail)
+              .foregroundStyle(resource.kind == .group ? DesignStyle.workspaceLabel : .primary)
+            if !showsCount { Spacer(minLength: terminalSession == nil ? 4 : 0) }
           }
+          .frame(maxWidth: .infinity, alignment: .leading)
           .frame(height: rowHeight)
           .help(workspace.record?.rootURL.appending(path: resource.path).path ?? resource.path)
           HStack(spacing: statusSpacing - statusWidth) {
-            if !terminalSessions.isEmpty {
+            if terminalSession != nil {
               Color.clear.frame(width: statusWidth)
-            } else if ready && !unavailable && state?.dirty == true {
-              Circle().fill(.tertiary).frame(width: 7, height: 7)
+            } else if dirty {
+              Circle().fill(.tertiary).frame(width: 6, height: 6)
                 .frame(width: statusWidth, height: 20)
                 .accessibilityLabel(preferences.text.string(.uiWorkingTreeHasChanges))
             }
-            if unavailable {
+            if unavailable && update == nil {
               Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
                 .frame(width: statusWidth)
                 .help(
@@ -67,9 +86,12 @@ struct WorkspaceSidebarRow: View {
                     ?? preferences.text.string(.uiUnavailable)
                 ).accessibilityLabel(preferences.text.string(.uiUnavailable))
             } else if let behind {
-              Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
-                .foregroundStyle(DesignStyle.branchBehindTint)
+              DesignIcon(name: "SidebarBehind", size: 11)
+                .foregroundStyle(DesignStyle.commitIndicator)
                 .frame(width: statusWidth, height: 20).help(behind)
+            } else if inlineUpdate != nil || refreshing {
+              // Keep the same slot through cancellation and the follow-up comparison.
+              Color.clear.frame(width: statusWidth, height: 20)
             }
           }
         }.contentShape(Rectangle())
@@ -77,21 +99,45 @@ struct WorkspaceSidebarRow: View {
       .accessibilityLabel(title).accessibilityAddTraits(selected ? [.isSelected] : [])
       .accessibilityValue([disclosure, behind].compactMap { $0 }.joined(separator: ", "))
       .overlay(alignment: .trailing) {
-        if let session = terminalSessions.first {
-          terminalButton(for: session)
-            .padding(.trailing, unavailable || behind != nil ? statusSpacing : 0)
+        if let terminalSession {
+          terminalButton(for: terminalSession)
+            .padding(.trailing, hasStatus ? statusSpacing : 0)
         }
+        if let inlineUpdate {
+          SidebarUpdateIndicator(
+            progress: inlineUpdate, management: management, text: preferences.text)
+        } else if refreshing {
+          ProgressView().controlSize(.mini)
+            .frame(width: statusWidth, height: rowHeight)
+            .accessibilityLabel(preferences.text.string(.uiLoadingGitDetails))
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+      }
+      .animation(
+        !reduceMotion && !refreshing && !hasStatus && update == nil
+          ? .easeOut(duration: 0.15) : nil,
+        value: refreshing)
+      if let update, showsCount {
+        SidebarUpdateIndicator(progress: update, management: management, text: preferences.text)
       }
     }
     .padding(.leading, resource.groupName == nil ? 0 : DesignStyle.workspaceIndent)
     .frame(height: rowHeight)
-    .modifier(SidebarRowBackground(selected: selected))
+    .modifier(SidebarRowBackground(selected: selected, hovered: hovered))
+    .onHover { hovered = $0 }
     .id(resource.id)
-    .contextMenu {
-      ResourceActions(
-        workspace: workspace, management: management,
-        text: preferences.text, resource: resource)
-    }
+    .contextMenu { rowActions.labelStyle(.titleAndIcon) }
+  }
+
+  @ViewBuilder private var rowActions: some View {
+    BranchUpdateMenu(
+      workspace: workspace, management: management, text: preferences.text,
+      scope: .init(row: resource))
+    Divider()
+    ResourceActions(
+      workspace: workspace, management: management,
+      text: preferences.text, resource: resource)
   }
 
   private func terminalButton(for session: TerminalModel.Session) -> some View {

@@ -61,11 +61,12 @@ Sources: [Git models](MonoDeckCore/Models/GitModels.swift), [Git inspection](Mon
 | HEAD / Head branch | HEAD／当前分支 | HEAD points to the current local branch when attached. Git Browser shows a commit ID when detached. | `GitWorkingState.branch`, `head`, `headOID`, `GitSummary.head`, UI `Head branch` |
 | Base branch | 基准分支 | The local comparison ref targeted by `refs/remotes/origin/HEAD`, such as `origin/main`. It can be missing or differ from the current branch's upstream. | `GitSummary.base`, `baseOID`, UI `Base branch` |
 | Remote default branch | 远端默认分支 | The default branch advertised by `origin`. Git Browser can refresh the local target online. CLI inspection reads the local target. | `WorkspaceService.remoteDefault`, local `refs/remotes/origin/HEAD` |
+| Matching remote branch | 远端同名分支 | The branch on `origin` with the name of the checked-out local branch, regardless of the group name or configured upstream. Its name is known even if the tracking ref is missing. A detached HEAD has no match. | `GitSummary.remote`, `remoteOID` |
 | Local changes | 本地更改 | Staged, unstaged, untracked, and conflicting entries. The app hides submodule-only changes when browsing. CLI inspection and safety checks use full Git status. | `[FileChange]`, `GitChangeVisibility`, UI `Changes` tab |
 | Staged changes / Index | 已暂存更改／暂存区 | Differences between HEAD and the index. | `FileChange.index`, UI `Staged` |
 | Unstaged changes / Working tree | 未暂存更改／工作树 | Differences between the index and working files. This side also includes untracked files. | `FileChange.workingTree`, UI `Unstaged` |
 | Unique commits | 独有提交 | Commits reachable from HEAD but absent from the base (`base..HEAD`). | `GitBrowserState.uniqueCommits`, UI `Commits` tab |
-| Behind commits | 落后提交 | Commits reachable from the base but absent from HEAD (`HEAD..base`). | `GitBrowserState.behindCommits` |
+| Behind commits | 落后提交 | Commits reachable from an update source but absent from HEAD (`HEAD..source`). The two lists can overlap. | `GitBrowserState.behindCommits` (default), `GitBrowserState.remoteBehindCommits` (matching) |
 | Starting commit | 分支起点提交 | New root branches start at workspace HEAD. YAML import prefers a same-name remote-tracking branch for the root. New member branches use a same-name remote-tracking branch if available, otherwise the locally known remote default. | `WorktreeCreation.oid`, `creationPlan` |
 | Branch reuse | 分支复用 | Checking out an available local branch with the initial branch name preserves its tip, even if a comparison warning appears. | `WorktreeCreation.reused`, item data `reused-branch` only on a reuse warning |
 | Git details snapshot / Cache | Git 详情快照／缓存 | Previously read changes, summary, and comparison commits. A snapshot can be stale and provides no backup. | `GitDetailSnapshot`, `ResourceDetailCacheIdentity`, `RepositoryDiskCache`, UI `Showing previous results.` |
@@ -79,30 +80,32 @@ Sources: [workspace UI](MonoDeck/Features/Workspace/), [Git Browser UI](MonoDeck
 | Workspace sidebar | 工作区侧栏 | Resource navigation with nonselectable section headers. | `WorkspaceSidebar` |
 | Repositories section | 仓库区 | Registered member repositories. | Sidebar header `repositories` |
 | Worktrees section | 工作树区 | Group rows with nested member rows. | Sidebar header `worktrees`, `Resource.group`, `.member` |
+| Sidebar context menu | 侧栏右键菜单 | Actions for the section header or resource row under the pointer. | `SidebarSectionHeader.actions`, `WorkspaceSidebarRow.rowActions` |
 | Workspace home | 工作区首页 | The view of an open workspace with no resource selected. | `ContentView.workspaceHome`, `Get Started` or `Workspace` |
 | Window title | 窗口标题 | The repository display name for repositories and members, group name for groups, or workspace directory name on the home page. | `ContentView.windowTitle` |
 | Git Browser (Resource details) | Git 浏览器（资源详情） | The selected checkout's Changes, Commits, and Terminal tabs. | `GitBrowserView`, `GitBrowserModel` |
-| Branch summary | 分支摘要 | The current branch or detached HEAD, plus the comparison base and behind count when available. | `GitBrowserView.branchSummary`, `GitSummary` |
+| Branch summary | 分支摘要 | The current branch or detached HEAD and its comparison sources. | `GitBrowserView.branchSummary`, `GitSummary` |
+| Branch update button | 分支更新按钮 | Updates the displayed worktree from the source on that row. | `UpdateBranch` |
 | Tab count badge | 标签数字徽标 | Counts changed files, unique commits, or terminal panes running foreground tasks. A pipeline counts once per pane. | `GitBrowserView.tabCount`, `GitBrowserView.countBadge` |
 | Local changes tree | 本地更改树 | The Changes tab's file tree with staged and unstaged status. | `ChangeNode`, `GitBrowserPanelContent` |
 | Unique commits list | 独有提交列表 | Commits unique to the selected checkout in the Commits tab. | `GitBrowserPanelContent` |
-| Behind count button | 落后提交数按钮 | Opens the behind commits popover from the branch summary. | `BehindCommitsButton`, `N behind` |
-| Behind indicator | 落后指示箭头 | An orange down arrow for a checkout missing commits from the remote default branch. | `WorkspaceSidebarRow`, `GitBrowserModel.behindStatus(for:)` |
-| Behind commits popover | 落后提交弹出面板 | Commits missing from HEAD relative to the named base. | `BehindCommitsPopover`, `N commits behind {base}` |
+| Behind count button | 落后提交数按钮 | Opens the behind commits popover for one comparison row. | `BehindCommitsButton`, `N behind` |
+| Behind indicator | 落后指示箭头 | The checkout is behind at least one source. A group row represents its root alone. | `WorkspaceSidebarRow`, `GitBrowserModel.behindStatuses(for:)` |
+| Behind commits popover | 落后提交弹出面板 | Commits missing from HEAD relative to the named source. | `BehindCommitsPopover`, `N commits behind {base}` |
 | Terminal session | 终端会话 | A local shell bound to a workspace and resource. The session persists across directory, tab, and resource changes and while the main window is closed. | `TerminalModel.Session`, `SwiftTermProcess` |
 | Terminal pane | 终端窗格 | A region of the Terminal tab with its own session. | `TerminalModel.Tab`, `TerminalLayout`, `TerminalPane` |
 | Terminal activity indicator | 终端活动指示点 | A green dot for foreground activity. It takes precedence over the gray local changes dot. | `TerminalModel.sidebarSessions`, `WorkspaceSidebarRow.terminalButton` |
 | External tool toolbar | 外部工具栏 | Installed tools that can open the selected directory. | `ToolBarView`, `ExternalTool`, `WorkspaceModel.toolDirectory` |
 | Management sheet | 管理表单 | A form for repository imports or additions, group creation or editing, or deletion previews. | `ManagementView`, `ManagementSheet` |
 | Repository filter | 仓库筛选 | Filters repositories by display name in group forms while preserving selections. | `RepositoryFilterField`, UI `Filter repositories` |
-| Operation progress / Result | 操作进度／操作结果 | Progress shows the active phase and completed items. Results show per-resource outcomes, warnings, and effects. | `OperationProgressView`, `ResultView`, `UpdateResultsView` |
+| Operation progress / Result | 操作进度／操作结果 | Progress shows the active phase and completed items. Results show per-resource outcomes, warnings, and effects. | `OperationProgressView`, `SidebarUpdateIndicator`, `ResultView`, `UpdateResultsView` |
 | Setup window | 初始设置窗口 | Initial CLI installation and workspace selection. A selected directory remains a candidate until confirmed. | `SetupView`, `SetupModel`, `MonoDeck Setup` |
 | Settings window | 设置窗口 | Preferences, global shortcut, workspace selection, and YAML configuration. | `SettingsView`, `Settings`, `Configuration` |
 | Software Update window | 软件更新窗口 | Checks for and installs MonoDeck releases. | `AppUpdateView`, `AppUpdateModel`, `Software Update` |
 
 ## Operations and boundaries
 
-Sources: [workspace workflows](MonoDeckCore/Workflows/WorkspaceService.swift), [repository registration](MonoDeckCore/Workflows/RepositoryService.swift), [repository updates](MonoDeckCore/Workflows/RepositoryUpdate.swift), [worktree updates](MonoDeckCore/Workflows/WorktreeUpdate.swift), [group workflows](MonoDeckCore/Workflows/WorktreeGroupService.swift), [deletion](MonoDeckCore/Workflows/DeletionService.swift), and [YAML workflows](MonoDeckCore/Workflows/YAMLService.swift).
+Sources: [workspace workflows](MonoDeckCore/Workflows/WorkspaceService.swift), [repository registration](MonoDeckCore/Workflows/RepositoryService.swift), [update commands](MonoDeckCore/Models/BranchUpdateCommand.swift), [branch updates](MonoDeckCore/Workflows/WorktreeUpdate.swift), [remote fetches](MonoDeckCore/Workflows/BranchFetch.swift), [group workflows](MonoDeckCore/Workflows/WorktreeGroupService.swift), [deletion](MonoDeckCore/Workflows/DeletionService.swift), and [YAML workflows](MonoDeckCore/Workflows/YAMLService.swift).
 
 | English term | Chinese name | Meaning and boundary | Code / UI / CLI |
 | --- | --- | --- | --- |
@@ -112,10 +115,12 @@ Sources: [workspace workflows](MonoDeckCore/Workflows/WorkspaceService.swift), [
 | Create group | 创建分组 | Create a new root and selected members sequentially using local refs and reusing available branches. Later failures leave completed worktrees in place. | `createGroup(repositoryIDs:)`, UI `Create Worktree Group`, CLI `group create` |
 | Add group members | 添加分组成员 | Add missing members while preserving the root and existing members. Only named members are validated. | `addGroupMembers`, CLI `group member add` |
 | Edit group | 编辑分组 | Create worktrees for added members and delete those for removed members. The root and group name stay fixed. Branches and shared documents are not synchronized. | `editGroup(repositoryIDs:)`, UI `Edit Worktree Group…`, CLI `group edit` |
-| Sync default branch | 同步主分支 | Fetch the default branch from `origin`, refresh `origin/HEAD`, and fast-forward the existing same-name local branch. | `updateRepositories`, `repo.update` |
-| Follow default branch | 跟进主分支 | Fast-forward the current branch to the fetched default branch. On divergence, rebase only if the same-name branch on `origin` is absent or its tip is an ancestor of the fetched default branch. | `updateWorktrees`, `worktree.update` |
-| Follow remote branch | 跟进远程分支 | Fast-forward or rebase onto the same-name branch fetched from `origin`. If absent, leave the checkout unchanged and omit it from results. Both follow actions skip group roots without an `origin`. | `pullWorktrees`, `worktree.pull` |
-| Refresh Git details | 刷新 Git 详情 | Fetch the selected repository’s default branch from `origin` when available and refresh the comparison without changing local branches or working files. | `refreshDetail`, `refreshDefaultBranch`, UI `Refresh Git Details` (`⌘R`) |
+| Branch update | 分支更新 | Update each checked-out branch by fast-forward or rebase. See [update rules and risks](README.md#update-rules-and-risks). | `WorkspaceService.updateBranches` |
+| Update source | 更新来源 | The branch on `origin` used to update the checked-out branch. | `BranchUpdateCommand` |
+| Update scope | 更新范围 | The [set of worktrees](README.md#update-scope) targeted by a branch update. | `BranchUpdateScope` cases `.repositories`, `.worktrees`, `.group`, `.single` |
+| Update from default branch | 从默认分支更新 | Update the current branch from the default branch advertised by `origin`. Refresh the local `origin/HEAD` reference. | `.fromDefaultBranch`, result `branch.update-from-default`, UI `Update from Default Branch` |
+| Update from matching remote branch | 从远端同名分支更新 | Update the current branch from its matching branch on `origin`, with no fallback to the default branch. | `.fromMatchingRemoteBranch`, result `branch.update-from-matching-remote`, UI `Update from Matching Remote Branch` |
+| Refresh Git details | 刷新 Git 详情 | Fetch each distinct source for the selected checkout once and refresh the comparisons without changing local branches or working files. | `refreshDetail`, `WorkspaceService.refreshBranches(in:comparing:)`, UI `Refresh Git Details` (`⌘R`) |
 | Workspace maintenance / Reload | 工作区维护／重新加载 | Opening or reloading can repair the record, update managed files, and commit them. Automatic record refresh is read-only. | `openWorkspaceWithRecord`, `maintainWorkspace`, `Reload`, `Retry Maintenance` |
 | Workspace recovery | 工作区登记恢复 | Rebuild a missing local record from recognized repositories and worktrees during Setup or manual workspace selection. Preserve existing branches and changes. | `recoverWorkspaceRecord`, `AppModel.changeWorkspace` |
 | Delete member / Group | 删除成员／分组 | Permanently remove linked worktrees and their current branches, including reused branches. Unmerged commits can become unreachable. Member deletion keeps the root. Group deletion includes the root and members. Success confirms path removal, Git deregistration, and branch handling. Disk space may be reclaimed later. | `DeleteRequest.member`, `.group`, CLI `group delete` or `group member delete` |
@@ -156,6 +161,7 @@ Workspace records, YAML, CLI JSON, cache entries, and the cache directory use v2
 | Initial branch name | 初始分支名 | Required group JSON/YAML `branch-name`, `group create --branch <branch-name>` |
 | Group membership | 分组成员关系 | Group `repository-ids` references workspace `repositories` declarations in JSON/YAML. |
 | Unique commits | 独有提交 | Cache `unique-commits` maps to `GitDetailSnapshot.uniqueCommits`. |
+| Behind commits | 落后提交 | Cache `behindCommits` and `remoteBehindCommits` store the default and matching branch comparisons respectively. |
 | Workspace record persistence | 工作区登记持久化 | Effect `save-workspace-record`, errors `workspace-record-missing`, `invalid-workspace-record`, `workspace-record-write-failed`. YAML validation uses `invalid-workspace-configuration`. |
 | Resource entry removal | 资源登记项移除 | Effect `remove-record-entry` |
 | Group operations | 分组操作 | `group list/create/edit/delete`, `group member add/delete`. Creation requires a new name. Editing replaces membership. Member commands affect only named members. |

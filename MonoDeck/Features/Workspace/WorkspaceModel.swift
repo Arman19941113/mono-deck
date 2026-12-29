@@ -175,6 +175,33 @@ final class WorkspaceModel {
     return record.rootURL
   }
 
+  func isActionDirectoryUnavailable(_ resource: Resource) -> Bool {
+    guard let record else { return true }
+    switch state(for: resource)?.reasonMessage {
+    case .directoryMissing(let path), .expectedRealDirectory(let path):
+      // A member inspection can fail at its main worktree, outside the member's own path.
+      let directory = record.rootURL.appending(path: resource.path, directoryHint: .isDirectory)
+        .path
+      return directory == path || directory.hasPrefix(path + "/")
+    case .repositoryDirectoryIsMissing: return resource.kind == .repository
+    default: return false
+    }
+  }
+
+  // Resolve paths only when the user invokes a file action, never while building a menu.
+  func actionDirectory(_ resource: Resource, in context: UUID, title: LocalizedStringResource)
+    -> URL?
+  {
+    guard context == contextID, let record, record.contains(resource) else { return nil }
+    do {
+      return try PathSafety.child(resource.path, of: record.rootURL, allowMissing: false)
+    } catch {
+      presentation.enqueueActionError(error, title: text.string(title), contextID: contextID)
+      presentation.presentNextActionMessage(in: contextID)
+      return nil
+    }
+  }
+
   func toolDirectory(workspaceRoot: Bool = false) throws -> URL {
     guard let record else { throw WorkspaceActionIssue.targetUnavailable }
     try checkActionDirectory(record.rootURL)
@@ -497,6 +524,7 @@ final class WorkspaceModel {
         notice = text.message(error)
         noticeDetails = Git.sanitize(error.localizedDescription)
         readsAllowed = false
+        details.clearUpdateRefresh()
         details.pause()
         if maintainingWorkspace, let actual = try? await service.read(URL(fileURLWithPath: path)) {
           guard isActive else { return }
@@ -799,15 +827,19 @@ final class WorkspaceModel {
 
   func invalidateResources(after outcome: OperationResult, ignoring actions: Set<String> = []) {
     guard let record else { return }
-    let changed = outcome.items.filter { $0.effects.contains { !actions.contains($0.action) } }.map(
-      \.resource)
-    let repositories = Set(changed.compactMap(\.repositoryID))
-    let workspaceGitChanged = changed.contains { $0.repositoryID == nil }
-    let affected = Set(
-      record.registeredResources.filter { resource in
-        resource.repositoryID.map(repositories.contains) ?? workspaceGitChanged
-      })
-    details.invalidate(resources: affected)
+    let isBranchUpdate = outcome.branchUpdateCommand != nil
+    // Even a no-op update can observe changes made between commands. Group roots share a nil ID.
+    let touched = outcome.items.filter { item in
+      if isBranchUpdate { return item.reasonCode != "not-processed" }
+      return item.effects.contains { !actions.contains($0.action) }
+    }
+    let repositories = Set(touched.map(\.resource.repositoryID))
+    let affected = record.registeredResources.filter { repositories.contains($0.repositoryID) }
+    if isBranchUpdate {
+      for resource in affected { details.invalidateComparison(for: resource) }
+    } else {
+      details.invalidate(resources: Set(affected))
+    }
   }
 
   func cancelDetailPreload() { details.cancelPreload() }

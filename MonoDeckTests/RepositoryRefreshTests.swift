@@ -6,6 +6,161 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct RepositoryRefreshTests {
+  @Test func manualRefreshFollowsBothSourcesAcrossDefaultChangesAndRemoteDeletion() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareGroup("feature", branchName: "topic/pickup", repositoryIDs: ["repo"])
+    let record = try f.service.store.load(f.root)
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let path = record.memberURL("feature", "repo")
+    let source = f.directory.appending(path: "source")
+    let remote = f.directory.appending(path: "repo.git")
+    let git = f.service.git
+    let original = try #require(await git.oid("HEAD", at: path))
+    _ = try await git.run(["commit", "--allow-empty", "-m", "base"], at: source)
+    _ = try await git.run(["push", f.remoteURL, "HEAD:main"], at: source)
+    _ = try await git.run(["commit", "--allow-empty", "-m", "pickup"], at: source)
+    _ = try await git.run(["push", f.remoteURL, "HEAD:refs/heads/topic/pickup"], at: source)
+    let trace = f.directory.appending(path: "refresh-trace")
+    var traced = git
+    traced.runner.environment["GIT_TRACE"] = trace.path
+    let service = WorkspaceService(store: f.service.store, git: traced)
+    let details = GitBrowserModel(service: service, defaults: try f.makeDefaults())
+    func refresh() async throws -> Int {
+      try Data().write(to: trace)
+      details.refresh(member, in: record, trigger: .manual)
+      await details.detailTask?.value
+      #expect(details.pendingFailure == nil)
+      return try String(contentsOf: trace, encoding: .utf8).split(separator: "\n").filter {
+        $0.contains("built-in: git fetch ")
+      }.count
+    }
+
+    #expect(try await refresh() == 2)
+    #expect(details.detail.behindCommits?.map(\.subject) == ["base"])
+    #expect(details.detail.remoteBehindCommits?.map(\.subject) == ["pickup", "base"])
+    _ = try await git.run(["symbolic-ref", "HEAD", "refs/heads/topic/pickup"], at: remote)
+    #expect(try await refresh() == 1)
+    #expect(details.detail.summary?.base == "origin/topic/pickup")
+    #expect(details.detail.behindCommits?.map(\.subject) == ["pickup", "base"])
+    #expect(details.detail.remoteBehindCommits == nil)
+
+    _ = try await git.run(["symbolic-ref", "HEAD", "refs/heads/main"], at: remote)
+    _ = try await git.run(["update-ref", "-d", "refs/heads/topic/pickup"], at: remote)
+    #expect(try await refresh() == 1)
+    #expect(details.detail.summary?.base == "origin/main")
+    #expect(details.detail.remoteBehindCommits == nil)
+    #expect(try await git.oid("refs/remotes/origin/topic/pickup", at: path) == nil)
+    #expect(try await git.oid("HEAD", at: path) == original)
+  }
+
+  @Test func missingDefaultDoesNotKeepDeletedRemoteBehind() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let record = try f.service.store.load(f.root)
+    let resource = Resource.repository("repo")
+    let path = record.repositoryDirectoryURL("repo")
+    let git = f.service.git
+    _ = try await git.run(["switch", "-c", "topic"], at: path)
+    let original = try #require(await git.oid("HEAD", at: path))
+    let stale = try await git.run(
+      ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "removed"], at: path
+    ).text
+    _ = try await git.run(["update-ref", "refs/remotes/origin/topic", stale], at: path)
+    let details = GitBrowserModel(service: f.service, defaults: try f.makeDefaults())
+    details.refresh(resource, in: record)
+    await details.detailTask?.value
+    #expect(details.detail.remoteBehindCommits?.map(\.id) == [stale])
+
+    _ = try await git.run(["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], at: path)
+    _ = try await git.run(
+      ["symbolic-ref", "HEAD", "refs/heads/missing"], at: f.directory.appending(path: "repo.git"))
+    details.refresh(resource, in: record, trigger: .manual)
+    await details.detailTask?.value
+    #expect(details.pendingFailure != nil)
+    #expect(details.detail.remoteBehindCommits == nil)
+    #expect(details.behindStatus(for: resource) == nil)
+    #expect(try await git.oid("refs/remotes/origin/topic", at: path) == nil)
+    #expect(try await git.oid("refs/remotes/origin/main", at: path) == original)
+    #expect(try await git.oid("refs/heads/topic", at: path) == original)
+  }
+
+  @Test(arguments: [false, true])
+  func failedSourceDoesNotBlockOtherRefreshOrFollowASymbolicAlias(_ failDefault: Bool)
+    async throws
+  {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    let source = f.directory.appending(path: "source")
+    let git = f.service.git
+    _ = try await git.run(["switch", "-c", "topic"], at: path)
+    let original = try #require(await git.oid("HEAD", at: path))
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: source)
+    _ = try await git.run(["push", f.remoteURL, "HEAD:main", "HEAD:topic"], at: source)
+    let latest = try #require(await git.oid("HEAD", at: source))
+    let alias = "refs/remotes/origin/" + (failDefault ? "main" : "topic")
+    _ = try await git.run(["symbolic-ref", alias, "refs/heads/topic"], at: path)
+    let context = try await f.service.prepareResourceRead(.repository("repo"), in: record)
+    let summary = GitSummary(
+      head: "topic", headOID: original, base: "origin/main", baseOID: original)
+    let result = await f.service.refreshBranches(in: context, comparing: summary)
+    #expect(result.needsRefresh)
+    #expect((result.defaultError != nil) == failDefault)
+    #expect((result.remoteError != nil) != failDefault)
+    #expect(try await git.oid(failDefault ? "origin/topic" : "origin/main", at: path) == latest)
+    if !failDefault {
+      _ = try await git.run(
+        ["update-ref", "-d", "refs/heads/topic"], at: f.directory.appending(path: "repo.git"))
+      _ = await f.service.refreshBranches(in: context, comparing: summary)
+    }
+    #expect(try await git.run(["symbolic-ref", alias], at: path).text == "refs/heads/topic")
+    #expect(try await git.oid("HEAD", at: path) == original)
+  }
+
+  @Test func failedNewDefaultIsReportedOnItsMatchingBranch() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    let remote = f.directory.appending(path: "repo.git")
+    let git = f.service.git
+    _ = try await git.run(["switch", "-c", "topic"], at: path)
+    _ = try await git.run(["branch", "topic", "main"], at: remote)
+    _ = try await git.run(["symbolic-ref", "HEAD", "refs/heads/topic"], at: remote)
+    // A symbolic tracking ref makes the fetch fail after default branch discovery.
+    _ = try await git.run(
+      ["symbolic-ref", "refs/remotes/origin/topic", "refs/heads/topic"], at: path)
+    let details = GitBrowserModel(service: f.service, defaults: try f.makeDefaults())
+    details.refresh(.repository("repo"), in: record, trigger: .manual)
+    await details.detailTask?.value
+    #expect(details.detail.summary?.base == "origin/main")
+    #expect(details.detail.behindCommitsError == nil)
+    #expect(details.detail.remoteBehindCommitsError?.code == "invalid-remote-ref")
+    #expect(details.pendingFailure?.error.message.contains("origin/topic") == true)
+    #expect(details.pendingFailure?.keepsPreviousResult == false)
+  }
+
+  @Test func manualRefreshReportsRemoteFailureAlongsideMissingDefault() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    let git = f.service.git
+    _ = try await git.run(["switch", "-c", "topic"], at: path)
+    _ = try await git.run(["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], at: path)
+    try FileManager.default.moveItem(
+      at: f.directory.appending(path: "repo.git"), to: f.directory.appending(path: "offline.git"))
+    let details = GitBrowserModel(service: f.service, defaults: try f.makeDefaults())
+    details.refresh(.repository("repo"), in: record, trigger: .manual)
+    await details.detailTask?.value
+    let failure = try #require(details.pendingFailure)
+    #expect(failure.error.code == "base-unavailable")
+    #expect(failure.error.message.contains("origin/topic"))
+    #expect(details.detail.remoteBehindCommitsError != nil)
+  }
+
   @Test func switchingSelectionCancelsFetchAfterPublishingLocalDetails() async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
@@ -28,6 +183,50 @@ import Testing
       await details.detailTask?.value
       #expect(fetching.isCancelled && details.pendingFailure == nil)
       #expect(details.detail.summary?.head == "other" && !details.detailLoading)
+    } catch {
+      try? gate.releaseAll()
+      details.stop()
+      await details.waitForReads()
+      throw error
+    }
+  }
+
+  @Test func cancelledMatchingQueryRefreshesComparisonsAfterDefaultFetch() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareGroup("feature", repositoryIDs: ["repo"])
+    let record = try f.service.store.load(f.root)
+    let repository = Resource.repository("repo")
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let path = record.repositoryDirectoryURL("repo")
+    let source = f.directory.appending(path: "source")
+    let git = f.service.git
+    _ = try await git.run(["commit", "--allow-empty", "-m", "upstream"], at: source)
+    _ = try await git.run(["push", f.remoteURL, "HEAD:main"], at: source)
+    let upstream = try #require(await git.oid("HEAD", at: source))
+    let gate = try UpdateGate(f, blockMatchingQuery: true)
+    try await gate.configure(path)
+    let clock = RepositoryReadClock()
+    let details = GitBrowserModel(
+      service: gate.service, defaults: try f.makeDefaults(), now: { clock.now })
+    await details.activateAndWaitForPreload(in: record, including: [repository])
+    let original = try #require(details.branchSummary(for: repository)?.baseOID)
+    #expect(original != upstream)
+
+    details.refresh(member, in: record, trigger: .manual)
+    do {
+      try await gate.waitForStarts(1)
+      try #require(await git.oid("refs/remotes/origin/main", at: path) == upstream)
+      #expect(details.detail.summary?.baseOID == original)
+      details.refresh(nil, in: record)
+      await details.waitForReads()
+      #expect(details.detail.summary == nil && details.pendingFailure == nil)
+
+      details.refresh(member, in: record)
+      await details.detailTask?.value
+      #expect(details.detail.behindCommits?.map(\.id) == [upstream])
+      await details.activateAndWaitForPreload(in: record, including: [repository])
+      #expect(details.behindStatus(for: repository)?.count == 1)
     } catch {
       try? gate.releaseAll()
       details.stop()
@@ -125,7 +324,9 @@ import Testing
             state.writeStartedAfterCleanup =
               PathSafety.exists(probe.appending(path: "finished")) && kill(helperPID, 0) != 0
           }
-          return OperationResult(command: "repo.update", workspace: root.path, status: .success)
+          return OperationResult(
+            command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: root.path,
+            status: .success)
         }
         let writing = try #require(model.operation)
         operation = writing

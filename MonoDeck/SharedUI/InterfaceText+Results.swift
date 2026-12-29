@@ -3,8 +3,8 @@ import MonoDeckCore
 
 extension OperationResult {
   var resultTableHeading: LocalizedStringResource? {
-    if let branchUpdateCommand {
-      return branchUpdateCommand.targetsWorktrees ? .uiWorktreeUpdateTarget : .uiRepository
+    if branchUpdateCommand != nil {
+      return items.first?.resource.kind == .repository ? .uiRepository : .uiWorktreeUpdateTarget
     }
     guard items.count > 1, status != .confirmationRequired else { return nil }
     return switch command {
@@ -150,6 +150,11 @@ extension InterfaceText {
 
   func updateSkip(_ item: ItemResult) -> UpdateSkip? {
     guard item.status == .skipped, let code = item.reasonCode else { return nil }
+    if case .remoteBranchMissing(let branch) = item.userMessage {
+      return .init(
+        reason: .uiUpdateSkipRemoteBranchReason, detail: .messageRemoteBranchMissing(branch),
+        advice: .uiUpdateSkipRemoteBranchAdvice)
+    }
     return Self.updateSkips[code]
   }
 
@@ -228,12 +233,6 @@ extension InterfaceText {
     "resource-missing": .init(
       reason: .uiUpdateSkipDirectoryReason, detail: .uiUpdateSkipDirectoryDetail,
       advice: .uiUpdateSkipDirectoryAdvice),
-    "local-branch-missing": .init(
-      reason: .uiUpdateSkipLocalBranchReason, detail: .uiUpdateSkipLocalBranchDetail,
-      advice: .uiUpdateSkipLocalBranchAdvice),
-    "not-fast-forward": .init(
-      reason: .uiUpdateSkipFastForwardReason, detail: .uiUpdateSkipFastForwardDetail,
-      advice: .uiUpdateSkipFastForwardAdvice),
   ]
 
   private static let resultTitles: [String: [OperationStatus: LocalizedStringResource]] = [
@@ -242,27 +241,13 @@ extension InterfaceText {
       .failed: .resultRepoAddFailed,
       .cancelled: .resultRepoAddCancelled,
     ],
-    BranchUpdateCommand.syncDefaultBranch.rawValue: [
-      .success: .resultRepoUpdateSuccess,
-      .partialSuccess: .resultRepoUpdatePartialSuccess,
-      .failed: .resultRepoUpdateFailed,
-      .skipped: .resultRepoUpdateSkipped,
-      .cancelled: .resultRepoUpdateCancelled,
-      .confirmationRequired: .resultRepoUpdateConfirmationRequired,
+    BranchUpdateCommand.fromDefaultBranch.rawValue: [
+      .failed: .resultUpdateFromDefaultBranchFailed,
+      .cancelled: .resultUpdateFromDefaultBranchCancelled,
     ],
-    BranchUpdateCommand.followDefaultBranch.rawValue: [
-      .success: .resultWorktreeUpdateComplete,
-      .partialSuccess: .resultWorktreeUpdatePartial,
-      .failed: .resultWorktreeUpdateFailed,
-      .skipped: .resultWorktreeUpdateSkipped,
-      .cancelled: .resultWorktreeUpdateCancelled,
-    ],
-    BranchUpdateCommand.followRemoteBranch.rawValue: [
-      .success: .resultWorktreePullComplete,
-      .partialSuccess: .resultWorktreePullPartial,
-      .failed: .resultWorktreePullFailed,
-      .skipped: .resultWorktreePullSkipped,
-      .cancelled: .resultWorktreePullCancelled,
+    BranchUpdateCommand.fromMatchingRemoteBranch.rawValue: [
+      .failed: .resultUpdateFromMatchingRemoteBranchFailed,
+      .cancelled: .resultUpdateFromMatchingRemoteBranchCancelled,
     ],
     "repo.delete": [
       .success: .resultRepoDeleteSuccess,
@@ -334,7 +319,6 @@ extension InterfaceText {
   ]
 
   private static let resultWarningTitles: [String: LocalizedStringResource] = [
-    BranchUpdateCommand.syncDefaultBranch.rawValue: .resultRepoUpdateWarnings,
     "repo.delete": .resultRepoDeleteWarnings,
     "repo.import": .resultRepoImportWarnings,
     "workspace.configuration.import": .resultWorkspaceImportWarnings,

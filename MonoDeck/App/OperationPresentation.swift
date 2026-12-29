@@ -21,8 +21,6 @@ final class OperationPresentation {
   var messageTitle: String?
   var messageHost = ResultHost.main
   var quitPending = false
-  private(set) var updateCompletion: String?
-  @ObservationIgnored private var updateCompletionTask: Task<Void, Never>?
   private(set) var actionMessages: [ActionMessage] = []
   private var presentedActionMessage: ActionMessage?
   var text: InterfaceText { preferences.text }
@@ -43,31 +41,11 @@ final class OperationPresentation {
     if quitPending { terminate() }
   }
 
-  func presentUpdateResult(_ outcome: OperationResult, noChangesMessage: LocalizedStringResource) {
+  func presentUpdateResult(_ outcome: OperationResult) {
     resultHost = .main
-    guard outcome.status == .success, outcome.message == nil,
-      text.resultDisplayItems(outcome).isEmpty
-    else {
-      result = outcome
-      return
-    }
-    result = nil
-    guard !quitPending else { return }
-    clearUpdateCompletion()
-    updateCompletion = text.string(noChangesMessage)
-    updateCompletionTask = Task { [weak self] in
-      do {
-        try await Task.sleep(for: .seconds(3))
-        try Task.checkCancellation()
-      } catch { return }
-      self?.clearUpdateCompletion()
-    }
-  }
-
-  func clearUpdateCompletion() {
-    updateCompletionTask?.cancel()
-    updateCompletionTask = nil
-    updateCompletion = nil
+    let success = outcome.status == .success && !outcome.hasWarnings && outcome.message == nil
+    let reportBeforeQuit = quitPending && !text.resultDisplayItems(outcome).isEmpty
+    result = success && !reportBeforeQuit ? nil : outcome
   }
 
   func presentMaintenanceFailure(_ result: OperationResult) {
@@ -169,7 +147,7 @@ final class OperationPresentation {
     } else if let phase = progress?.phase {
       title = text.phaseText(phase)
     } else {
-      title = text.string(.uiUpdatingRepositories)
+      title = text.string(.uiWorking)
     }
     guard let progress, progress.total > 0 else { return title }
     return "\(title) · \(text.number(progress.completed))/\(text.number(progress.total))"

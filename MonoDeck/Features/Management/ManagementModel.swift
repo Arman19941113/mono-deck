@@ -168,7 +168,7 @@ final class ManagementModel {
     _ body: @escaping @Sendable (WorkspaceService, URL, ProgressHandler) async -> OperationResult,
     select: Resource? = nil,
     repositorySelection: (ids: [String], expected: [Repository])? = nil,
-    initialPhase: OperationPhase? = nil,
+    branchUpdate: BranchUpdate? = nil,
     deletionTargets: [DeletionTarget] = []
   ) {
     let form = sheet == .add || sheet == .create || sheet == .importRepositories ? formSession : nil
@@ -184,8 +184,9 @@ final class ManagementModel {
     guard let root = session.record?.rootURL, session.canManage else { return }
     let previews = cancelPreviews()
     progressPresentation = sheet == nil ? nil : .init(importFileName: importFileName)
-    guard let operationID = operations.begin(.management) else { return }
-    if let initialPhase { operations.report(.init("", initialPhase), for: operationID) }
+    guard let operationID = operations.begin(.management, branchUpdate: branchUpdate) else {
+      return
+    }
     formError = nil
     session.invalidateReads()
     lastMutationID = operationID
@@ -195,11 +196,6 @@ final class ManagementModel {
       Task { @MainActor in
         guard self.operations.isCurrent(operationID), self.session.contextID == contextID
         else { return }
-        if [.updatingRepositories, .updatingWorktrees, .pullingWorktrees].contains(progress.phase),
-          progress.completed < (self.operations.progress?.completed ?? 0)
-        {
-          return
-        }
         self.operations.report(progress, for: operationID)
         self.progressPresentation?.progress = progress
         // Publish additions immediately; apply removals together in the final reload.
@@ -278,8 +274,8 @@ final class ManagementModel {
       }
       let outcome = await body(service, root, report)
       guard operations.isCurrent(operationID) else { return }
-      let branchUpdate = outcome.branchUpdateCommand
-      if branchUpdate != nil, session.contextID != contextID {
+      let isBranchUpdate = outcome.branchUpdateCommand != nil
+      if isBranchUpdate, session.contextID != contextID {
         operations.finish(operationID)
         return
       }
@@ -299,6 +295,7 @@ final class ManagementModel {
         return
       }
       session.invalidateResources(after: outcome)
+      if let branchUpdate { session.details.finishBranchUpdate(branchUpdate, items: outcome.items) }
       pendingEdit = nil
       deletion = []
       if outcome.status != .success,
@@ -306,8 +303,8 @@ final class ManagementModel {
           terminalCleanup, targets: deletionTargets, root: root)
       {
         presentation.presentInterruptedDeletion(outcome, interruption: interruption)
-      } else if let branchUpdate {
-        presentation.presentUpdateResult(outcome, noChangesMessage: branchUpdate.noChangesMessage)
+      } else if isBranchUpdate {
+        presentation.presentUpdateResult(outcome)
       } else if outcome.status == .success && !presentation.quitPending {
         presentation.result =
           outcome.hasWarnings || outcome.command == "workspace.configuration.import" ? outcome : nil
@@ -599,31 +596,68 @@ final class ManagementModel {
     }
   }
 
-  func updateBranches(_ command: BranchUpdateCommand) {
+  func updateBranches(_ command: BranchUpdateCommand, target: BranchUpdateTarget) {
     guard canPresentMainDialog else { return }
     if let issue = session.managementIssue {
       presentEntryError(issue, title: command.title, contextID: session.contextID)
       return
     }
-    guard hasTargets(for: command) else {
-      let message = text.string(
-        command.targetsWorktrees ? .uiNoWorktreesToUpdate : .uiNoRepositoriesToUpdate)
-      presentation.presentMessage(message, title: text.string(command.title))
+    guard target.contextID == session.contextID else {
+      presentEntryError(
+        WorkspaceActionIssue.workspaceChanged, title: command.title, contextID: session.contextID)
       return
     }
+    guard hasTargets(for: target.scope) else {
+      let message: LocalizedStringResource =
+        switch target.scope {
+        case .repositories: .uiNoRepositoriesToUpdate
+        case .worktrees: .uiNoWorktreesToUpdate
+        case .single, .group: .actionTargetUnavailable
+        }
+      presentation.presentMessage(text.string(message), title: text.string(command.title))
+      return
+    }
+    let source = target.source(for: command)
+    let branch = target.summary?.head
     run(
       { service, root, progress in
-        switch command {
-        case .syncDefaultBranch: await service.updateRepositories(at: root, progress: progress)
-        case .followDefaultBranch: await service.updateWorktrees(at: root, progress: progress)
-        case .followRemoteBranch: await service.pullWorktrees(at: root, progress: progress)
-        }
-      }, initialPhase: command.phase)
+        await service.updateBranches(
+          at: root, command: command, scope: target.scope,
+          expectedBranch: branch, expectedSource: source,
+          expectedRecord: target.record, expectedIdentity: target.identity, progress: progress)
+      }, branchUpdate: BranchUpdate(command: command, target: target))
   }
 
-  func hasTargets(for command: BranchUpdateCommand) -> Bool {
-    let sidebar = session.sidebarStructure
-    return command.targetsWorktrees ? !sidebar.groups.isEmpty : !sidebar.repositories.isEmpty
+  func sidebarUpdate(for scope: BranchUpdateScope) -> OperationProgress? {
+    guard let update = operations.branchUpdate, update.target.contextID == session.contextID,
+      update.sidebarScope == scope
+    else { return nil }
+    return operations.progress
+  }
+
+  var hasBranchUpdate: Bool { operations.branchUpdate != nil }
+  var canCancelBranchUpdate: Bool { hasBranchUpdate && operations.canCancel }
+
+  func cancelBranchUpdate() {
+    if canCancelBranchUpdate { operations.cancel() }
+  }
+
+  func isUpdating(_ resource: Resource, from source: String, summary: GitSummary) -> Bool {
+    if let update = operations.branchUpdate, update.target.contextID == session.contextID,
+      update.target.scope == .single(resource) || update.startedResources.contains(resource)
+    {
+      return update.source(in: summary) == source
+    }
+    return session.selection == resource && session.details.refreshingUpdateSource == source
+  }
+
+  func hasTargets(for scope: BranchUpdateScope) -> Bool {
+    switch scope {
+    case .repositories: !session.sidebarStructure.repositories.isEmpty
+    case .worktrees: !session.sidebarStructure.groups.isEmpty
+    case .group(let name): session.record?.groups[name] != nil
+    case .single(let resource): session.record?.contains(resource) == true
+    }
   }
 
   func presentError(_ error: Error) {

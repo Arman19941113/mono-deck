@@ -721,7 +721,8 @@ struct WorkflowTests {
     _ = try await f.service.git.run(["commit", "-m", "add secret path"], at: source)
     _ = try await f.service.git.run(
       ["push", f.directory.appending(path: "repo.git").path, "main"], at: source)
-    let protected = await f.service.updateRepositories(at: f.root)
+    let protected = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .repositories)
     #expect(protected.status == .failed)
     #expect(
       try String(contentsOf: main.appending(path: "secret"), encoding: .utf8) == "local-secret")

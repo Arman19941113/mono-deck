@@ -32,7 +32,8 @@ struct RepositoryUpdateTests {
       reason = "resource-missing"
     }
     let (service, trace) = tracedService(f)
-    let result = await service.updateRepositories(at: f.root)
+    let result = await service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .repositories)
     #expect(result.items.first?.reasonCode == reason)
     #expect(result.items.first?.effects.isEmpty == true)
     let commands = (try? String(contentsOf: trace, encoding: .utf8)) ?? ""
@@ -59,7 +60,9 @@ struct RepositoryUpdateTests {
       _ = try await git.run(["config", "--add", "remote.origin.url", url], at: path)
     }
     let (service, trace) = tracedService(f)
-    let item = try #require(await service.updateRepositories(at: f.root).items.first)
+    let item = try #require(
+      await service.updateBranches(at: f.root, command: .fromDefaultBranch, scope: .repositories)
+        .items.first)
     if scenario == "restored" {
       #expect(item.status == .success && item.data?["disposition"] == "updated", "\(item)")
       #expect(try await git.oid("HEAD", at: path) == target)
@@ -72,25 +75,27 @@ struct RepositoryUpdateTests {
   }
 
   @Test(arguments: ["dirty", "staged", "untracked"])
-  func fetchesRemoteChangesButPreservesDirtyDefaultCheckout(_ scenario: String) async throws {
+  func skipsDirtyCheckoutBeforeFetching(_ scenario: String) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     let path = f.root.appending(path: "repositories/repo")
     let before = try #require(await f.service.git.oid("HEAD", at: path))
-    let target = try await advanceRemote(f)
+    _ = try await advanceRemote(f)
     let file = scenario == "untracked" ? "new" : "README"
     try Data("local".utf8).write(to: path.appending(path: file))
     if scenario == "staged" { _ = try await f.service.git.run(["add", file], at: path) }
-    let item = try #require(await f.service.updateRepositories(at: f.root).items.first)
+    let item = try #require(
+      await f.service.updateBranches(at: f.root, command: .fromDefaultBranch, scope: .repositories)
+        .items.first)
     #expect(item.status == .skipped && item.reasonCode == "working-tree-dirty")
-    #expect(item.effects == [.init("update-refs", path.path)])
-    #expect(try await f.service.git.oid("origin/main", at: path) == target)
+    #expect(item.effects.isEmpty)
+    #expect(try await f.service.git.oid("origin/main", at: path) == before)
     #expect(try await f.service.git.oid("HEAD", at: path) == before)
     #expect(try Data(contentsOf: path.appending(path: file)) == Data("local".utf8))
   }
 
   @Test(arguments: ["feature", "detached", "dirty", "missing", "occupied", "rebase"])
-  func updatesOnlyTheUnoccupiedDefaultBranch(_ scenario: String) async throws {
+  func updatesOnlyTheCheckedOutBranch(_ scenario: String) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     let path = f.root.appending(path: "repositories/repo")
@@ -108,13 +113,13 @@ struct RepositoryUpdateTests {
     case "missing":
       _ = try await git.run(["branch", "-d", "main"], at: path)
     case "occupied", "rebase":
-      _ = try await git.run(["worktree", "add", other.path, "main"], at: path)
+      _ = try await git.run(["worktree", "add", "--force", other.path, "feature"], at: path)
       if scenario == "rebase" {
         _ = try await git.run(["switch", "--detach"], at: other)
         let metadata = try await git.run(["rev-parse", "--absolute-git-dir"], at: other).text
         let rebase = URL(fileURLWithPath: metadata).appending(path: "rebase-merge")
         try FileManager.default.createDirectory(at: rebase, withIntermediateDirectories: false)
-        try Data("refs/heads/main\n".utf8).write(to: rebase.appending(path: "head-name"))
+        try Data("refs/heads/feature\n".utf8).write(to: rebase.appending(path: "head-name"))
       }
     default: break
     }
@@ -122,25 +127,80 @@ struct RepositoryUpdateTests {
     let beforeIndex = try Data(contentsOf: index)
     let beforeFiles = try Data(contentsOf: path.appending(path: "README"))
     let beforeBranch = try await git.checkedOutLocalBranchRef(at: path)
-    let item = try #require(await f.service.updateRepositories(at: f.root).items.first)
+    let item = try #require(
+      await f.service.updateBranches(
+        at: f.root, command: .fromDefaultBranch, scope: .single(.repository("repo"))
+      ).items.first)
+    #expect(try await git.checkedOutLocalBranchRef(at: path) == beforeBranch)
+    #expect(
+      try await git.oid("refs/heads/main", at: path) == (scenario == "missing" ? nil : original))
     switch scenario {
-    case "missing":
-      #expect(item.reasonCode == "local-branch-missing" && item.status == .skipped)
-      #expect(try await git.oid("refs/heads/main", at: path) == nil)
+    case "feature", "missing":
+      #expect(item.data?["disposition"] == "updated", "\(item)")
+      #expect(item.data?["branch"] == "feature" && item.data?["base"] == "origin/main")
+      #expect(try await git.oid("HEAD", at: path) == target)
+      #expect(try await git.changes(at: path).isEmpty)
+      return
     case "occupied", "rebase":
       #expect(item.reasonCode == "branch-in-use" && item.status == .skipped)
       let owner = URL(fileURLWithPath: try #require(item.data?["worktree-path"]))
       #expect(PathSafety.identity(owner) == PathSafety.identity(other))
-      #expect(try await git.oid("refs/heads/main", at: path) == original)
     default:
-      #expect(item.data?["disposition"] == "updated", "\(item)")
-      #expect(try await git.oid("refs/heads/main", at: path) == target)
+      #expect(item.status == .skipped)
+      #expect(item.reasonCode == (scenario == "dirty" ? "working-tree-dirty" : "detached-head"))
     }
-    #expect(try await git.oid("origin/main", at: path) == target)
-    #expect(try await git.checkedOutLocalBranchRef(at: path) == beforeBranch)
     #expect(try await git.oid("HEAD", at: path) == original)
     #expect(try Data(contentsOf: index) == beforeIndex)
     #expect(try Data(contentsOf: path.appending(path: "README")) == beforeFiles)
+  }
+
+  @Test(arguments: [
+    "checkout", "detached", "dirty-checkout", "default", "registration", "replacement",
+  ])
+  func refusesToUpdateAChangedSingleTarget(_ change: String) async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let git = f.service.git
+    var record = try f.service.store.load(f.root)
+    let path = record.repositoryDirectoryURL("repo")
+    let original = try #require(await git.oid("HEAD", at: path))
+    let context = try await f.service.prepareResourceRead(.repository("repo"), in: record)
+    let identity = try ResourceDetailCacheIdentity(context: context)
+    if change == "replacement" {
+      try FileManager.default.moveItem(at: path, to: f.directory.appending(path: "old-repo"))
+      _ = try await git.run(["clone", f.remoteURL, path.path], at: f.directory)
+      try #require(await git.checkedOutLocalBranchRef(at: path) == "refs/heads/main")
+      try #require(await git.oid("HEAD", at: path) == original)
+    }
+    _ = try await advanceRemote(f)
+    switch change {
+    case "checkout": _ = try await git.run(["switch", "-c", "topic"], at: path)
+    case "detached": _ = try await git.run(["switch", "--detach"], at: path)
+    case "dirty-checkout":
+      _ = try await git.run(["switch", "-c", "topic"], at: path)
+      try Data().write(to: path.appending(path: "untracked.txt"))
+    case "default":
+      let remote = f.directory.appending(path: "repo.git")
+      _ = try await git.run(["branch", "trunk", "main"], at: remote)
+      _ = try await git.run(["symbolic-ref", "HEAD", "refs/heads/trunk"], at: remote)
+    case "registration": record.repositories[0].url = "https://old.invalid/repo.git"
+    default: break
+    }
+
+    let result = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .single(.repository("repo")),
+      expectedBranch: "main", expectedSource: "origin/main", expectedRecord: record,
+      expectedIdentity: identity)
+    let item = try #require(result.items.first)
+    #expect(item.resource == .repository("repo") && item.reasonCode == "worktree-changed")
+    #expect(!item.effects.contains { $0.action == "fast-forward" || $0.action == "rebase" })
+    if change == "default" {
+      #expect(item.data?["base"] == "origin/trunk")
+    } else {
+      #expect(item.effects.isEmpty)
+      #expect(try await git.oid("origin/main", at: path) == original)
+    }
+    #expect(try await git.oid("HEAD", at: path) == original)
   }
 
   @Test(arguments: ["advanced", "squash", "same-tip"])
@@ -178,7 +238,8 @@ struct RepositoryUpdateTests {
     _ = try await f.service.git.run(
       ["symbolic-ref", "HEAD", "refs/heads/trunk"], at: f.directory.appending(path: "repo.git"))
     let (service, trace) = tracedService(f)
-    let updated = await service.updateRepositories(at: f.root)
+    let updated = await service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .repositories)
     let item = try #require(updated.items.first)
     #expect(
       item.data?["disposition"] == (scenario == "same-tip" ? "up-to-date" : "updated"), "\(item)")
@@ -206,35 +267,78 @@ struct RepositoryUpdateTests {
         == 1)
     #expect(commands.contains("ls-remote"))
     #expect(
-      await service.updateRepositories(at: f.root).items.first?.data?["disposition"] == "up-to-date"
+      await service.updateBranches(at: f.root, command: .fromDefaultBranch, scope: .repositories)
+        .items.first?.data?["disposition"] == "up-to-date"
     )
   }
 
-  @Test(arguments: [false, true])
-  func localHistoryIsPreservedWhenRemoteIsBehindOrDiverged(_ diverged: Bool) async throws {
+  @Test(arguments: ["ahead", "unpublished", "published"])
+  func rebasesDivergedHistoryOnlyWhenAnOrdinaryPushIsPossible(_ scenario: String) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
+    let git = f.service.git
     let path = f.root.appending(path: "repositories/repo")
+    _ = try await git.run(["switch", "-c", "topic"], at: path)
+    _ = try await git.run(["commit", "--allow-empty", "-m", "local"], at: path)
+    let original = try #require(await git.oid("HEAD", at: path))
+    if scenario == "published" {
+      _ = try await git.run(["push", "origin", "topic"], at: path)
+    }
+    let incoming = scenario == "ahead" ? nil : try await advanceRemote(f)
+    let result = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .single(.repository("repo")),
+      expectedBranch: "topic", expectedSource: "origin/main")
+    let item = try #require(result.items.first)
+    switch scenario {
+    case "published":
+      #expect(item.status == .skipped && item.reasonCode == "require-force-push")
+      #expect(try await git.oid("HEAD", at: path) == original)
+    case "unpublished":
+      #expect(item.data?["disposition"] == "rebased", "\(item)")
+      #expect(try await git.oid("HEAD~1", at: path) == incoming)
+      #expect(
+        try await git.oid("refs/heads/topic", at: f.directory.appending(path: "repo.git")) == nil)
+      _ = try await git.run(["push", "origin", "topic"], at: path)
+    default:
+      #expect(item.data?["disposition"] == "up-to-date")
+      #expect(try await git.oid("HEAD", at: path) == original)
+    }
+    #expect(try await git.changes(at: path).isEmpty)
+  }
+
+  @Test func batchUpdateFromMatchingBranchesSkipsMissingMatches() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    let git = f.service.git
+    let copies = ["missing", "feature"].map {
+      Repository(url: "https://mono-deck-test.invalid/\($0).git")
+    }
+    let record = try await f.prepareRepositoryCopies(copies)
     let source = f.directory.appending(path: "source")
-    _ = try await f.service.git.run(["commit", "--allow-empty", "-m", "local"], at: path)
-    let original = try #require(await f.service.git.oid("HEAD", at: path))
-    if diverged {
-      _ = try await f.service.git.run(["commit", "--allow-empty", "-m", "remote"], at: source)
-      _ = try await f.service.git.run(
-        ["push", f.directory.appending(path: "repo.git").path, "main"], at: source)
+    for copy in copies {
+      try await f.mapRemote(copy.url)
+      _ = try await git.run(["switch", "-c", copy.id], at: record.repositoryDirectoryURL(copy.id))
     }
-    let result = await f.service.updateRepositories(at: f.root)
-    #expect(result.status == (diverged ? .skipped : .success))
-    if diverged {
-      #expect(result.items.first?.reasonCode == "not-fast-forward")
-      #expect(result.items.first?.effects.first?.state == "applied")
-      #expect(result.items.first?.data?["actual-head"] == original)
-      #expect(result.items.first?.data?["working-tree"] == "clean")
-    } else {
-      #expect(result.items.first?.data?["disposition"] == "up-to-date")
-      #expect(try await f.service.git.changes(at: path).isEmpty)
-    }
-    #expect(try await f.service.git.oid("HEAD", at: path) == original)
+    let missing = record.repositoryDirectoryURL("missing")
+    let original = try #require(await git.oid("HEAD", at: missing))
+    let main = try await advanceRemote(f)
+    _ = try await git.run(["commit", "--allow-empty", "-m", "feature only"], at: source)
+    let feature = try #require(await git.oid("HEAD", at: source))
+    _ = try await git.run(["push", f.remoteURL, "HEAD:refs/heads/feature"], at: source)
+
+    let result = await f.service.updateBranches(
+      at: f.root, command: .fromMatchingRemoteBranch, scope: .repositories)
+    #expect(result.status == .partialSuccess)
+    #expect(
+      result.items.map(\.resource) == [
+        .repository("repo"), .repository("missing"), .repository("feature"),
+      ])
+    #expect(
+      result.items.map { $0.data?["base"] } == ["origin/main", "origin/missing", "origin/feature"])
+    #expect(result.items.map(\.reasonCode) == [nil, "remote-branch-missing", nil])
+    #expect(try await git.oid("HEAD", at: record.repositoryDirectoryURL("repo")) == main)
+    #expect(try await git.oid("HEAD", at: missing) == original)
+    #expect(try await git.oid("HEAD", at: record.repositoryDirectoryURL("feature")) == feature)
   }
 
   @Test func headChangedAfterMergeIsNotReportedAsUpToDate() async throws {
@@ -250,10 +354,11 @@ struct RepositoryUpdateTests {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
     _ = try await f.service.git.run(["config", "core.hooksPath", hooks.path], at: path)
 
-    let result = await f.service.updateRepositories(at: f.root)
+    let result = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .repositories)
 
     let item = try #require(result.items.first)
-    #expect(result.status == .failed && item.reasonCode == "repository-changed")
+    #expect(result.status == .failed && item.reasonCode == "worktree-changed")
     #expect(item.data?["disposition"] == nil)
     #expect(item.data?["actual-head"] == original && item.data?["working-tree"] == "dirty")
     #expect(item.effects.last?.action == "fast-forward" && item.effects.last?.state == "unknown")
@@ -281,11 +386,12 @@ struct RepositoryUpdateTests {
     _ = try await f.service.git.run(
       ["symbolic-ref", "HEAD", "refs/heads/\(branch)"], at: f.directory.appending(path: "repo.git"))
 
-    let result = await f.service.updateRepositories(at: f.root)
+    let result = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .repositories)
 
     let item = try #require(result.items.first)
     if scenario == "outside-heads" {
-      #expect(item.status == .skipped && item.reasonCode == "local-branch-missing")
+      #expect(item.status == .skipped && item.reasonCode == "detached-head")
       #expect(item.effects.isEmpty)
     } else {
       #expect(
@@ -303,7 +409,10 @@ struct RepositoryUpdateTests {
     let trace = f.directory.appending(path: "replaced-update-trace")
     let gate = try UpdateGate(f, trace: trace)
     try await gate.configure(path)
-    let operation = Task { await gate.service.updateRepositories(at: f.root) }
+    let operation = Task {
+      await gate.service.updateBranches(
+        at: f.root, command: .fromDefaultBranch, scope: .repositories)
+    }
     do {
       try await gate.waitForStarts(1)
       let removed = await f.service.deleteConfirmed(.repository("repo"), at: f.root)
@@ -349,7 +458,7 @@ struct RepositoryUpdateTests {
     }
   }
 
-  @Test(arguments: ["origin", "branch", "base", "head", "dirty", "unoccupied-target"])
+  @Test(arguments: ["origin", "branch", "base", "head", "dirty"])
   func repositoryContextChangesDuringFetchAreRejectedBeforeMerge(_ change: String) async throws {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
@@ -359,10 +468,10 @@ struct RepositoryUpdateTests {
     let trace = f.directory.appending(path: "changed-update-trace")
     let gate = try UpdateGate(f, trace: trace)
     try await gate.configure(path)
-    if change == "unoccupied-target" {
-      _ = try await f.service.git.run(["switch", "-c", "feature"], at: path)
+    let operation = Task {
+      await gate.service.updateBranches(
+        at: f.root, command: .fromDefaultBranch, scope: .repositories)
     }
-    let operation = Task { await gate.service.updateRepositories(at: f.root) }
     do {
       try await gate.waitForStarts(1)
       var expectedHead = original
@@ -376,13 +485,6 @@ struct RepositoryUpdateTests {
         _ = try await f.service.git.run(
           ["commit", "--allow-empty", "-m", "local commit during fetch"], at: path)
         expectedHead = try #require(await f.service.git.oid("HEAD", at: path))
-      case "unoccupied-target":
-        let concurrent = try await f.service.git.run(
-          ["commit-tree", "HEAD^{tree}", "-p", original, "-m", "concurrent local branch update"],
-          at: path
-        ).text
-        _ = try await f.service.git.run(
-          ["update-ref", "refs/heads/main", concurrent, original], at: path)
       case "dirty":
         try Data("local edit during fetch\n".utf8).write(to: path.appending(path: "README"))
         expectedWorkingTree = "dirty"
@@ -397,7 +499,11 @@ struct RepositoryUpdateTests {
       let result = await operation.value
 
       let item = try #require(result.items.first)
-      #expect(result.status == .failed && item.reasonCode == "repository-changed")
+      if change == "origin" || change == "base" {
+        #expect(result.status == .failed && item.reasonCode == "repository-changed")
+      } else {
+        #expect(result.status == .skipped && item.reasonCode == "worktree-changed")
+      }
       #expect(item.effects.contains { $0.action == "update-refs" && $0.state == "applied" })
       #expect(!item.effects.contains { $0.action == "fast-forward" })
       #expect(
@@ -419,7 +525,10 @@ struct RepositoryUpdateTests {
     let f = try await Fixture(template: .singleRepository)
     defer { f.remove() }
     let batch = try await prepareUpdateBatch(f)
-    let operation = Task { await batch.service.updateRepositories(at: f.root) }
+    let operation = Task {
+      await batch.service.updateBranches(
+        at: f.root, command: .fromDefaultBranch, scope: .repositories)
+    }
     do {
       try await batch.waitForStarts(6)
       let lease = try batch.service.store.tryLock(f.root)
@@ -453,7 +562,10 @@ struct RepositoryUpdateTests {
     let batch = try await prepareUpdateBatch(f)
     let lease = try batch.service.store.tryLock(f.root)
     defer { lease.unlock() }
-    let operation = Task { await batch.service.updateRepositories(at: f.root) }
+    let operation = Task {
+      await batch.service.updateBranches(
+        at: f.root, command: .fromDefaultBranch, scope: .repositories)
+    }
     do {
       try await batch.waitForStarts(6)
       operation.cancel()
@@ -541,9 +653,9 @@ struct UpdateGate {
   let probe: URL
   private let uploadPack: URL
 
-  init(_ fixture: Fixture, trace: URL? = nil) throws {
+  init(_ fixture: Fixture, trace: URL? = nil, blockMatchingQuery: Bool = false) throws {
     probe = fixture.directory.appending(path: "probe")
-    for name in ["discovered", "started", "release", "fail"] {
+    for name in ["started", "release", "fail"] {
       try FileManager.default.createDirectory(
         at: probe.appending(path: name), withIntermediateDirectories: true)
     }
@@ -552,10 +664,12 @@ struct UpdateGate {
       """
       #!/bin/sh
       repo=$(basename "$1" .git)
-      # Let ls-remote advertise HEAD before blocking the subsequent fetch.
-      if mkdir "$MONO_DECK_UPDATE_PROBE/discovered/$repo" 2>/dev/null; then
-        exec /usr/bin/git upload-pack "$@"
-      fi
+      # Allow HEAD discovery and optionally the default fetch before blocking.
+      for stage in \(blockMatchingQuery ? "discovered fetched" : "discovered"); do
+        if mkdir "$MONO_DECK_UPDATE_PROBE/$stage-$repo" 2>/dev/null; then
+          exec /usr/bin/git upload-pack "$@"
+        fi
+      done
       : > "$MONO_DECK_UPDATE_PROBE/started/$repo"
       trap 'exit 143' TERM INT
       while [ ! -e "$MONO_DECK_UPDATE_PROBE/release/$repo" ]; do sleep 0.02; done

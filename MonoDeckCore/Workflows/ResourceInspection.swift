@@ -63,13 +63,14 @@ extension WorkspaceService {
     return try await inspectionService().git.workingState(at: context.path, visibility: visibility)
   }
 
-  public func summary(_ context: ResourceReadContext, workingState: GitWorkingState) async throws
-    -> GitSummary
-  {
+  public func summary(
+    _ context: ResourceReadContext, workingState: GitWorkingState, includingRemote: Bool = true
+  ) async throws -> GitSummary {
     try validateReadContext(context)
     let start = ContinuousClock.now
     defer { git.runner.diagnostics?.record("summary", duration: start.duration(to: .now)) }
-    return try await inspectionService().git.summary(at: context.path, workingState: workingState)
+    return try await inspectionService().git.summary(
+      at: context.path, workingState: workingState, includingRemote: includingRemote)
   }
 
   func validateReadContext(_ context: ResourceReadContext) throws {
@@ -89,7 +90,9 @@ extension WorkspaceService {
       snapshot.changes = state.changes
       try checkCancellation()
       if case .withSummary = content {
-        do { snapshot.summary = try await summary(context, workingState: state) } catch {
+        do {
+          snapshot.summary = try await summary(context, workingState: state, includingRemote: false)
+        } catch {
           snapshot.summaryError = .wrap(error)
         }
       }

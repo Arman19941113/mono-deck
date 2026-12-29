@@ -1,5 +1,5 @@
 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <g stroke="#D9873D" stroke-width="1.4">
+  <g stroke="currentColor" stroke-width="1.4">
     <path d="M4.25 4.55V11.45M4.25 11.45C4.25 7 11.75 10.25 11.75 6.05"/>
     <circle cx="4.25" cy="3" r="1.55"/>
     <circle cx="4.25" cy="13" r="1.55"/>

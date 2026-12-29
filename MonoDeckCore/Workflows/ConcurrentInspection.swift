@@ -123,9 +123,11 @@ extension WorkspaceService {
       guard context.isValid(in: record) else {
         throw MonoDeckError("resource-unavailable", .gitDetailsAreUnavailable)
       }
-      let dirty = try await git.hasVisibleChanges(at: context.path, visibility: .application)
+      let (dirty, state) = try await git.lightweightStatus(
+        at: context.path, includingBranch: inputs != nil)
       let changed =
-        (try? await comparisonChanged(since: inputs, in: context, session: session)) ?? true
+        (try? await comparisonChanged(
+          since: inputs, workingState: state, in: context, session: session)) ?? true
       try checkCancellation()
       item.data = ["path": context.path.path, "working-tree": dirty ? "dirty" : "clean"]
       return ((.init(resource: resource, available: true, dirty: dirty), changed), item)
@@ -138,14 +140,13 @@ extension WorkspaceService {
   }
 
   private func comparisonChanged(
-    since inputs: RepositoryHistoryReader.Inputs?, in context: ResourceReadContext,
-    session: ResourceReadSession?
+    since inputs: RepositoryHistoryReader.Inputs?, workingState: GitWorkingState,
+    in context: ResourceReadContext, session: ResourceReadSession?
   ) async throws -> Bool {
     guard let inputs else { return false }
-    let summary = inputs.summary
-    guard try await git.oid("HEAD", at: context.path) == summary.headOID else { return true }
-    let base = try await git.localOriginHEAD(at: context.path)
-    if base?.branch.trackingName != summary.base || base?.oid != summary.baseOID { return true }
+    let summary = try await git.summary(
+      at: context.path, workingState: workingState, includingRemote: true)
+    guard summary == inputs.summary else { return true }
     guard let history = inputs.history else { return false }
     let session = session ?? ResourceReadSession(service: self)
     return try await historyCacheState(context, session: session) != history

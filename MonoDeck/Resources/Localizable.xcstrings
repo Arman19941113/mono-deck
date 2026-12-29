@@ -2214,23 +2214,6 @@
         }
       }
     },
-    "message.localDefaultBranchMissing": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local default branch '%@' does not exist."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地默认分支“%@”不存在。"
-          }
-        }
-      }
-    },
     "message.loginShellCouldNotCompleteCLICheckCheck": {
       "extractionState": "manual",
       "localizations": {
@@ -2703,6 +2686,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法比较发布版本。"
+          }
+        }
+      }
+    },
+    "message.remoteBranchMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote branch '%@' does not exist."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程分支“%@”不存在。"
           }
         }
       }
@@ -3750,13 +3750,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "A standard rebase would flatten the merge history. If this branch isn’t shared, you can preserve merges with --rebase-merges. Specify the remote branch you’re following as the new base."
+            "value": "A standard rebase would flatten the merge history. If this branch isn’t shared, you can preserve merges with --rebase-merges. Specify the selected remote branch as the new base."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "普通变基会丢失合并结构。若当前分支尚未共享，可使用 --rebase-merges 选项，并明确指定本次跟进的远端分支为基准。"
+            "value": "普通变基会丢失合并结构。若当前分支尚未共享，可使用 --rebase-merges 选项，并明确指定所选远端分支为基准。"
           }
         }
       }
@@ -3859,23 +3859,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "远程仓库 %@ 未配置 URL。"
-          }
-        }
-      }
-    },
-    "message.worktreeUpdateCannotFastForward": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The local default branch can’t be fast-forwarded to the default branch on origin."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地默认分支无法快进到 origin 的默认分支。"
           }
         }
       }
@@ -4849,121 +4832,70 @@
         }
       }
     },
-    "result.repoUpdateCancelled": {
+    "result.updateFromDefaultBranchCancelled": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default branch sync cancelled"
+            "value": "Cancelled update from the default branch"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "已取消同步主分支"
+            "value": "已取消从默认分支更新"
           }
         }
       }
     },
-    "result.repoUpdateConfirmationRequired": {
+    "result.updateFromDefaultBranchFailed": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sync default branches?"
+            "value": "Couldn’t update from the default branch"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "同步主分支？"
+            "value": "从默认分支更新失败"
           }
         }
       }
     },
-    "result.repoUpdateFailed": {
+    "result.updateFromMatchingRemoteBranchCancelled": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t sync default branches"
+            "value": "Cancelled update from the matching remote branch"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "同步主分支失败"
+            "value": "已取消从远端同名分支更新"
           }
         }
       }
     },
-    "result.repoUpdatePartialSuccess": {
+    "result.updateFromMatchingRemoteBranchFailed": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default branch sync partially completed"
+            "value": "Couldn’t update from the matching remote branch"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "同步主分支部分完成"
-          }
-        }
-      }
-    },
-    "result.repoUpdateSkipped": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default branch sync skipped"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已跳过同步主分支"
-          }
-        }
-      }
-    },
-    "result.repoUpdateSuccess": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default branches synced"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主分支同步完成"
-          }
-        }
-      }
-    },
-    "result.repoUpdateWarnings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default branches synced with warnings"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主分支同步完成，请查看提示"
+            "value": "从远端同名分支更新失败"
           }
         }
       }
@@ -5202,176 +5134,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作区已打开"
-          }
-        }
-      }
-    },
-    "result.worktreePullCancelled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following remote branches cancelled"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已取消跟进远程分支"
-          }
-        }
-      }
-    },
-    "result.worktreePullComplete": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Worktrees updated from remote branches"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进远程分支完成"
-          }
-        }
-      }
-    },
-    "result.worktreePullFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t follow remote branches"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进远程分支失败"
-          }
-        }
-      }
-    },
-    "result.worktreePullPartial": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following remote branches partially completed"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进远程分支部分完成"
-          }
-        }
-      }
-    },
-    "result.worktreePullSkipped": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following remote branches skipped"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已跳过跟进远程分支"
-          }
-        }
-      }
-    },
-    "result.worktreeUpdateCancelled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following default branches cancelled"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已取消跟进主分支"
-          }
-        }
-      }
-    },
-    "result.worktreeUpdateComplete": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Worktrees updated from default branches"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进主分支完成"
-          }
-        }
-      }
-    },
-    "result.worktreeUpdateFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t follow default branches"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进主分支失败"
-          }
-        }
-      }
-    },
-    "result.worktreeUpdatePartial": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following default branches partially completed"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进主分支部分完成"
-          }
-        }
-      }
-    },
-    "result.worktreeUpdateSkipped": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following default branches skipped"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已跳过跟进主分支"
           }
         }
       }
@@ -6047,6 +5809,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "内置更新程序缺失，请重新安装 MonoDeck 后重试。"
+          }
+        }
+      }
+    },
+    "ui.cancelBranchUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Branch Update"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消分支更新"
           }
         }
       }
@@ -6902,23 +6681,6 @@
         }
       }
     },
-    "ui.createWorktreeGroup2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create Worktree Group"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "创建工作树分组"
-          }
-        }
-      }
-    },
     "ui.created": {
       "extractionState": "manual",
       "localizations": {
@@ -7033,7 +6795,7 @@
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "主分支不可用"
+            "value": "默认分支不可用"
           }
         }
       }
@@ -7617,57 +7379,6 @@
         }
       }
     },
-    "ui.followingRemoteBranches": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Following remote branches…"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在跟进远程分支…"
-          }
-        }
-      }
-    },
-    "ui.followRemoteBranch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Follow Remote Branch"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进远程分支"
-          }
-        }
-      }
-    },
-    "ui.followRemoteBranchHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fetch the branch on origin that matches the current branch name, then fast-forward or rebase. The configured upstream is ignored. Worktrees without a matching branch and group roots without origin are skipped."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从 origin 获取与当前分支同名的分支，然后快进或变基。此操作忽略上游设置。远端没有同名分支时跳过该工作树。工作区未配置 origin 时跳过分组根工作树。"
-          }
-        }
-      }
-    },
     "ui.followSystem": {
       "extractionState": "manual",
       "localizations": {
@@ -8195,6 +7906,23 @@
         }
       }
     },
+    "ui.matchingRemoteBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matching remote branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远端同名分支"
+          }
+        }
+      }
+    },
     "ui.memberRepositoryCount": {
       "extractionState": "manual",
       "localizations": {
@@ -8400,13 +8128,13 @@
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "There are no repositories to sync."
+            "value": "There are no repositories to update."
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有可同步的仓库。"
+            "value": "没有可更新的仓库。"
           }
         }
       }
@@ -8972,6 +8700,23 @@
         }
       }
     },
+    "ui.refreshGitDetailsHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetch the default branch and the matching remote branch from origin. Local branches and files stay unchanged."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 origin 获取默认分支和当前分支的同名远程分支。本地分支和文件保持不变。"
+          }
+        }
+      }
+    },
     "ui.reinstall": {
       "extractionState": "manual",
       "localizations": {
@@ -9074,40 +8819,6 @@
         }
       }
     },
-    "ui.remoteBranch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remote branch"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "远程分支"
-          }
-        }
-      }
-    },
-    "ui.remoteBranchesNeedNoUpdate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No worktrees need updates from matching branches on origin"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无需从 origin 的同名分支更新工作树"
-          }
-        }
-      }
-    },
     "ui.remoteDefaultBranch": {
       "extractionState": "manual",
       "localizations": {
@@ -9172,23 +8883,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重命名"
-          }
-        }
-      }
-    },
-    "ui.repositoriesNeedNoUpdate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local default branches are up to date with origin"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地默认分支无需同步"
           }
         }
       }
@@ -10158,6 +9852,91 @@
         }
       }
     },
+    "ui.updateFromBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from %@"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %@ 更新"
+          }
+        }
+      }
+    },
+    "ui.updateFromDefaultBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from Default Branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从默认分支更新"
+          }
+        }
+      }
+    },
+    "ui.updateFromDefaultBranchHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the current branch from the default branch on origin. Fast-forward when possible. Skip rebases that would require a force push to the matching branch on origin."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 origin 的默认分支更新当前分支。优先快进。若变基后需要强制推送到 origin 的同名分支，则跳过。"
+          }
+        }
+      }
+    },
+    "ui.updateFromMatchingRemoteBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from Matching Remote Branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从远端同名分支更新"
+          }
+        }
+      }
+    },
+    "ui.updateFromMatchingRemoteBranchHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the current branch from the same-named branch on origin. Fast-forward when possible or rebase on divergence. Skip worktrees without a match."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 origin 的同名分支更新当前分支。优先快进，分叉时尝试变基。若远端没有同名分支，则跳过该工作树。"
+          }
+        }
+      }
+    },
     "ui.updateInstallFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -10205,40 +9984,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新引用"
-          }
-        }
-      }
-    },
-    "ui.updateRepositories": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sync Default Branch"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同步主分支"
-          }
-        }
-      }
-    },
-    "ui.updateRepositoriesHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fetch each repository’s default branch from origin, update origin/HEAD, and fast-forward the local branch with the same name."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从各仓库的 origin 获取默认分支，更新 origin/HEAD，并快进同名的本地分支。"
           }
         }
       }
@@ -10498,57 +10243,6 @@
         }
       }
     },
-    "ui.updateSkip.fastForward.advice": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review both histories before merging the remote default branch manually."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请检查双方的提交历史，再手动合并远端默认分支。"
-          }
-        }
-      }
-    },
-    "ui.updateSkip.fastForward.detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The local and remote default branches diverged"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地和远端默认分支已分叉"
-          }
-        }
-      }
-    },
-    "ui.updateSkip.fastForward.reason": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cannot fast-forward"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法快进"
-          }
-        }
-      }
-    },
     "ui.updateSkip.forcePush.advice": {
       "extractionState": "manual",
       "localizations": {
@@ -10698,57 +10392,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Git 操作进行中"
-          }
-        }
-      }
-    },
-    "ui.updateSkip.localBranch.advice": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create a local branch with the same name from the remote default branch."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请从远端默认分支创建同名本地分支。"
-          }
-        }
-      }
-    },
-    "ui.updateSkip.localBranch.detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The local default branch is missing"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地缺少默认分支"
-          }
-        }
-      }
-    },
-    "ui.updateSkip.localBranch.reason": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Missing local branch"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地分支不存在"
           }
         }
       }
@@ -10906,6 +10549,40 @@
         }
       }
     },
+    "ui.updateSkip.remoteBranch.advice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the current branch name and the branches available on origin."
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请核对当前分支名和 origin 上的分支列表。"
+          }
+        }
+      }
+    },
+    "ui.updateSkip.remoteBranch.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en-US": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching branch"
+          }
+        },
+        "zh-Hans-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远端没有同名分支"
+          }
+        }
+      }
+    },
     "ui.updateSkip.unrelated.advice": {
       "extractionState": "manual",
       "localizations": {
@@ -11042,40 +10719,6 @@
         }
       }
     },
-    "ui.updateWorktrees": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Follow Default Branch"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跟进主分支"
-          }
-        }
-      }
-    },
-    "ui.updateWorktreesHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fast-forward or rebase the current branch onto the default branch from origin. Skip the rebase if it would require a force push to the matching remote branch. Skip group roots when the workspace has no origin."
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将当前分支快进或变基到 origin 的默认分支。如果变基后需要强制推送到远端同名分支，则跳过变基。工作区未配置 origin 时跳过分组根工作树。"
-          }
-        }
-      }
-    },
     "ui.updated": {
       "extractionState": "manual",
       "localizations": {
@@ -11110,53 +10753,53 @@
         }
       }
     },
-    "ui.updatingRepositories": {
+    "ui.updatingFromBranch": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Syncing default branches"
+            "value": "Updating from %@…"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在同步主分支"
+            "value": "正在从 %@ 更新…"
           }
         }
       }
     },
-    "ui.updatingRepositories2": {
+    "ui.updatingFromDefaultBranch": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Syncing default branches…"
+            "value": "Updating from the default branch…"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在同步主分支…"
+            "value": "正在从默认分支更新…"
           }
         }
       }
     },
-    "ui.updatingWorktrees": {
+    "ui.updatingFromMatchingRemoteBranch": {
       "extractionState": "manual",
       "localizations": {
         "en-US": {
           "stringUnit": {
             "state": "translated",
-            "value": "Following default branches…"
+            "value": "Updating from the matching remote branch…"
           }
         },
         "zh-Hans-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在跟进主分支…"
+            "value": "正在从远端同名分支更新…"
           }
         }
       }
@@ -11458,23 +11101,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld 个工作树分组"
-          }
-        }
-      }
-    },
-    "ui.worktreesNeedNoUpdate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en-US": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No worktrees need updates from the default branches on origin"
-          }
-        },
-        "zh-Hans-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无需从 origin 的默认分支更新工作树"
           }
         }
       }

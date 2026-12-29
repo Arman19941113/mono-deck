@@ -1,7 +1,9 @@
 interface:
   display_name: "Update README Screenshots"
   short_description: "Guide manual captures of MonoDeck mock windows"
-  default_prompt: "Use $update-readme-screenshots to update the README with my MonoDeck screenshots."
+  icon_small: "./assets/monodeck.png"
+  icon_large: "./assets/monodeck.png"
+  default_prompt: "Use $update-readme-screenshots to guide me through capturing the three screenshots shared by both MonoDeck READMEs."
 
 policy:
   allow_implicit_invocation: false

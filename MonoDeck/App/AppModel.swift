@@ -44,7 +44,7 @@ final class AppModel {
       && !updates.restartPending
   }
   var showsMainOperationProgress: Bool {
-    busy && management.sheet == nil
+    busy && operations.branchUpdate == nil && management.sheet == nil
       && (workspace.isReloading || (presentation.resultHost == .main && !openingWorkspace))
   }
   var showsWorkspacePreparation: Bool {
@@ -111,10 +111,7 @@ final class AppModel {
     self.workspace = workspace
     let terminal = terminal ?? TerminalModel()
     self.terminal = terminal
-    operations.onBusyChange = { [weak workspace, weak presentation] busy in
-      if busy { presentation?.clearUpdateCompletion() }
-      workspace?.operationsChanged(busy)
-    }
+    operations.onBusyChange = { [weak workspace] busy in workspace?.operationsChanged(busy) }
     let management = ManagementModel(
       service: service, session: workspace, operations: operations, presentation: presentation,
       terminal: terminal)
@@ -124,7 +121,6 @@ final class AppModel {
       self.management.contextChanged(rootChanged: rootChanged)
       if rootChanged {
         self.cancelToolLaunches()
-        self.presentation.clearUpdateCompletion()
         self.presentation.discardActionMessages(outside: self.workspace.contextID)
       }
     }

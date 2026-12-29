@@ -56,13 +56,9 @@ struct ContentView: View {
           }
         } else if model.workspace.record != nil, model.workspace.maintenanceState == .failed {
           maintenanceRequiredStatus
-        } else if let completion = model.presentation.updateCompletion {
-          InlineStatusLabel(
-            title: completion, symbol: "checkmark.circle", iconColor: .green, font: .body
-          )
-          .onAppear { AccessibilityNotification.Announcement(completion).post() }
         } else {
-          Text(title.name).font(.system(size: 13, weight: .semibold))
+          Text(title.name).font(.system(size: 13, weight: .medium))
+            .foregroundStyle(DesignStyle.workspaceLabel)
             .lineLimit(1).truncationMode(.middle).help(title.path)
         }
       }.sharedBackgroundVisibility(.hidden)
@@ -203,7 +199,8 @@ struct ContentView: View {
       workspaceHome(record)
     } else {
       GitBrowserView(
-        workspace: model.workspace, terminal: model.terminal, preferences: model.preferences,
+        workspace: model.workspace, management: model.management, terminal: model.terminal,
+        preferences: model.preferences,
         tools: model.tools,
         preferredToolIDs: model.preferredToolIDs, openTool: { model.openTool($0) },
         terminalContent: { resource, context in

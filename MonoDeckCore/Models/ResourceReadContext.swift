@@ -29,7 +29,7 @@ public struct ResourceReadContext: Sendable {
   }
 
   public func isValid(in record: WorkspaceRecord) -> Bool {
-    guard matchesRegistration(in: record),
+    guard workspace.matchesRegistration(of: resource, in: record),
       let current = try? PathSafety.child(resource.path, of: record.rootURL, allowMissing: false),
       current == path
     else { return false }
@@ -49,16 +49,18 @@ public struct ResourceReadContext: Sendable {
     commonDirectory = context.commonDirectory
     identities = context.identities
   }
+}
 
-  private func matchesRegistration(in record: WorkspaceRecord) -> Bool {
-    guard workspace.root == record.root else { return false }
+extension WorkspaceRecord {
+  func matchesRegistration(of resource: Resource, in record: WorkspaceRecord) -> Bool {
+    guard root == record.root else { return false }
     if let name = resource.repositoryID {
-      guard let previous = workspace.repositories.first(where: { $0.id == name }),
+      guard let previous = repositories.first(where: { $0.id == name }),
         record.repositories.first(where: { $0.id == name })?.url == previous.url
       else { return false }
     }
     if let name = resource.groupName {
-      guard let previous = workspace.groups[name], let current = record.groups[name],
+      guard let previous = groups[name], let current = record.groups[name],
         previous.createdAt == current.createdAt
       else { return false }
       if let repository = resource.repositoryID {
@@ -68,7 +70,6 @@ public struct ResourceReadContext: Sendable {
     }
     return resource.repositoryID != nil
   }
-
 }
 
 struct ReadPathIdentity: Sendable, Equatable {

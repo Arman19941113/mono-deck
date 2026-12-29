@@ -234,25 +234,62 @@ extension Git {
   public func hasVisibleChanges(at path: URL, visibility: GitChangeVisibility = .application)
     async throws -> Bool
   {
+    try await lightweightStatus(at: path, visibility: visibility, includingBranch: false).dirty
+  }
+
+  // Only branch headers populate the working state. The dirty flag avoids decoding file paths.
+  func lightweightStatus(
+    at path: URL, visibility: GitChangeVisibility = .application, includingBranch: Bool
+  ) async throws -> (dirty: Bool, state: GitWorkingState) {
     let start = ContinuousClock.now
     defer { runner.diagnostics?.record("status.lightweight", duration: start.duration(to: .now)) }
     var arguments = [
       "status", "--porcelain=v2", "--no-ahead-behind", "-z", "--untracked-files=normal",
     ]
+    if includingBranch { arguments.append("--branch") }
     if case .application = visibility { arguments.append("--ignore-submodules=dirty") }
-    return try Self.parseHasVisibleChanges(
-      await run(arguments, at: path).stdout, visibility: visibility)
+    return try Self.parseStatus(
+      await run(arguments, at: path).stdout, visibility: visibility, includingChanges: false)
+  }
+
+  public static func parseHasVisibleChanges(
+    _ data: Data, visibility: GitChangeVisibility = .application
+  ) throws -> Bool {
+    try parseStatus(data, visibility: visibility, includingChanges: false).dirty
   }
 
   public static func parseWorkingState(_ data: Data, visibility: GitChangeVisibility = .all) throws
     -> GitWorkingState
   {
+    try parseStatus(data, visibility: visibility, includingChanges: true).state
+  }
+
+  private static func parseStatus(
+    _ data: Data, visibility: GitChangeVisibility, includingChanges: Bool
+  ) throws -> (dirty: Bool, state: GitWorkingState) {
+    var dirty = false
     var changes: [FileChange] = []
     var head: String?
     var branch: String?
-    try readWorkingState(
-      data, visibility: visibility,
-      header: { field in
+    func change(
+      _ path: Data.SubSequence, original: Data.SubSequence?, index: UInt8, workingTree: UInt8
+    ) {
+      dirty = true
+      guard includingChanges else { return }
+      changes.append(
+        .init(
+          path: String(decoding: path, as: UTF8.self),
+          originalPath: original.map { String(decoding: $0, as: UTF8.self) },
+          index: index == 46 ? " " : String(UnicodeScalar(index)),
+          workingTree: workingTree == 46 ? " " : String(UnicodeScalar(workingTree))))
+    }
+
+    let fields = data.split(separator: 0, omittingEmptySubsequences: true)
+    var index = 0
+    while index < fields.count {
+      let field = fields[index]
+      index += 1
+      if field.starts(with: Data("# ".utf8)) {
         let value = String(decoding: field, as: UTF8.self)
         if value.hasPrefix("# branch.oid ") {
           let oid = String(value.dropFirst(13))
@@ -264,48 +301,13 @@ extension Git {
           let name = String(value.dropFirst(14))
           branch = name == "(detached)" ? nil : name
         }
-      },
-      consume: { record in
-        let x = record.index == 46 ? " " : String(UnicodeScalar(record.index))
-        let y = record.workingTree == 46 ? " " : String(UnicodeScalar(record.workingTree))
-        changes.append(
-          .init(
-            path: String(decoding: record.path, as: UTF8.self),
-            originalPath: record.original.map { String(decoding: $0, as: UTF8.self) }, index: x,
-            workingTree: y))
-      })
-    return .init(
-      changes: changes.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending },
-      headOID: head, branch: branch)
-  }
-
-  public static func parseHasVisibleChanges(
-    _ data: Data, visibility: GitChangeVisibility = .application
-  ) throws -> Bool {
-    var dirty = false
-    try readWorkingState(
-      data, visibility: visibility, header: { _ in }, consume: { _ in dirty = true })
-    return dirty
-  }
-
-  private static func readWorkingState(
-    _ data: Data, visibility: GitChangeVisibility,
-    header: (Data.SubSequence) throws -> Void, consume: (WorkingChangeRecord) -> Void
-  ) throws {
-    let fields = data.split(separator: 0, omittingEmptySubsequences: true)
-    var index = 0
-    while index < fields.count {
-      let field = fields[index]
-      index += 1
-      if field.starts(with: Data("# ".utf8)) {
-        try header(field)
         continue
       }
       if field.starts(with: Data("? ".utf8)) {
         guard field.count > 2 else {
           throw MonoDeckError("git-output-invalid", .invalidGitStatusRecord)
         }
-        consume(.init(path: field.dropFirst(2), original: nil, index: 32, workingTree: 63))
+        change(field.dropFirst(2), original: nil, index: 32, workingTree: 63)
         continue
       }
       let count: Int
@@ -340,17 +342,12 @@ extension Git {
           continue
         }
       }
-      consume(
-        .init(path: parts[count], original: original, index: status[0], workingTree: status[1]))
+      change(parts[count], original: original, index: status[0], workingTree: status[1])
     }
+    changes.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    return (dirty, .init(changes: changes, headOID: head, branch: branch))
   }
 
-  private struct WorkingChangeRecord {
-    let path: Data.SubSequence
-    let original: Data.SubSequence?
-    let index: UInt8
-    let workingTree: UInt8
-  }
   func changeCount(at path: URL) async throws -> Int {
     try Self.countChanges(await changeStatus(at: path))
   }
@@ -401,11 +398,21 @@ extension Git {
     }
     return count
   }
-  func summary(at path: URL, workingState: GitWorkingState) async throws -> GitSummary {
+  func summary(at path: URL, workingState: GitWorkingState, includingRemote: Bool) async throws
+    -> GitSummary
+  {
     guard let head = workingState.headOID else {
       throw MonoDeckError("resource-unavailable", .headDoesNotIdentifyCommit)
     }
-    var summary = GitSummary(head: workingState.head, headOID: head)
+    var state = workingState
+    // Git's porcelain placeholders are also legal names for local branches.
+    if includingRemote, state.branch == nil || state.branch == "(null)" {
+      let ref = try await checkedOutLocalBranchRef(at: path)
+      state = GitWorkingState(
+        changes: state.changes, headOID: head,
+        branch: ref.map { String($0.dropFirst("refs/heads/".count)) })
+    }
+    var summary = GitSummary(head: state.head, headOID: head)
     do {
       summary.hasRemotes = !(try await run(["remote"], at: path).text.isEmpty)
       guard summary.hasRemotes else { return summary }
@@ -419,7 +426,31 @@ extension Git {
       summary.baseError = failure.message
       summary.baseMessage = failure.userMessage
     }
+    if includingRemote, let branch = summary.currentOriginBranch,
+      branch.trackingName != summary.base
+    {
+      do {
+        summary.remoteOID = try await directTrackingOID(branch, at: path)
+      } catch {
+        summary.remoteMessage = MonoDeckError.wrap(error).userMessage
+      }
+    }
     return summary
+  }
+
+  func directTrackingOID(_ target: OriginBranch, at path: URL) async throws -> String? {
+    // A loose ref can resolve via a filesystem case alias. Require the exact, direct ref.
+    let ref = target.trackingRef
+    guard ref.lowercased() != "refs/remotes/origin/head" else { return nil }
+    let output = try await run(
+      ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "--", ref], at: path)
+    for line in output.stdout.split(separator: 10) {
+      let fields = line.split(separator: 0, omittingEmptySubsequences: false)
+      if fields.count == 3, fields[0].elementsEqual(ref.utf8), fields[2].isEmpty {
+        return String(decoding: fields[1], as: UTF8.self)
+      }
+    }
+    return nil
   }
 
   func localOriginHEAD(at path: URL) async throws -> (branch: OriginBranch, oid: String)? {

@@ -5,7 +5,7 @@ import Testing
 @testable import MonoDeckCore
 
 @MainActor struct DetailCacheTests {
-  @Test func branchUpdateEffectsRefreshOnlyWorktreesOfTheAffectedRepository() async throws {
+  @Test func branchUpdateRefreshesOnlyWorktreesOfProcessedRepositories() async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     try await fixture.prepareGroup("first", repositoryIDs: ["repo"])
@@ -34,11 +34,20 @@ import Testing
     paused.effects = [.init("rebase", first.path, state: "paused")]
     var outcomes = ["update-refs", "update-default-branch"].map { effect in
       fetched.effects = [.init(effect, repository.path)]
-      return OperationResult(command: "repo.update", workspace: fixture.root.path, items: [fetched])
+      return OperationResult(
+        command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: fixture.root.path,
+        items: [fetched])
     }
     outcomes.append(
       .init(
-        command: "worktree.pull", workspace: fixture.root.path, status: .failed, items: [paused]))
+        command: BranchUpdateCommand.fromMatchingRemoteBranch.rawValue,
+        workspace: fixture.root.path, status: .failed,
+        items: [paused]))
+    outcomes.append(
+      .init(
+        command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: fixture.root.path,
+        status: .cancelled,
+        items: [ItemResult(first), .notProcessed(groupRoot)]))
     for outcome in outcomes {
       model.workspace.selection = nil
       model.management.run { _, _, _ in outcome }
@@ -101,7 +110,8 @@ import Testing
           && listed.items.first { $0.resource == resource }?.data?["working-tree"] == "dirty")
       let preview = try await fixture.service.previewDelete(.repository("repo"), at: fixture.root)
       #expect(preview.first { $0.resource == resource }?.dirty == true)
-      let update = await fixture.service.updateRepositories(at: fixture.root)
+      let update = await fixture.service.updateBranches(
+        at: fixture.root, command: .fromDefaultBranch, scope: .repositories)
       let skipped = try #require(update.items.first { $0.resource == resource })
       #expect(
         skipped.status == .skipped && skipped.reasonCode == "working-tree-dirty"
@@ -432,6 +442,58 @@ import Testing
     await model.workspace.detailPreloadTask?.value
     let commands = try String(contentsOf: trace, encoding: .utf8).split(separator: "\n")
     #expect(!commands.contains { $0.contains("built-in: git fetch ") })
+  }
+
+  @Test func distinctBranchesCanShareOneBehindRangeWithoutHidingFreshResults() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", branchName: "Topic/Pickup", repositoryIDs: ["repo"])
+    let record = try fixture.service.store.load(fixture.root)
+    let member = Resource.member(groupName: "feature", repositoryID: "repo")
+    let path = record.memberURL("feature", "repo")
+    let git = fixture.service.git
+    func commit(_ message: String) async throws -> String {
+      try await git.run(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", message], at: path).text
+    }
+    let shared = try await commit("shared")
+    let updated = try await commit("updated")
+    let failed = try await commit("unreadable")
+    let remote = "refs/remotes/origin/Topic/Pickup"
+    _ = try await git.run(["update-ref", "refs/remotes/origin/main", shared], at: path)
+    _ = try await git.run(["update-ref", remote, shared], at: path)
+    let cache = RepositoryDiskCache(directory: fixture.directory.appending(path: "detail-cache"))
+    let details = GitBrowserModel(
+      service: fixture.service, defaults: try fixture.makeDefaults(),
+      readCommits: { url, head, base in
+        if head == failed { throw MonoDeckError("history-failed", "Range is unavailable.") }
+        return try await git.commits(at: url, head: head, base: base, limit: nil)
+      }, cache: cache)
+    details.refresh(member, in: record)
+    await details.detailTask?.value
+    #expect(details.detail.behindCommits?.map(\.id) == [shared])
+    #expect(details.detail.remoteBehindCommits?.map(\.id) == [shared])
+    #expect(
+      details.behindStatuses(for: member).map(\.base) == ["origin/main", "origin/Topic/Pickup"])
+    let context = try await fixture.service.prepareResourceRead(member, in: record)
+    let identity = try ResourceDetailCacheIdentity(context: context)
+    await details.flushCache()
+    let stored = await cache.loadDetail(for: identity)
+    #expect(
+      stored?.summary.remoteOID == shared && stored?.remoteBehindCommits?.map(\.id) == [shared])
+
+    _ = try await git.run(["update-ref", "refs/remotes/origin/main", failed], at: path)
+    _ = try await git.run(["update-ref", remote, updated], at: path)
+    details.refresh(member, in: record)
+    await details.detailTask?.value
+    #expect(details.detail.behindCommitsError?.code == "history-failed")
+    #expect(details.detail.remoteBehindCommits?.map(\.id) == [updated])
+    #expect(details.pendingFailure?.keepsPreviousResult == false)
+    #expect(details.behindStatuses(for: member).map(\.base) == ["origin/Topic/Pickup"])
+    #expect(details.branchSummary(for: member)?.base == "origin/main")
+    #expect(details.branchSummary(for: member)?.remote == "origin/Topic/Pickup")
+    #expect(await cache.loadDetail(for: identity)?.summary.remoteOID == shared)
+    details.stop()
+    await details.waitForReads()
   }
 
   @Test func behindCommitsLoadAllAndDiscardStaleComparisons() async throws {

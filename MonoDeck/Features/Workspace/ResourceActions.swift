@@ -8,26 +8,33 @@ struct ResourceActions: View {
   var text: InterfaceText
   var resource: Resource?
   var body: some View {
-    if let resource, let root = workspace.record?.rootURL {
-      let path = try? PathSafety.child(resource.path, of: root, allowMissing: false)
-      if let path {
-        Button(text.string(.uiCopyPath)) {
+    if let resource, workspace.record != nil {
+      let context = workspace.contextID
+      if case .group(let groupName) = resource {
+        Button(text.string(.uiEditWorktreeGroup), image: .DesignIcons.pencil) {
+          management.beginEditingGroup(groupName)
+        }.disabled(!workspace.canManage)
+        Divider()
+      }
+      let missing = workspace.isActionDirectoryUnavailable(resource)
+      if !missing {
+        Button(text.string(.uiCopyPath), image: .DesignIcons.copyPath) {
+          guard let path = workspace.actionDirectory(resource, in: context, title: .uiCopyPath)
+          else { return }
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(path.path, forType: .string)
         }
       }
-      Button(text.string(.uiRevealInFinder)) {
-        if let path { NSWorkspace.shared.activateFileViewerSelecting([path]) }
-      }.disabled(path == nil)
+      Button(text.string(.uiRevealInFinder), image: .DesignIcons.revealInFinder) {
+        if let path = workspace.actionDirectory(resource, in: context, title: .uiRevealInFinder) {
+          NSWorkspace.shared.activateFileViewerSelecting([path])
+        }
+      }.disabled(missing)
       Divider()
-      if case .group(let groupName) = resource {
-        Button(text.string(.uiEditWorktreeGroup)) {
-          management.beginEditingGroup(groupName)
-        }.disabled(!workspace.canManage)
-      }
       if let request = DeleteRequest(resource) {
-        Button(text.string(.uiDelete), role: .destructive) { management.prepareDelete(request) }
-          .disabled(!workspace.canManage)
+        Button(text.string(.uiDelete), image: .DesignIcons.delete, role: .destructive) {
+          management.prepareDelete(request)
+        }.disabled(!workspace.canManage)
       }
     }
   }

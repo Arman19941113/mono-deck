@@ -5,6 +5,7 @@ enum DesignStyle {
   static let sheetWidth: CGFloat = 460
   static let workspaceDividerThickness: CGFloat = 1
   static let workspaceRowHeight: CGFloat = 24
+  static let sidebarStatusWidth: CGFloat = 24
   static let workspaceIndent: CGFloat = 14
   static let workspaceCornerRadius: CGFloat = 6
   static let windowTitle = Font.system(size: 17, weight: .semibold)
@@ -18,9 +19,11 @@ enum DesignStyle {
   static let cardBorder = adaptive(light: 0xe3e3e3, dark: 0x48484a)
   static let field = adaptive(light: 0xf5f5f5, dark: 0x303030)
   static let secondary = adaptive(light: 0x7c7c80, dark: 0xa5a5aa)
+  static let workspaceLabel = adaptive(light: 0x363638, dark: 0xdcdce0)
   static let gitSecondary = adaptive(light: 0x6c6c70, dark: 0xa5a5aa)
   static let gitActionHover = adaptive(light: 0x3676ad, dark: 0x80b3df)
   static let terminalActivity = adaptive(light: 0x68b77f, dark: 0x609e75)
+  static let commitIndicator = adaptive(light: 0xd68b45, dark: 0xed9d59)
   static let branchBehind = adaptive(light: 0x925628, dark: 0xffb680)
   static let branchBehindTint = adaptive(light: 0xd9873d, dark: 0xff8e48)
   static let buttonHover = LinearGradient(
@@ -72,7 +75,7 @@ struct SidebarButtonStyle: ButtonStyle {
 
 struct SidebarRowBackground: ViewModifier {
   let selected: Bool
-  @State var hovered = false
+  let hovered: Bool
 
   func body(content: Content) -> some View {
     let background =
@@ -82,7 +85,6 @@ struct SidebarRowBackground: ViewModifier {
         RoundedRectangle(cornerRadius: 4).fill(background)
           .animation(nil, value: background)
       }
-      .onHover { hovered = $0 }
   }
 }
 

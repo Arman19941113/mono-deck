@@ -10,11 +10,9 @@ struct ResultView: View {
   var dismissTitle: String? = nil
   var deletionInterruption: DeletionInterruption? = nil
   var dismiss: () -> Void
-  @State private var showingUpdateError = false
 
   var body: some View {
     let items = text.resultDisplayItems(result)
-    let branchUpdate = result.branchUpdateCommand
     let usesTable = result.resultTableHeading != nil
     return VStack(alignment: .leading, spacing: usesTable ? 12 : 16) {
       VStack(alignment: .leading, spacing: usesTable ? 4 : 6) {
@@ -38,18 +36,8 @@ struct ResultView: View {
               Text(text.string(.uiGroupMembershipChangedReviewAgain))
             }
             if let raw = result.message {
-              if branchUpdate?.targetsWorktrees == true {
-                Button(text.string(.uiViewDetails)) { showingUpdateError.toggle() }
-                  .detailsPopover(isPresented: $showingUpdateError) {
-                    IssueDescriptionView(
-                      message: text.message(result), details: Git.sanitize(raw), text: text
-                    )
-                    .padding(16).frame(width: 420)
-                  }
-              } else {
-                IssueDescriptionView(
-                  message: text.message(result), details: Git.sanitize(raw), text: text)
-              }
+              IssueDescriptionView(
+                message: text.message(result), details: Git.sanitize(raw), text: text)
             }
             if let deletionInterruption {
               deletionSummary(deletionInterruption)

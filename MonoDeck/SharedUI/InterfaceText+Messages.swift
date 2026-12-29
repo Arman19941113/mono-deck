@@ -43,8 +43,7 @@ extension InterfaceText {
       return string(.messageRepositoryDirectoryChangedAndKept(path))
     case .repositoryChangedDuringUpdate: return string(.messageRepositoryChangedDuringUpdate)
     case .branchInUseAt(let branch, let path): return string(.messageBranchInUseAt(branch, path))
-    case .localDefaultBranchMissing(let branch):
-      return string(.messageLocalDefaultBranchMissing(branch))
+    case .remoteBranchMissing(let branch): return string(.messageRemoteBranchMissing(branch))
     case .worktreeChangedDuringUpdate: return string(.messageWorktreeChangedDuringUpdate)
     case .worktreeRemoteUnavailable(let remote):
       return string(.messageWorktreeRemoteUnavailable(remote))
@@ -56,7 +55,6 @@ extension InterfaceText {
     case .worktreeRebaseWouldOverwriteIgnored:
       return string(.messageWorktreeRebaseWouldOverwriteIgnored)
     case .worktreeRebaseConflict: return string(.messageWorktreeRebaseConflict)
-    case .worktreeUpdateCannotFastForward: return string(.messageWorktreeUpdateCannotFastForward)
     case .worktreeUpdateOperationInProgress:
       return string(.messageWorktreeUpdateOperationInProgress)
     case .workingTreeHasChanges: return string(.messageWorkingTreeHasChanges)

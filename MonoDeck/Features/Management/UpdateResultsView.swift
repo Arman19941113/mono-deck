@@ -162,7 +162,7 @@ struct UpdateResultPopover: View {
   }
 
   @ViewBuilder private var updateFields: some View {
-    let branch = item.data?[command?.targetsWorktrees == true ? "branch" : "current-branch"]
+    let branch = item.data?["branch"]
     let base = item.data?["base"]
     let head = item.data?["actual-head"]
     let workingTree = item.data?["working-tree"]
@@ -176,11 +176,13 @@ struct UpdateResultPopover: View {
         if let base {
           let transition = item.data?["previous-base"].map { "\($0) → \(base)" } ?? base
           valueRow(
-            text.string(command == .followRemoteBranch ? .uiRemoteBranch : .uiRemoteDefaultBranch),
+            text.string(
+              command == .fromMatchingRemoteBranch
+                ? .uiMatchingRemoteBranch : .uiRemoteDefaultBranch),
             transition)
         }
         if let remoteBranch {
-          valueRow(text.string(.uiRemoteBranch), remoteBranch)
+          valueRow(text.string(.uiMatchingRemoteBranch), remoteBranch)
         }
         if hasBranches && hasResults {
           Divider().padding(.vertical, 6).gridCellUnsizedAxes(.horizontal)

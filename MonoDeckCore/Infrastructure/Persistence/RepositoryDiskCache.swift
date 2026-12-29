@@ -338,6 +338,7 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
     cost = Self.addingCost(cost, stringCost(value.summary.headOID))
     cost = Self.addingCost(cost, stringCost(value.summary.base))
     cost = Self.addingCost(cost, stringCost(value.summary.baseOID))
+    cost = Self.addingCost(cost, stringCost(value.summary.remoteOID))
     cost = Self.addingCost(
       cost, Self.multiplyingCost(value.changes.count, MemoryLayout<FileChange>.stride))
     for change in value.changes {
@@ -345,7 +346,7 @@ public actor RepositoryDiskCache: RepositoryDetailCaching {
         cost = Self.addingCost(cost, stringCost(string))
       }
     }
-    for commits in [value.uniqueCommits, value.behindCommits] {
+    for commits in [value.uniqueCommits, value.behindCommits, value.remoteBehindCommits] {
       guard let commits else { continue }
       cost = Self.addingCost(
         cost, Self.multiplyingCost(commits.count, MemoryLayout<GitCommit>.stride))

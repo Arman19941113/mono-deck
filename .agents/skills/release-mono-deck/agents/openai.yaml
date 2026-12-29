@@ -1,6 +1,8 @@
 interface:
   display_name: "Release MonoDeck"
   short_description: "Prepare and verify a local MonoDeck release commit"
+  icon_small: "./assets/monodeck.png"
+  icon_large: "./assets/monodeck.png"
   default_prompt: "Use $release-mono-deck to prepare and verify a local release commit."
 
 policy:

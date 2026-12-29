@@ -25,6 +25,9 @@ final class GitBrowserModel {
     }
   }
   private(set) var detail = GitBrowserState()
+  var refreshingUpdateSource: String? {
+    selection.flatMap { sidebarStates[$0]?.refreshingUpdateSource }
+  }
   private(set) var pendingFailure: GitBrowserFailure?
   private(set) var snapshotLoading = false
   private(set) var sidebarIndicatorsReady = false
@@ -37,9 +40,45 @@ final class GitBrowserModel {
   var manualRefreshLoading: Bool { detailLoading && manualRefresh }
   func state(for resource: Resource) -> ResourceState? { sidebarStates[resource]?.value }
 
-  func behindStatus(for resource: Resource) -> (base: String, count: Int)? {
+  func checkoutIdentity(for resource: Resource) -> ResourceDetailCacheIdentity? {
+    resources[resource]?.identity
+  }
+
+  func branchSummary(for resource: Resource) -> GitSummary? {
     guard let state = sidebarStates[resource], state.value?.available == true else { return nil }
+    return state.summary
+  }
+
+  func behindStatuses(for resource: Resource) -> [(base: String, count: Int)] {
+    guard let state = sidebarStates[resource], state.value?.available == true,
+      !state.refreshingAfterUpdate
+    else { return [] }
     return state.behind
+  }
+
+  func behindStatus(for resource: Resource) -> (base: String, count: Int)? {
+    behindStatuses(for: resource).first
+  }
+
+  func refreshingSidebarAfterUpdate(for resource: Resource) -> Bool {
+    sidebarStates[resource]?.refreshingAfterUpdate == true
+  }
+
+  func finishBranchUpdate(_ update: BranchUpdate, items: [ItemResult]) {
+    for item in items where item.status == .success {
+      let resource = item.resource
+      guard let state = sidebarStates[resource], resource == selection || !state.behind.isEmpty
+      else { continue }
+      let summary = resource == selection ? detail.summary : resources[resource]?.summary
+      state.refreshingUpdateSource = summary.flatMap(update.source) ?? item.data?["base"]
+      guard !state.behind.isEmpty else { continue }
+      // Only the initiating row replaces its arrow with a spinner.
+      state.refreshingAfterUpdate = update.sidebarScope == .init(row: resource)
+    }
+  }
+
+  func clearUpdateRefresh() {
+    for state in sidebarStates.values { state.clearUpdateRefresh() }
   }
 
   private(set) var detailTask: Task<Void, Never>?
@@ -211,6 +250,7 @@ final class GitBrowserModel {
     }
     if changedSelection, trigger == .automatic, active, !suspended,
       hasRecentDetailAttempt(for: selection),
+      resources[selection]?.lastDetailAttemptSucceeded == true,
       resources[selection]?.lastSuccessfulDetail != nil,
       let context = resources[selection]?.detailContext,
       context.isValid(in: workspace)
@@ -245,7 +285,6 @@ final class GitBrowserModel {
 
   private func requestRefresh() {
     guard let selection, workspace != nil else { return }
-    pendingRefresh = true
     revalidateConfiguration = true
     markInvalidated(selection)
     cancelPreload()
@@ -286,6 +325,7 @@ final class GitBrowserModel {
 
   func stop() {
     suspended = true
+    clearUpdateRefresh()
     pendingRefresh = false
     cancelCurrent()
   }
@@ -336,8 +376,7 @@ final class GitBrowserModel {
     if let previous = self.state(for: state.resource),
       comparisonChanged || previous.available != state.available || previous.dirty != state.dirty
     {
-      markDetailInvalidated(state.resource)
-      if preloadScope.contains(state.resource) { pendingSnapshots.insert(state.resource) }
+      invalidateComparison(for: state.resource)
     }
     updateState(state)
   }
@@ -506,7 +545,7 @@ final class GitBrowserModel {
             revalidatingConfiguration: true, isValid: valid), valid()
         else { return }
         if result.needsRefresh {
-          markDetailInvalidated(resource)
+          invalidateComparison(for: resource)
           continue
         }
         if let saved = result.detail.successfulSnapshot(observedAt: date()),
@@ -563,7 +602,6 @@ final class GitBrowserModel {
     for resource in affected { markInvalidated(resource) }
     let visible = affected.intersection(preloadScope)
     pendingPreload.formUnion(visible)
-    pendingSnapshots.formUnion(visible)
     configurationPreload.formUnion(visible)
     if !runningPreload.isDisjoint(with: affected) || runningSnapshot.map(affected.contains) == true
     {
@@ -571,8 +609,18 @@ final class GitBrowserModel {
     }
     if let selection, affected.contains(selection) {
       cancelCurrent()
-      pendingRefresh = true
       revalidateConfiguration = true
+    }
+  }
+
+  func invalidateComparison(for resource: Resource) {
+    sidebarStates[resource]?.summary = nil
+    resources[resource, default: .init()].lastDetailAttempt = nil
+    resources[resource, default: .init()].detailRevision += 1
+    if resource == selection {
+      pendingRefresh = true
+    } else if preloadScope.contains(resource) {
+      pendingSnapshots.insert(resource)
     }
   }
 
@@ -591,23 +639,25 @@ final class GitBrowserModel {
       await invalidateDiskDetails()
       await invalidateSessionReads()
       guard isCurrent(token, resource: selection, root: workspace.root) else { return }
-      var fetched = false
-      var fetchError: MonoDeckError?
+      var fetch: BranchRefreshResult?
       while active, !suspended {
         if !pendingRefresh {
-          guard manualRefresh, !defersFetch, !fetched,
+          guard manualRefresh, !defersFetch, fetch == nil,
             let entry = resources[selection], let context = entry.detailContext,
             let summary = entry.summary, summary.hasRemotes,
             let repository = entry.identity?.repository
           else { break }
-          fetched = true
           await cancellationDrain?.value
           guard isCurrent(token, resource: selection, root: workspace.root) else { return }
           diagnostics?.record("detail.fetch")
-          let result = await service.refreshDefaultBranch(in: context, comparing: summary)
+          let result = await service.refreshBranches(in: context, comparing: summary)
+          // A cancelled fetch may have already updated shared refs before the selection changed.
+          if result.needsRefresh, self.workspace?.root == workspace.root {
+            refreshComparisons(for: repository)
+            startRefresh()
+          }
           guard isCurrent(token, resource: selection, root: workspace.root) else { return }
-          fetchError = result.error
-          if result.needsRefresh { refreshComparisons(for: repository) }
+          fetch = result
           continue
         }
         pendingRefresh = false
@@ -620,16 +670,38 @@ final class GitBrowserModel {
         guard isCurrent(token, resource: selection, root: workspace.root) else { return }
       }
       guard isCurrent(token, resource: selection, root: workspace.root) else { return }
-      if let fetchError, !pendingRefresh, pendingFailure == nil {
-        enqueueFailure(fetchError, resource: selection, root: workspace.root, token: token)
+      if let fetch, !pendingRefresh, let error = refreshFailure(fetch) {
+        enqueueFailure(error, resource: selection, root: workspace.root, token: token)
       }
       detailTask = nil
       snapshotLoading = false
-      if fetched || (active && !defersFetch) { manualRefresh = false }
+      if fetch != nil || (active && !defersFetch) { manualRefresh = false }
       if !pendingRefresh && !manualRefresh { userInitiatedRefresh = false }
       finishDetail()
       onIdle?()
     }
+  }
+
+  private func refreshFailure(_ fetch: BranchRefreshResult) -> MonoDeckError? {
+    guard let failure = fetch.defaultError ?? fetch.remoteError else { return nil }
+    var messages = [pendingFailure?.error.userMessage].compactMap { $0 }
+    let sources = [
+      (fetch.defaultSource, fetch.defaultError), (fetch.remoteSource, fetch.remoteError),
+    ]
+    for (source, error) in sources {
+      guard let error else { continue }
+      let message = source.map { UserMessage.context($0, error.userMessage) } ?? error.userMessage
+      let issue = MonoDeckError(error.code, message)
+      if source == nil || source == detail.summary?.base {
+        detail.behindCommitsError = issue
+      } else if source == detail.summary?.remote {
+        detail.remoteBehindCommitsError = issue
+      }
+      if !messages.contains(message) { messages.append(message) }
+    }
+    return MonoDeckError(
+      pendingFailure?.error.code ?? failure.code,
+      messages.count == 1 ? messages[0] : .joined(messages, separator: "\n"))
   }
 
   private func refreshComparisons(
@@ -641,12 +713,7 @@ final class GitBrowserModel {
         let alreadyRead = comparedResources.contains(resource)
         guard entry.needsComparison(with: current, alreadyRead: alreadyRead) else { continue }
       }
-      markDetailInvalidated(resource)
-      if resource == selection {
-        pendingRefresh = true
-      } else if preloadScope.contains(resource) {
-        pendingSnapshots.insert(resource)
-      }
+      invalidateComparison(for: resource)
     }
   }
 
@@ -662,7 +729,8 @@ final class GitBrowserModel {
         revalidatingConfiguration: revalidatingConfiguration, isValid: valid,
         progress: { progress in
           switch progress {
-          case .showingSnapshot(let saved): self.detail = saved
+          case .showingSnapshot(let saved):
+            if self.refreshingUpdateSource == nil { self.detail = saved }
           case .summaryRead: self.snapshotLoading = false
           }
         }), valid()
@@ -670,10 +738,10 @@ final class GitBrowserModel {
     let next = result.detail
     if result.context == nil, result.discardsSavedDetail { clearDetail() }
     if result.needsRefresh {
-      pendingRefresh = true
       markInvalidated(resource)
     }
     if revision == resources[resource]?.detailRevision {
+      sidebarStates[resource]?.refreshingUpdateSource = nil
       if let saved = next.successfulSnapshot(observedAt: date()), let identity = result.identity,
         identity.isCurrent()
       {
@@ -685,10 +753,8 @@ final class GitBrowserModel {
         resources[resource]?.lastPresentedError = nil
         await diskCache?.saveDetail(saved, for: identity)
         guard valid() else { return }
-      } else if let saved = resources[resource]?.lastSuccessfulDetail?.snapshot {
-        detail = GitBrowserState(saved)
       } else {
-        detail = next
+        detail = next.displayed(fallingBackTo: resources[resource]?.lastSuccessfulDetail?.snapshot)
       }
       if revision == resources[resource]?.detailRevision {
         recordDetailAttempt(resource, result: result)
@@ -779,7 +845,15 @@ final class GitBrowserModel {
       result.detail = GitBrowserState(
         summary: summary, changes: state.changes,
         uniqueCommits: history.uniqueCommits, uniqueCommitsError: history.uniqueCommitsError,
-        behindCommits: history.behindCommits, behindCommitsError: history.behindCommitsError)
+        behindCommits: history.behindCommits, behindCommitsError: history.behindCommitsError,
+        remoteBehindCommits: history.remoteBehindCommits,
+        remoteBehindCommitsError: history.remoteBehindCommitsError)
+      if result.detail.readError != nil, let previous = resources[resource]?.lastSuccessfulDetail,
+        result.detail.invalidatesFallback(previous.snapshot)
+      {
+        resources[resource]?.lastSuccessfulDetail = nil
+        pendingDetailInvalidations.insert(identity)
+      }
       result.needsRefresh = history.needsRefresh
       result.comparisonInputs = history.inputs
       result.context = context
@@ -810,7 +884,7 @@ final class GitBrowserModel {
   {
     let failure = GitBrowserFailure(
       workspace: root, resource: resource, generation: token,
-      error: error, keepsPreviousResult: resources[resource]?.lastSuccessfulDetail != nil,
+      error: error, keepsPreviousResult: detail.isFallback,
       userInitiated: userInitiatedRefresh)
     if let presentedFailure, presentedFailure.workspace == root,
       presentedFailure.resource == resource,
@@ -932,12 +1006,7 @@ final class GitBrowserModel {
 
   private func markInvalidated(_ resource: Resource) {
     resources[resource, default: .init()].lastStateAttempt = nil
-    markDetailInvalidated(resource)
-  }
-
-  private func markDetailInvalidated(_ resource: Resource) {
-    resources[resource, default: .init()].lastDetailAttempt = nil
-    resources[resource, default: .init()].detailRevision += 1
+    invalidateComparison(for: resource)
   }
 
   private func hasRecentDetailAttempt(for resource: Resource) -> Bool {
@@ -967,17 +1036,14 @@ final class GitBrowserModel {
     entry.summary = detail.summary
     resources[resource] = entry
     comparedResources.insert(resource)
-    // A failed log range does not invalidate the observed default branch.
+    // A failed log range does not invalidate the observed branch names.
     if let inputs = result.comparisonInputs, let repository = entry.identity?.repository {
       refreshComparisons(for: repository, unlessMatching: inputs)
     }
-    let comparison = entry.lastSuccessfulDetail.map { GitBrowserState($0.snapshot) } ?? detail
-    if let base = comparison.summary?.base, let commits = comparison.behindCommits, !commits.isEmpty
-    {
-      sidebarStates[resource]?.behind = (base, commits.count)
-    } else {
-      sidebarStates[resource]?.behind = nil
-    }
+    let comparison = detail.displayed(fallingBackTo: entry.lastSuccessfulDetail?.snapshot)
+    sidebarStates[resource]?.summary = detail.summary
+    sidebarStates[resource]?.behind = comparison.behindStatuses
+    sidebarStates[resource]?.clearUpdateRefresh()
   }
 
   private struct DetailReadResult {
@@ -996,9 +1062,17 @@ final class GitBrowserModel {
 
   @MainActor @Observable fileprivate final class SidebarState {
     private(set) var value: ResourceState?
-    var behind: (base: String, count: Int)?
+    var summary: GitSummary?
+    var behind: [(base: String, count: Int)] = []
+    var refreshingAfterUpdate = false
+    var refreshingUpdateSource: String?
 
     init(value: ResourceState? = nil) { self.value = value }
+
+    func clearUpdateRefresh() {
+      refreshingAfterUpdate = false
+      refreshingUpdateSource = nil
+    }
 
     func update(_ state: ResourceState) {
       guard value != state else { return }
@@ -1023,14 +1097,13 @@ final class GitBrowserModel {
     }
 
     func needsComparison(with current: RepositoryHistoryReader.Inputs, alreadyRead: Bool) -> Bool {
-      if alreadyRead {
-        // History files can differ per worktree. Only a moved ref warrants a second pass.
-        guard summary?.baseOID != nil else { return false }
-        return current.baseChanged(since: summary, historyFrom: nil)
-      }
-      return current.baseChanged(
-        since: lastSuccessfulDetail?.snapshot.summary ?? summary,
-        historyFrom: lastSuccessfulDetail?.inputs)
+      // Retry a missing base or worktree-specific history only on a new pass.
+      if alreadyRead, summary?.baseOID == nil { return false }
+      if current.sharedReferencesChanged(since: summary) { return true }
+      // A partial read can publish different refs from the last complete snapshot.
+      guard !alreadyRead, let saved = lastSuccessfulDetail else { return false }
+      return current.sharedReferencesChanged(
+        since: saved.snapshot.summary, historyFrom: saved.inputs)
     }
   }
 

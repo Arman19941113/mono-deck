@@ -64,7 +64,8 @@ struct GitSSHTests {
     _ = try await f.service.git.run(["commit", "-am", "update fixture"], at: source)
     _ = try await f.service.git.run(
       ["push", f.directory.appending(path: "repo.git").path, "main"], at: source)
-    let updated = await service.updateRepositories(at: f.root)
+    let updated = await service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .repositories)
     #expect(updated.status == .success, "\(updated.items)")
     #expect(updated.items.first?.data?["disposition"] == "updated")
     #expect(

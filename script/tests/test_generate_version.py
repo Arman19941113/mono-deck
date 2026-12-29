@@ -9,6 +9,16 @@ SCRIPT = Path(__file__).resolve().parents[1] / "generate_version.sh"
 
 
 class GenerateVersionTests(unittest.TestCase):
+  def test_unchanged_version_preserves_modification_time(self):
+    with tempfile.TemporaryDirectory() as temporary:
+      output = Path(temporary) / "MonoDeckVersion.swift"
+      result = self.generate(output, {})
+      self.assertEqual(result.returncode, 0, result.stderr)
+      os.utime(output, (1, 1))
+      result = self.generate(output, {})
+      self.assertEqual(result.returncode, 0, result.stderr)
+      self.assertEqual(output.stat().st_mtime, 1)
+
   def test_regeneration_uses_the_current_repository(self):
     with tempfile.TemporaryDirectory() as temporary:
       output = Path(temporary) / "MonoDeckVersion.swift"

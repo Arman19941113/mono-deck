@@ -177,7 +177,9 @@ import Testing
           bodyStarted = true
           #expect(!model.workspace.hasActiveReads)
         }
-        return OperationResult(command: "repo.update", workspace: root.path, status: .success)
+        return OperationResult(
+          command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: root.path,
+          status: .success)
       }
       let operation = try #require(model.operation)
       writing = operation
@@ -634,6 +636,7 @@ import Testing
     for path in [
       ".git", "repositories", "worktrees", ".agents/skills/mono-deck-workflow/SKILL.md",
       ".agents/skills/mono-deck-workflow/agents/openai.yaml",
+      ".agents/skills/mono-deck-workflow/assets/monodeck.png",
     ] {
       #expect(PathSafety.exists(fixture.root.appending(path: path)))
     }
@@ -641,7 +644,8 @@ import Testing
       try await fixture.service.git.run(["ls-tree", "-r", "--name-only", "HEAD"], at: fixture.root)
         .text.components(separatedBy: "\n") == [
           ".agents/skills/mono-deck-workflow/SKILL.md",
-          ".agents/skills/mono-deck-workflow/agents/openai.yaml", ".gitignore",
+          ".agents/skills/mono-deck-workflow/agents/openai.yaml",
+          ".agents/skills/mono-deck-workflow/assets/monodeck.png", ".gitignore",
         ])
     #expect(try Data(contentsOf: notes) == Data("keep me".utf8))
     let head = try await fixture.service.git.oid("HEAD", at: fixture.root)

@@ -18,8 +18,7 @@ if [[ -n "$repository" ]]; then
   repository_literal="\"$repository\""
 fi
 
-mkdir -p "$(dirname "${SCRIPT_OUTPUT_FILE_0:?}")"
-cat > "$SCRIPT_OUTPUT_FILE_0" <<EOF
+source_text="$(cat <<EOF
 // Generated at build time. Do not edit.
 public enum MonoDeckVersion {
   public static let current = "$MARKETING_VERSION"
@@ -27,3 +26,10 @@ public enum MonoDeckVersion {
   public static let githubRepository: String? = $repository_literal
 }
 EOF
+)"
+
+# Preserve the timestamp so Xcode can reuse MonoDeckCore when the build environment changes.
+if ! cmp -s - "${SCRIPT_OUTPUT_FILE_0:?}" <<< "$source_text"; then
+  mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
+  printf '%s\n' "$source_text" > "$SCRIPT_OUTPUT_FILE_0"
+fi

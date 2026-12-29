@@ -63,26 +63,21 @@ import Testing
     #expect(text.resultDisplayItems(result).map(text.batchStatus) == ["Created", "Not processed"])
   }
 
-  @Test(arguments: ["repo.update", "worktree.update", "worktree.pull"])
-  func updatesOnlyUseToolbarCompletionWhenThereIsNothingToReport(_ command: String) async throws {
+  @Test(arguments: [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch])
+  func branchUpdateFinishesSilentlyOnSuccessAndReportsInterruptedWork(
+    _ command: BranchUpdateCommand
+  )
+    async throws
+  {
     try await withModel { model in
-      let worktree = command != "repo.update"
-      let resource: Resource = worktree ? .group("feature") : .repository("repo")
-      var current = ItemResult(.repository("current"))
+      let resource = Resource.member(groupName: "feature", repositoryID: "repo")
+      var current = ItemResult(.group("feature"))
       current.data = ["disposition": "up-to-date"]
-      let unchanged = worktree ? [] : [current]
+      let unchanged = [current]
       model.management.run { _, root, _ in
-        .init(command: command, workspace: root.path, items: unchanged)
+        .init(command: command.rawValue, workspace: root.path, items: unchanged)
       }
       await (try #require(model.operation)).value
-      let completionMessage: LocalizedStringResource =
-        switch command {
-        case "repo.update": .uiRepositoriesNeedNoUpdate
-        case "worktree.update": .uiWorktreesNeedNoUpdate
-        default: .uiRemoteBranchesNeedNoUpdate
-        }
-      let completion = model.text.string(completionMessage)
-      #expect(model.presentation.updateCompletion == completion)
       #expect(model.presentation.result == nil && !model.busy)
 
       for status in [OperationStatus.success, .skipped, .failed, .cancelled] {
@@ -90,12 +85,16 @@ import Testing
         if status == .success { item.data = ["disposition": "updated"] }
         let items = unchanged + [item]
         model.management.run { _, root, _ in
-          var result = OperationResult(command: command, workspace: root.path, items: items)
+          var result = OperationResult(
+            command: command.rawValue, workspace: root.path, items: items)
           result.summarize(cancelled: status == .cancelled)
           return result
         }
-        #expect(model.presentation.updateCompletion == nil)
         await (try #require(model.operation)).value
+        if status == .success {
+          #expect(model.presentation.result == nil)
+          continue
+        }
         let result = try #require(model.presentation.result)
         let displayed = model.text.resultDisplayItems(result)
         #expect(displayed.map(\.resource) == [resource])
@@ -106,12 +105,11 @@ import Testing
 
       model.management.run { _, root, _ in
         .init(
-          command: command, workspace: root.path, status: .failed,
+          command: command.rawValue, workspace: root.path, status: .failed,
           error: MonoDeckError("workspace-record-missing", "Workspace record missing"))
       }
       await (try #require(model.operation)).value
       #expect(model.presentation.result?.reasonCode == "workspace-record-missing")
-      #expect(model.presentation.updateCompletion == nil)
     }
   }
 
@@ -124,15 +122,17 @@ import Testing
       .repository("dirty"), status: .skipped,
       error: MonoDeckError("working-tree-dirty", .workingTreeHasChanges))
     var result = OperationResult(
-      command: "repo.update", workspace: nil, status: .partialSuccess, items: [unchanged, skipped])
-    #expect(text.resultTitle(result) == text.string(.uiUpdateRepositories))
+      command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: nil,
+      status: .partialSuccess,
+      items: [unchanged, skipped])
+    #expect(text.resultTitle(result) == text.string(.uiUpdateFromDefaultBranch))
     #expect(text.resultSummaryText(result) == nil)
     #expect(text.resultDisplayItems(result).map(\.resource) == [skipped.resource])
     let pending = ItemResult.notProcessed(.repository("pending"))
     result.items += [ItemResult(.repository("updated")), pending]
     result.summarize(cancelled: true)
     #expect(text.resultSummaryText(result) == nil)
-    #expect(text.resultTitle(result) == text.string(.resultRepoUpdateCancelled))
+    #expect(text.resultTitle(result) == text.string(.resultUpdateFromDefaultBranchCancelled))
     #expect(
       text.resultDisplayItems(result).map(\.resource) == [
         skipped.resource, .repository("updated"), pending.resource,
@@ -140,10 +140,12 @@ import Testing
     #expect(text.updateStatus(pending) == text.string(.uiNotProcessed))
 
     let interrupted = OperationResult(
-      command: "repo.update", workspace: nil, status: .cancelled,
+      command: BranchUpdateCommand.fromMatchingRemoteBranch.rawValue, workspace: nil,
+      status: .cancelled,
       items: [ItemResult(.repository("active"), status: .cancelled), pending])
     #expect(text.resultSummaryText(interrupted) == nil)
-    #expect(text.resultTitle(interrupted) == text.string(.resultRepoUpdateCancelled))
+    #expect(
+      text.resultTitle(interrupted) == text.string(.resultUpdateFromMatchingRemoteBranchCancelled))
     #expect(text.updateStatus(interrupted.items[0]) == text.string(.uiCancelled))
   }
 
@@ -160,6 +162,12 @@ import Testing
     let skip = try #require(text.updateSkip(item))
     #expect(text.string(skip.detail) == text.string(.uiUpdateSkipMergesDetail))
     #expect(text.string(skip.advice) == text.string(.uiUpdateSkipMergesAdvice))
+
+    let missing = ItemResult(
+      .repository("repo"), status: .skipped,
+      error: MonoDeckError("remote-branch-missing", .remoteBranchMissing("origin/feature/pickup")))
+    let missingSkip = try #require(text.updateSkip(missing))
+    #expect(text.string(missingSkip.detail).contains("origin/feature/pickup"))
 
     let protectedPaths = ItemResult(
       .group("task"), status: .skipped,
@@ -185,7 +193,8 @@ import Testing
       "disposition": "up-to-date", "previous-base": "origin/old", "base": "origin/new",
     ]
     current.effects = [.init("update-default-branch", "origin/new")]
-    let update = OperationResult(command: "repo.update", workspace: nil, items: [current])
+    let update = OperationResult(
+      command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: nil, items: [current])
     #expect(text.resultDisplayItems(update).map(\.resource) == [current.resource])
     #expect(text.resultStatus(current) == text.string(.uiUpdatedDefaultBranch))
 
@@ -373,7 +382,8 @@ import Testing
       case "message": model.presentation.presentMessage("Existing message", title: "Existing title")
       case "sheet": model.management.sheet = .add
       case "result":
-        model.presentation.result = .init(command: "repo.update", workspace: failure.workspace)
+        model.presentation.result = .init(
+          command: BranchUpdateCommand.fromDefaultBranch.rawValue, workspace: failure.workspace)
       case "sheet-dismissal": model.presentation.mainSheetVisible = true
       default: model.workspace.setActive(false)
       }

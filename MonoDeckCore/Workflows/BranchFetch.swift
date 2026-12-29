@@ -1,24 +1,63 @@
 import Foundation
 
+public struct BranchRefreshResult: Sendable {
+  public let remoteSource: String?
+  public fileprivate(set) var needsRefresh = false
+  public fileprivate(set) var defaultSource: String?
+  public fileprivate(set) var defaultError: MonoDeckError?
+  public fileprivate(set) var remoteError: MonoDeckError?
+}
+
 extension WorkspaceService {
-  public func refreshDefaultBranch(in context: ResourceReadContext, comparing summary: GitSummary)
-    async -> (needsRefresh: Bool, error: MonoDeckError?)
+  public func refreshBranches(in context: ResourceReadContext, comparing summary: GitSummary)
+    async -> BranchRefreshResult
   {
+    let current = summary.currentOriginBranch
+    var refresh = BranchRefreshResult(remoteSource: current?.trackingName)
+    let repository: FetchRepository
     do {
-      guard let result = try await fetchDefaultBranch(in: context) else { return (false, nil) }
-      return (
-        result.changed || result.defaultChanged || summary.base != result.branch.trackingName
-          || summary.baseOID != result.oid, nil
-      )
-    } catch let failure as RemoteFetchFailure {
-      // A tracking ref may already have moved before updating origin/HEAD failed.
-      return (!failure.effects.isEmpty, failure.error)
+      guard let main = try await refreshRepository(in: context) else { return refresh }
+      repository = main
     } catch {
-      return (false, .wrap(error))
+      let failure = MonoDeckError.wrap(error)
+      refresh.defaultError = failure
+      if let remote = refresh.remoteSource, remote != summary.base { refresh.remoteError = failure }
+      return refresh
     }
+
+    func recordFailure(_ error: Error) -> MonoDeckError {
+      guard let failure = error as? RemoteFetchFailure else { return .wrap(error) }
+      // A failed fetch can still move a tracking ref, including before origin/HEAD is updated.
+      if !failure.effects.isEmpty { refresh.needsRefresh = true }
+      return failure.error
+    }
+
+    var advertised: OriginBranch?
+    do {
+      let result = try await fetchDefaultBranch(in: repository, advertised: &advertised)
+      refresh.needsRefresh =
+        result.changed || result.defaultChanged || summary.base != result.branch.trackingName
+        || summary.baseOID != result.oid
+    } catch {
+      refresh.defaultError = recordFailure(error)
+    }
+
+    // Compare against the advertised default, which may differ from the cached origin/HEAD.
+    refresh.defaultSource = advertised?.trackingName
+    guard let current, current != advertised, !Task.isCancelled else { return refresh }
+    do {
+      try validateReadContext(context)
+      var effects: [Effect] = []
+      let result = try await fetchOriginBranch(current, in: repository, effects: &effects)
+      let changed = result?.changed == true || result?.oid != summary.remoteOID || !effects.isEmpty
+      refresh.needsRefresh = refresh.needsRefresh || changed
+    } catch {
+      refresh.remoteError = recordFailure(error)
+    }
+    return refresh
   }
 
-  private func fetchDefaultBranch(in context: ResourceReadContext) async throws -> FetchedBranch? {
+  private func refreshRepository(in context: ResourceReadContext) async throws -> FetchRepository? {
     try checkCancellation()
     let record = try store.load(context.workspace.rootURL)
     guard context.isValid(in: record) else {
@@ -34,16 +73,25 @@ extension WorkspaceService {
       return nil
     }
     try validateReadContext(context)
-    return try await fetchDefaultBranch(at: main, origin: origin)
+    return try FetchRepository(path: main, origin: origin)
   }
 
   func fetchDefaultBranch(at path: URL, origin: String) async throws -> FetchedBranch {
     let repository = try FetchRepository(path: path, origin: origin)
+    var advertised: OriginBranch?
+    return try await fetchDefaultBranch(in: repository, advertised: &advertised)
+  }
+
+  private func fetchDefaultBranch(in repository: FetchRepository, advertised: inout OriginBranch?)
+    async throws -> FetchedBranch
+  {
+    let path = repository.path
     try await repository.validate(using: self)
     let previous = try await remoteHEAD(at: path)
     let headRef = "refs/remotes/origin/HEAD"
     let directOID = previous == nil ? try await git.oid(headRef, at: path) : nil
     let target = try await remoteDefault("origin", at: path)
+    advertised = target
     let trackingRef = target.trackingRef
     var fetched = try await fetch(target, in: repository)
     do {
@@ -92,12 +140,20 @@ extension WorkspaceService {
     return url
   }
 
-  func fetchOriginBranch(_ target: OriginBranch, at path: URL, origin: String) async throws
-    -> FetchedBranch?
-  {
+  func fetchOriginBranch(
+    _ target: OriginBranch, at path: URL, origin: String, effects: inout [Effect]
+  ) async throws -> FetchedBranch? {
     let repository = try FetchRepository(path: path, origin: origin)
+    return try await fetchOriginBranch(target, in: repository, effects: &effects)
+  }
+
+  private func fetchOriginBranch(
+    _ target: OriginBranch, in repository: FetchRepository, effects: inout [Effect]
+  ) async throws -> FetchedBranch? {
+    let path = repository.path
     try await repository.validate(using: self)
     try await checkRemoteBoundary("origin", at: path)
+    let previous = try await git.directTrackingOID(target, at: path)
     // Only a successful query can establish that the remote branch is absent.
     let listing = try await git.run(
       ["ls-remote", "--refs", "--", "origin", target.ref], at: path)
@@ -105,9 +161,37 @@ extension WorkspaceService {
       listing.text.split(separator: "\n").contains(where: { $0.hasSuffix("\t" + target.ref) })
     else {
       try await repository.validate(using: self)
+      if let previous, try await removeStaleTrackingRef(target, previous: previous, at: path) {
+        effects.append(.init("update-refs", path.path))
+      }
       return nil
     }
     return try await fetch(target, in: repository)
+  }
+
+  private func removeStaleTrackingRef(_ target: OriginBranch, previous: String, at path: URL)
+    async throws -> Bool
+  {
+    let ref = target.trackingRef
+    let head = "refs/remotes/origin/HEAD"
+    // Keep a still-referenced default intact, including when default branch discovery failed.
+    let base = try await git.run(["symbolic-ref", "--quiet", head], at: path, allowFailure: true)
+    var transaction = ["option no-deref"]
+    if base.status == 0 {
+      guard base.text.lowercased() != ref.lowercased() else { return false }
+      transaction += ["symref-verify \(head)", base.text]
+    } else {
+      let lookup = try await git.run(["show-ref", "--exists", head], at: path, allowFailure: true)
+      guard lookup.status == 2 else { return false }
+      transaction += ["verify \(head)", ""]
+    }
+    guard try await git.directTrackingOID(target, at: path) == previous else { return false }
+    transaction += ["option no-deref", "delete \(ref)", previous]
+    try checkCancellation()
+    _ = try await git.run(
+      ["update-ref", "--stdin", "-z"], at: path, cancellable: false,
+      input: Data((transaction.joined(separator: "\0") + "\0").utf8))
+    return true
   }
 
   func remoteDefault(_ url: String, at root: URL) async throws -> OriginBranch {

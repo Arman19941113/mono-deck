@@ -26,6 +26,7 @@
           model.workspace.detail.changes?.isEmpty == false
             && model.workspace.detail.uniqueCommits?.isEmpty == false)
         #expect(model.workspace.detail.behindCommits?.isEmpty == false)
+        #expect(model.workspace.detail.remoteBehindCommits?.count == 2)
         let resources = record.registeredResources
         #expect(
           resources.allSatisfy {

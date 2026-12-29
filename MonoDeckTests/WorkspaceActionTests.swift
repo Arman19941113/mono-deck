@@ -45,32 +45,303 @@ import Testing
     }
   }
 
-  @Test(arguments: [
-    BranchUpdateCommand.syncDefaultBranch, .followDefaultBranch, .followRemoteBranch,
-  ])
-  func updatesReportPreparationBeforeCheckingForTargets(_ command: BranchUpdateCommand) async throws
-  {
+  @Test(arguments: [BranchUpdateScope.repositories, .worktrees])
+  func updatesReportPreparationBeforeCheckingForTargets(_ scope: BranchUpdateScope) async throws {
     try await withModel(template: .emptyWorkspace) { model, _ in
       let preparing = model.text.message(WorkspaceActionIssue.preparing)
+      let target = BranchUpdateTarget(scope, in: model.workspace)
 
       model.workspace.maintenanceState = .pending
-      model.management.updateBranches(command)
+      model.management.updateBranches(.fromDefaultBranch, target: target)
       #expect(model.presentation.message == preparing && !model.busy)
       model.dismissMessage()
 
       model.workspace.maintenanceState = .maintaining
       let maintenance = try #require(model.operations.begin(.workspace))
-      model.management.updateBranches(command)
+      model.management.updateBranches(.fromDefaultBranch, target: target)
       #expect(model.presentation.message == preparing && model.operations.isCurrent(maintenance))
       model.dismissMessage()
       model.operations.finish(maintenance)
 
       model.workspace.maintenanceState = .ready
-      model.management.updateBranches(command)
+      model.management.updateBranches(.fromDefaultBranch, target: target)
       let emptyMessage = model.text.string(
-        command == .syncDefaultBranch ? .uiNoRepositoriesToUpdate : .uiNoWorktreesToUpdate)
+        scope == .repositories ? .uiNoRepositoriesToUpdate : .uiNoWorktreesToUpdate)
       #expect(model.presentation.message == emptyMessage && !model.busy)
     }
+  }
+
+  @Test func batchProgressStaysOnItsScopeUntilCancellationFinishes() async throws {
+    try await withModel { model, fixture in
+      try await fixture.prepareGroup("pickup", branchName: "feature", repositoryIDs: ["repo"])
+      let workspace = model.workspace
+      workspace.record = try fixture.service.store.load(fixture.root)
+      let member = Resource.member(groupName: "pickup", repositoryID: "repo")
+      let management = model.management
+      let group = BranchUpdateScope.group("pickup")
+      for scope in [group, .worktrees] {
+        let update = BranchUpdate(
+          command: .fromDefaultBranch, target: BranchUpdateTarget(scope, in: workspace))
+        let id = try #require(model.operations.begin(.management, branchUpdate: update))
+        #expect(management.sidebarUpdate(for: scope)?.total == 2)
+        workspace.selection = member
+        model.operations.report(
+          .init("", update.command.phase, completed: 1, total: 2, activeResources: [member]),
+          for: id)
+        model.operations.report(update.initialProgress, for: id)
+        #expect(management.sidebarUpdate(for: scope)?.completed == 1)
+        #expect(management.sidebarUpdate(for: scope == group ? .worktrees : group) == nil)
+        #expect(management.sidebarUpdate(for: .single(member)) == nil)
+        let summary = GitSummary(head: "feature", headOID: "abc1234", base: "origin/main")
+        model.operations.report(
+          .init(member.path, update.command.phase, completed: 2, total: 2), for: id)
+        #expect(management.isUpdating(member, from: "origin/main", summary: summary))
+        management.cancelBranchUpdate()
+        #expect(
+          model.cancelling && !management.canCancelBranchUpdate && !model.showsMainOperationProgress
+        )
+        model.operations.finish(id)
+        #expect(management.sidebarUpdate(for: scope) == nil)
+        #expect(!management.isUpdating(member, from: "origin/main", summary: summary))
+      }
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func updateProgressStaysVisibleUntilTheComparisonIsRefreshed(_ selected: Bool) async throws {
+    try await withModel { model, fixture in
+      let workspace = model.workspace
+      let repository = Resource.repository("repo")
+      let git = fixture.service.git
+      let source = fixture.directory.appending(path: "source")
+      _ = try await git.run(["commit", "--allow-empty", "-m", "incoming"], at: source)
+      _ = try await git.run(["push", fixture.remoteURL, "HEAD:main"], at: source)
+      workspace.selection = repository
+      workspace.setActive(true)
+      workspace.refreshDetail(trigger: .manual)
+      await workspace.details.detailTask?.value
+      let summary = try #require(workspace.detail.summary)
+      #expect(workspace.detail.behindCommits?.count == 1)
+      #expect(workspace.details.behindStatus(for: repository)?.count == 1)
+
+      // Hold the follow-up read so the gap between the write and comparison is deterministic.
+      workspace.setActive(false)
+      workspace.setVisibleResources([repository], in: fixture.root.path)
+      if !selected { workspace.selection = nil }
+      model.management.updateBranches(
+        .fromDefaultBranch,
+        target: BranchUpdateTarget(.single(repository), in: workspace, displayed: summary))
+      await model.operation?.value
+      #expect(!model.busy && !model.management.canCancelBranchUpdate)
+      #expect(workspace.details.refreshingSidebarAfterUpdate(for: repository))
+      #expect(workspace.details.behindStatus(for: repository) == nil)
+      if selected {
+        #expect(workspace.detail.behindCommits?.count == 1)
+        workspace.selection = nil
+        workspace.selection = repository
+        #expect(model.management.isUpdating(repository, from: "origin/main", summary: summary))
+      }
+      workspace.setActive(true)
+      if selected {
+        await workspace.details.waitForDetail()
+        #expect(workspace.detail.behindCommits?.isEmpty == true)
+      } else {
+        let record = try #require(workspace.record)
+        await workspace.details.activateAndWaitForPreload(in: record, including: [repository])
+      }
+      #expect(!workspace.details.refreshingSidebarAfterUpdate(for: repository))
+      #expect(workspace.details.behindStatus(for: repository) == nil)
+      #expect(!model.management.isUpdating(repository, from: "origin/main", summary: summary))
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func branchUpdateRechecksBehindRowsAfterExternalChanges(_ pruned: Bool) async throws {
+    try await withModel { model, fixture in
+      let workspace = model.workspace
+      let repository = Resource.repository("repo")
+      let git = fixture.service.git
+      let source = fixture.directory.appending(path: "source")
+      let record = try #require(workspace.record)
+      let path = record.repositoryDirectoryURL("repo")
+      _ = try await git.run(["switch", "-c", "topic"], at: path)
+      _ = try await git.run(["commit", "--allow-empty", "-m", "incoming"], at: source)
+      _ = try await git.run(["push", fixture.remoteURL, "HEAD:refs/heads/topic"], at: source)
+      _ = try await git.run(["fetch", "origin"], at: path)
+      workspace.selection = nil
+      workspace.setActive(true)
+      workspace.setVisibleResources([repository], in: fixture.root.path)
+      try await eventually { workspace.details.behindStatus(for: repository)?.count == 1 }
+      if pruned {
+        _ = try await git.run(["push", fixture.remoteURL, "--delete", "topic"], at: source)
+        _ = try await git.run(["fetch", "--prune", "origin"], at: path)
+        try #require(await git.oid("refs/remotes/origin/topic", at: path) == nil)
+      } else {
+        _ = try await git.run(["merge", "--ff-only", "origin/topic"], at: path)
+      }
+      let scope: BranchUpdateScope = pruned ? .single(repository) : .repositories
+      model.management.updateBranches(
+        .fromMatchingRemoteBranch, target: BranchUpdateTarget(scope, in: workspace))
+      await model.operation?.value
+      if pruned {
+        let item = try #require(model.presentation.result?.items.first)
+        #expect(item.reasonCode == "remote-branch-missing" && item.effects.isEmpty)
+      }
+      #expect(!workspace.details.refreshingSidebarAfterUpdate(for: repository))
+      try await eventually { workspace.details.behindStatus(for: repository) == nil }
+      let head = try #require(await git.oid("HEAD", at: path))
+      #expect(workspace.details.branchSummary(for: repository)?.headOID == head)
+    }
+  }
+
+  @Test func batchUpdateRefreshesMenuAfterSwitchingBranchesAtTheSameCommit() async throws {
+    try await withModel { model, fixture in
+      let workspace = model.workspace
+      let repository = Resource.repository("repo")
+      let path = try #require(workspace.record?.repositoryDirectoryURL("repo"))
+      workspace.selection = nil
+      workspace.setActive(true)
+      workspace.setVisibleResources([repository], in: fixture.root.path)
+      try await eventually { workspace.details.branchSummary(for: repository)?.head == "main" }
+      #expect(workspace.details.behindStatus(for: repository) == nil)
+      #expect(!BranchUpdateTarget(.repositories, in: workspace).hasDistinctRemote(in: workspace))
+
+      _ = try await fixture.service.git.run(["switch", "-c", "topic"], at: path)
+      model.management.updateBranches(
+        .fromDefaultBranch, target: BranchUpdateTarget(.repositories, in: workspace))
+      await model.operation?.value
+      try await eventually { workspace.details.branchSummary(for: repository)?.head == "topic" }
+      let menu = BranchUpdateTarget(.single(repository), in: workspace)
+      #expect(menu.source(for: .fromMatchingRemoteBranch) == "origin/topic")
+      #expect(BranchUpdateTarget(.repositories, in: workspace).hasDistinctRemote(in: workspace))
+
+      _ = try await fixture.service.git.run(["switch", "--detach"], at: path)
+      model.management.updateBranches(
+        .fromDefaultBranch, target: BranchUpdateTarget(.repositories, in: workspace))
+      await model.operation?.value
+      #expect(model.presentation.result?.items.first?.reasonCode == "detached-head")
+      try await eventually {
+        workspace.details.branchSummary(for: repository)?.detachedHeadShortOID != nil
+      }
+      #expect(
+        BranchUpdateTarget(.single(repository), in: workspace).source(
+          for: .fromMatchingRemoteBranch) == nil
+      )
+    }
+  }
+
+  @Test func noOpUpdateRefreshesRenamedDefaultOnLinkedWorktrees() async throws {
+    try await withModel { model, fixture in
+      try await fixture.prepareGroup("task", repositoryIDs: ["repo"])
+      let record = try fixture.service.store.load(fixture.root)
+      let workspace = model.workspace
+      workspace.record = record
+      workspace.selection = nil
+      workspace.setActive(true)
+      let repository = Resource.repository("repo")
+      let member = Resource.member(groupName: "task", repositoryID: "repo")
+      let rows: Set<Resource> = [repository, member]
+      workspace.setVisibleResources(rows, in: record.root)
+      try await eventually {
+        rows.allSatisfy { workspace.details.branchSummary(for: $0)?.base == "origin/main" }
+      }
+
+      // Move both default pointers before the update without changing any commit IDs.
+      let git = fixture.service.git
+      let remote = fixture.directory.appending(path: "repo.git")
+      let main = record.repositoryDirectoryURL("repo")
+      _ = try await git.run(["branch", "trunk", "main"], at: remote)
+      _ = try await git.run(["symbolic-ref", "HEAD", "refs/heads/trunk"], at: remote)
+      _ = try await git.run(["fetch", "origin"], at: main)
+      _ = try await git.run(["remote", "set-head", "origin", "trunk"], at: main)
+      model.management.updateBranches(
+        .fromDefaultBranch, target: BranchUpdateTarget(.repositories, in: workspace))
+      await model.operation?.value
+      try await eventually {
+        rows.allSatisfy { workspace.details.branchSummary(for: $0)?.base == "origin/trunk" }
+      }
+      let menu = BranchUpdateTarget(.single(repository), in: workspace)
+      #expect(menu.hasDistinctRemote(in: workspace))
+      #expect(menu.source(for: .fromMatchingRemoteBranch) == "origin/main")
+    }
+  }
+
+  @Test func missingMainWorktreeKeepsFileActionsForExistingMember() async throws {
+    try await withModel { model, fixture in
+      try await fixture.prepareGroup("task", repositoryIDs: ["repo"])
+      let workspace = model.workspace
+      let record = try fixture.service.store.load(fixture.root)
+      workspace.record = record
+      let repository = Resource.repository("repo")
+      let member = Resource.member(groupName: "task", repositoryID: "repo")
+      try FileManager.default.moveItem(
+        at: record.repositoryDirectoryURL("repo"), to: fixture.directory.appending(path: "moved"))
+      workspace.setActive(true)
+      workspace.setVisibleResources([repository, member], in: record.root)
+      try await eventually {
+        workspace.state(for: repository)?.available == false
+          && workspace.state(for: member)?.available == false
+      }
+      #expect(workspace.isActionDirectoryUnavailable(repository))
+      #expect(!workspace.isActionDirectoryUnavailable(member))
+      #expect(
+        workspace.actionDirectory(member, in: workspace.contextID, title: .uiCopyPath)?.path
+          == record.memberURL("task", "repo").path)
+    }
+  }
+
+  @Test func updateMenuUsesTheClickedCheckoutWithoutReadingGitOrChangingSelection() async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("pickup", branchName: "feature/store", repositoryIDs: ["repo"])
+    let trace = fixture.directory.appending(path: "menu-trace")
+    var git = fixture.service.git
+    git.runner.environment["GIT_TRACE"] = trace.path
+    let service = WorkspaceService(store: fixture.service.store, git: git)
+    let model = AppModel(defaults: try fixture.makeDefaults(), service: service)
+    let workspace = model.workspace
+    let record = try service.store.load(fixture.root)
+    let member = Resource.member(groupName: "pickup", repositoryID: "repo")
+    let repository = Resource.repository("repo")
+    let source = fixture.directory.appending(path: "source")
+    let main = record.repositoryDirectoryURL("repo")
+    let before = try #require(await git.oid("HEAD", at: main))
+    _ = try await git.run(["commit", "--allow-empty", "-m", "published"], at: source)
+    _ = try await git.run(["push", fixture.remoteURL, "HEAD:refs/heads/feature/store"], at: source)
+    let published = try #require(await git.oid("HEAD", at: source))
+
+    workspace.record = record
+    workspace.expandedGroups = []
+    let cold = BranchUpdateTarget(.worktrees, in: workspace)
+    #expect(cold.hasDistinctRemote(in: workspace))
+    workspace.selection = member
+    await workspace.details.waitForDetail()
+    workspace.selection = repository
+    await workspace.details.waitForDetail()
+    let commands = try Data(contentsOf: trace)
+    let menu = BranchUpdateTarget(.init(row: member), in: workspace)
+    #expect(menu.source(for: .fromDefaultBranch) == "origin/main")
+    #expect(menu.source(for: .fromMatchingRemoteBranch) == "origin/feature/store")
+    #expect(menu.hasDistinctRemote(in: workspace))
+    #expect(!BranchUpdateTarget(.repositories, in: workspace).hasDistinctRemote(in: workspace))
+    #expect(try Data(contentsOf: trace) == commands)
+    #expect(!workspace.hasActiveReads)
+
+    model.management.updateBranches(.fromMatchingRemoteBranch, target: menu)
+    #expect(model.busy && !model.showsMainOperationProgress)
+    #expect(model.management.sidebarUpdate(for: .single(member))?.total == 1)
+    #expect(model.management.sidebarUpdate(for: .group("pickup")) == nil)
+    let summary = try #require(menu.summary)
+    #expect(model.management.isUpdating(member, from: "origin/feature/store", summary: summary))
+    #expect(!model.management.isUpdating(member, from: "origin/main", summary: summary))
+    #expect(
+      !model.management.isUpdating(repository, from: "origin/feature/store", summary: summary))
+    await model.operation?.value
+    #expect(model.operations.branchUpdate == nil)
+    await workspace.stopReads()
+    #expect(workspace.selection == repository)
+    #expect(try await git.oid("HEAD", at: main) == before)
+    #expect(try await git.oid("HEAD", at: record.memberURL("pickup", "repo")) == published)
   }
 
   @Test func entryRequestsCoalesceReplaceAndRecheckOperationOwnership() async throws {
@@ -463,7 +734,8 @@ import Testing
       case "form", "switch": model.management.sheet = .add
       default:
         model.presentation.result = .init(
-          command: "repo.update", workspace: model.workspace.record?.root)
+          command: BranchUpdateCommand.fromDefaultBranch.rawValue,
+          workspace: model.workspace.record?.root)
       }
       let tool = try #require(ExternalTool.builtIn.first { $0.id == "codex" })
       // The injected adapter has no applications, matching an app uninstalled after discovery.

@@ -214,6 +214,13 @@ def order_base_updates(directory, git):
   ]
   for index, subject in enumerate(subjects):
     git(source, "commit", "--quiet", "--allow-empty", "-m", subject, date=f"2026-08-31T09:{index:02d}:00Z")
+  member = directory / "example-workspace/worktrees/feature-store-pickup/order-service"
+  git(source, "fetch", "--quiet", str(member), "HEAD")
+  git(source, "switch", "--quiet", "-c", "feature-store-pickup", "FETCH_HEAD")
+  for index, subject in enumerate(["validate pickup windows", "cover closed pickup locations"]):
+    git(source, "commit", "--quiet", "--allow-empty", "-m", f"test(order): {subject}", date=f"2026-08-31T10:0{index}:00Z")
+  git(source, "push", "--quiet", str(directory / "remotes/order-service.git"), "feature-store-pickup")
+  git(source, "switch", "--quiet", "main")
   publish_mock_base(directory, "order-service", git)
 
 

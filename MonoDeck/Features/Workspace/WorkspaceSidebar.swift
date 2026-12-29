@@ -96,7 +96,9 @@ struct WorkspaceSidebar: View {
     }
     return VStack(spacing: 12) {
       VStack(spacing: 0) {
-        sectionHeader("repositories", expanded: $repositoriesExpanded, add: .addRepository)
+        SidebarSectionHeader(
+          expanded: $repositoriesExpanded, add: .addRepository,
+          workspace: workspace, management: management, text: preferences.text)
         if repositoriesExpanded {
           VStack(spacing: 0) {
             ForEach(structure.repositories) { repo in
@@ -106,7 +108,9 @@ struct WorkspaceSidebar: View {
         }
       }.clipped()
       VStack(spacing: 0) {
-        sectionHeader("worktrees", expanded: $groupsExpanded, add: .createGroup)
+        SidebarSectionHeader(
+          expanded: $groupsExpanded, add: .createGroup,
+          workspace: workspace, management: management, text: preferences.text)
         if groupsExpanded {
           VStack(spacing: 6) {
             ForEach(structure.groups) { group in
@@ -140,71 +144,6 @@ struct WorkspaceSidebar: View {
     session.process.focus()
   }
 
-  private func sectionHeader(_ title: String, expanded: Binding<Bool>, add: ManagementFormAction)
-    -> some View
-  {
-    let addTitle = preferences.text.string(
-      add == .addRepository ? .uiAddRepository2 : .uiCreateWorktreeGroup2)
-    return HStack(spacing: 0) {
-      Button {
-        expanded.wrappedValue.toggle()
-      } label: {
-        HStack(spacing: 7) {
-          DisclosureIcon(expanded: expanded.wrappedValue)
-          Text(title).font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(DesignStyle.sidebarHeader)
-          Spacer(minLength: 0)
-        }.contentShape(Rectangle())
-      }.accessibilityLabel(title).accessibilityValue(
-        expanded.wrappedValue
-          ? preferences.text.string(.uiExpanded) : preferences.text.string(.uiCollapsed)
-      )
-      .padding(.trailing, 4)
-      if add == .addRepository {
-        updateButton(.syncDefaultBranch)
-      } else {
-        updateButton(.followRemoteBranch)
-        updateButton(.followDefaultBranch)
-      }
-      headerButton("SidebarAdd") {
-        management.requestForm(add)
-      }
-      .help(addTitle)
-      .accessibilityLabel(addTitle)
-    }.frame(height: 26)
-  }
-
-  @ViewBuilder private func updateButton(_ command: BranchUpdateCommand) -> some View {
-    if management.hasTargets(for: command) {
-      let title = preferences.text.string(command.title)
-      let hint = preferences.text.string(command.help)
-      let icon =
-        switch command {
-        case .syncDefaultBranch: "SyncDefaultBranch"
-        case .followRemoteBranch: "FollowRemoteBranch"
-        case .followDefaultBranch: "FollowDefaultBranch"
-        }
-      headerButton(icon) {
-        management.updateBranches(command)
-      }
-      .help("\(title)\n\(hint)")
-      .accessibilityLabel(title)
-      .accessibilityHint(hint)
-    }
-  }
-
-  private func headerButton(_ icon: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      DesignIcon(name: icon, size: 15).frame(width: 24, height: 24)
-    }
-    .buttonStyle(
-      HoverPlainButtonStyle(
-        shape: Circle(), foreground: DesignStyle.sidebarHeader,
-        hoverForeground: DesignStyle.sidebarHeader
-      )
-    )
-  }
-
   private var visibleResources: [Resource] {
     workspace.sidebarStructure.resources(
       expandedGroups: workspace.expandedGroups,
@@ -219,5 +158,88 @@ struct WorkspaceSidebar: View {
       ?? (offset > 0 ? -1 : resources.count)
     workspace.selection = resources[min(resources.count - 1, max(0, current + offset))]
     return .handled
+  }
+}
+
+private struct SidebarSectionHeader: View {
+  @Binding var expanded: Bool
+  let add: ManagementFormAction
+  let workspace: WorkspaceModel
+  let management: ManagementModel
+  let text: InterfaceText
+  private var scope: BranchUpdateScope { add == .addRepository ? .repositories : .worktrees }
+
+  var body: some View {
+    let title = add == .addRepository ? "repositories" : "worktrees"
+    HStack(spacing: 0) {
+      Button {
+        expanded.toggle()
+      } label: {
+        HStack(spacing: 7) {
+          DisclosureIcon(expanded: expanded)
+          Text(title).font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(DesignStyle.sidebarHeader)
+          Spacer(minLength: 0)
+        }.frame(height: 26).contentShape(Rectangle())
+      }
+      .accessibilityLabel(title)
+      .accessibilityValue(text.string(expanded ? .uiExpanded : .uiCollapsed))
+      if let progress = management.sidebarUpdate(for: scope) {
+        SidebarUpdateIndicator(progress: progress, management: management, text: text)
+      }
+    }
+    .contextMenu { actions.labelStyle(.titleAndIcon) }
+  }
+
+  @ViewBuilder private var actions: some View {
+    if management.hasTargets(for: scope) {
+      BranchUpdateMenu(workspace: workspace, management: management, text: text, scope: scope)
+      Divider()
+    }
+    let addTitle = text.string(add == .addRepository ? .uiAddRepository : .uiCreateWorktreeGroup)
+    Button(addTitle, image: .DesignIcons.sidebarAdd) {
+      management.requestForm(add)
+    }
+  }
+}
+
+struct SidebarUpdateIndicator: View {
+  let progress: OperationProgress
+  let management: ManagementModel
+  let text: InterfaceText
+  @State private var hovered = false
+
+  var body: some View {
+    let canCancel = management.canCancelBranchUpdate
+    let action = text.string(canCancel ? .uiCancelBranchUpdate : .uiCancelling)
+    let phase = text.phaseText(progress.phase)
+    let count =
+      progress.total > 1
+      ? "\(text.number(progress.completed))/\(text.number(progress.total))" : nil
+    Button {
+      management.cancelBranchUpdate()
+    } label: {
+      HStack(spacing: 0) {
+        if let count {
+          Text(count).font(.system(size: 11)).monospacedDigit()
+            .foregroundStyle(DesignStyle.gitSecondary)
+        }
+        ZStack {
+          if hovered && canCancel {
+            Image(systemName: "xmark.circle.fill").font(.system(size: 12))
+              .foregroundStyle(DesignStyle.gitSecondary)
+          } else {
+            ProgressView().controlSize(.mini).accessibilityHidden(true)
+          }
+        }.frame(width: DesignStyle.sidebarStatusWidth, height: DesignStyle.workspaceRowHeight)
+      }
+      .fixedSize().contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!canCancel)
+    .onHover { hovered = $0 }
+    .help(action)
+    .accessibilityLabel(action)
+    .accessibilityValue([phase, count].compactMap { $0 }.joined(separator: " "))
   }
 }

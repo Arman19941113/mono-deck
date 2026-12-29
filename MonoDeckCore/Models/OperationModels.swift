@@ -200,10 +200,12 @@ public struct OperationProgress: Sendable {
   public let cancellable: Bool
   public let snapshot: WorkspaceRecord?
   public let counts: (added: Int, skipped: Int, failed: Int)?
+  public let activeResources: Set<Resource>
   public init(
     _ target: String, _ phase: OperationPhase, completed: Int = 0, total: Int = 0,
     cancellable: Bool = true, snapshot: WorkspaceRecord? = nil,
-    counts: (added: Int, skipped: Int, failed: Int)? = nil
+    counts: (added: Int, skipped: Int, failed: Int)? = nil,
+    activeResources: Set<Resource> = []
   ) {
     self.target = target
     self.phase = phase
@@ -212,6 +214,7 @@ public struct OperationProgress: Sendable {
     self.cancellable = cancellable
     self.snapshot = snapshot
     self.counts = counts
+    self.activeResources = activeResources
   }
 }
 public typealias ProgressHandler = @Sendable (OperationProgress) -> Void

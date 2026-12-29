@@ -1,81 +1,103 @@
 import Foundation
 
 extension WorkspaceService {
-  public func updateWorktrees(at root: URL, progress: ProgressHandler = { _ in }) async
-    -> OperationResult
-  {
-    await updateWorktrees(at: root, mode: .followDefault, progress: progress)
-  }
-
-  public func pullWorktrees(at root: URL, progress: ProgressHandler = { _ in }) async
-    -> OperationResult
-  {
-    await updateWorktrees(at: root, mode: .followRemote, progress: progress)
-  }
-
-  private func updateWorktrees(at root: URL, mode: WorktreeUpdateMode, progress: ProgressHandler)
-    async -> OperationResult
-  {
-    var result = OperationResult(command: mode.command.rawValue, workspace: root.path)
+  public func updateBranches(
+    at root: URL, command: BranchUpdateCommand, scope: BranchUpdateScope,
+    expectedBranch: String? = nil, expectedSource: String? = nil,
+    expectedRecord: WorkspaceRecord? = nil, expectedIdentity: ResourceDetailCacheIdentity? = nil,
+    progress: ProgressHandler = { _ in }
+  ) async -> OperationResult {
+    var result = OperationResult(command: command.rawValue, workspace: root.path)
     do {
-      let lease = try await store.lock(root)
-      defer { lease.unlock() }
+      // Group membership must stay fixed for the entire batch. Main checkouts instead
+      // revalidate their registration and directory identity before writing.
+      let lease: WorkspaceLock?
+      switch scope {
+      case .repositories, .single(.repository): lease = nil
+      case .worktrees, .group, .single: lease = try await store.lock(root)
+      }
+      defer { lease?.unlock() }
       let record = try store.load(root)
-      let targets = record.registeredResources.filter { $0.kind == .group || $0.kind == .member }
-      result.items = await updateWorktrees(targets, in: record, mode: mode, progress: progress)
+      let targets = scope.targets(in: record)
+      switch scope {
+      case .group where targets.isEmpty:
+        throw MonoDeckError("target-not-configured", .groupIsNotConfigured)
+      case .single where targets.isEmpty:
+        throw MonoDeckError("target-not-configured", .resourceIsNotConfigured)
+      default: break
+      }
+      if let expectedRecord, expectedRecord != record {
+        guard Set(scope.targets(in: expectedRecord)) == Set(targets),
+          targets.allSatisfy({ expectedRecord.matchesRegistration(of: $0, in: record) })
+        else { throw MonoDeckError("worktree-changed", .worktreeChangedDuringUpdate) }
+      }
+      result.items = await updateWorktrees(
+        targets, in: record, command: command,
+        expected: .init(identity: expectedIdentity, branch: expectedBranch, source: expectedSource),
+        progress: progress)
       result.summarize(
         cancelled: Task.isCancelled || result.items.contains { $0.status == .cancelled })
     } catch {
+      let failure = MonoDeckError.wrap(error)
       result = .init(
-        command: result.command, workspace: root.path, status: .failed, error: .wrap(error))
+        command: result.command, workspace: root.path, status: .failed, error: failure)
+      if case .single(let resource) = scope {
+        result.items = [.init(resource, status: result.status, error: failure)]
+      }
     }
     return result
   }
 
   private func updateWorktrees(
-    _ targets: [Resource], in record: WorkspaceRecord, mode: WorktreeUpdateMode,
-    progress: ProgressHandler
+    _ targets: [Resource], in record: WorkspaceRecord, command: BranchUpdateCommand,
+    expected: WorktreeUpdateExpectation, progress: ProgressHandler
   ) async -> [ItemResult] {
-    var items: [ItemResult?] = targets.map { ItemResult.notProcessed($0) }
+    var items: [ItemResult] = targets.map { ItemResult.notProcessed($0) }
     // Worktrees of one repository share refs and one fetch snapshot per operation.
     var queues = Dictionary(grouping: targets.indices, by: { targets[$0].repositoryID ?? "" })
       .values.sorted { $0[0] < $1[0] }.map { $0[...] }
-    progress(.init("", mode.command.phase, total: targets.count))
-    await withTaskGroup(of: (Int, Int, ItemResult?, WorktreeFetchCache).self) { group in
+    await withTaskGroup(of: (Int, Int, ItemResult, WorktreeFetchCache).self) { group in
+      var active = Set<Resource>()
       func enqueue(_ queue: Int, cache: WorktreeFetchCache = [:]) {
         guard let index = queues[queue].popFirst() else { return }
-        _ = group.addTaskUnlessCancelled {
+        let started = group.addTaskUnlessCancelled {
           var nextCache = cache
-          let item = await updateWorktree(targets[index], in: record, mode: mode, cache: &nextCache)
+          let item = await updateWorktree(
+            targets[index], in: record, command: command, expected: expected, cache: &nextCache)
           return (queue, index, item, nextCache)
         }
+        if started { active.insert(targets[index]) }
       }
       let initial = min(6, queues.count)
       for queue in 0..<initial { enqueue(queue) }
+      progress(.init("", command.phase, total: targets.count, activeResources: active))
       var next = initial
       var completed = 0
       while let (queue, index, item, cache) = await group.next() {
         items[index] = item
         completed += 1
-        progress(
-          .init(targets[index].path, mode.command.phase, completed: completed, total: targets.count)
-        )
-        guard !Task.isCancelled else { continue }
-        if !queues[queue].isEmpty {
-          enqueue(queue, cache: cache)
-        } else if next < queues.count {
-          enqueue(next)
-          next += 1
+        active.remove(targets[index])
+        if !Task.isCancelled {
+          if !queues[queue].isEmpty {
+            enqueue(queue, cache: cache)
+          } else if next < queues.count {
+            enqueue(next)
+            next += 1
+          }
         }
+        progress(
+          .init(
+            targets[index].path, command.phase, completed: completed, total: targets.count,
+            activeResources: active))
       }
     }
-    return items.compactMap { $0 }
+    return items
   }
 
   private func updateWorktree(
-    _ resource: Resource, in record: WorkspaceRecord, mode: WorktreeUpdateMode,
-    cache: inout WorktreeFetchCache
-  ) async -> ItemResult? {
+    _ resource: Resource, in record: WorkspaceRecord, command: BranchUpdateCommand,
+    expected: WorktreeUpdateExpectation, cache: inout WorktreeFetchCache
+  ) async -> ItemResult {
     var item = ItemResult(resource)
     item.data = [:]
     do {
@@ -83,19 +105,26 @@ extension WorkspaceService {
       let repository = try await checkedRepository(for: resource, in: record, forBranchUpdate: true)
       let context = try await prepareResourceRead(
         resource, in: record, repository: repository.forLinkedWorktreeUpdate)
+      if let identity = expected.identity,
+        try ResourceDetailCacheIdentity(context: context) != identity
+      {
+        throw WorktreeUpdateSkip("worktree-changed", .worktreeChangedDuringUpdate)
+      }
       let state = try await worktreeUpdateState(context)
       item.data?["branch"] = state.branch
+      if let expectedBranch = expected.branch, state.branch != expectedBranch {
+        throw WorktreeUpdateSkip("worktree-changed", .worktreeChangedDuringUpdate)
+      }
       let (branch, head) = try state.checkedCheckout()
       let main = repository.mainWorktreeURL
       let origin = try await worktreeOrigin(in: repository)
-      guard
-        let base = try await worktreeUpdateBase(
-          for: branch, mode: mode, at: main, origin: origin, context: context, cache: &cache,
-          item: &item)
-      else { return nil }
-      item.data?["base"] = base.branch.trackingName
+      let base = try await worktreeUpdateBase(
+        for: branch, command: command, expectedSource: expected.source, at: main, origin: origin,
+        context: context, cache: &cache, item: &item)
       if try await isUpdateAncestor(base.oid, of: head, at: context.path) {
-        guard !item.effects.isEmpty else { return nil }
+        guard context.isValid(in: record), try await worktreeUpdateState(context) == state else {
+          throw WorktreeUpdateSkip("worktree-changed", .worktreeChangedDuringUpdate)
+        }
         item.data?["disposition"] = "up-to-date"
         return item
       }
@@ -108,12 +137,12 @@ extension WorkspaceService {
       var pushCheck: WorktreePushCheck?
       if !fastForward {
         pushCheck = try await checkWorktreeRebase(
-          from: head, branch: branch, to: base, mode: mode, at: main, origin: origin,
+          from: head, branch: branch, to: base, command: command, at: main, origin: origin,
           context: context, cache: &cache, item: &item)
       }
       try await validateWorktreeUpdate(
-        state, mode: mode, origin: origin, base: base, pushCheck: pushCheck,
-        repository: repository, context: context)
+        state, command: command, origin: origin, base: base, pushCheck: pushCheck,
+        repository: repository, context: context, item: &item)
       try await applyWorktreeUpdate(
         to: base, branch: branch, fastForward: fastForward, context: context, item: &item)
     } catch let skip as WorktreeUpdateSkip {
@@ -121,7 +150,16 @@ extension WorkspaceService {
       item.status = .skipped
     } catch {
       fail(&item, error)
-      if item.reasonCode == "remote-unavailable" { item.status = .skipped }
+      if item.reasonCode == "remote-unavailable" || item.reasonCode == "resource-missing" {
+        item.status = .skipped
+      }
+    }
+    if resource.kind == .repository, item.status != .success,
+      item.status == .cancelled || !item.effects.isEmpty, item.data?["working-tree"] == nil,
+      let path = try? PathSafety.child(resource.path, of: record.rootURL, allowMissing: false),
+      (try? PathSafety.directory(path.appending(path: ".git"))) != nil
+    {
+      await recordCheckoutState(at: path, item: &item)
     }
     return item
   }
@@ -140,19 +178,34 @@ extension WorkspaceService {
   }
 
   private func worktreeUpdateBase(
-    for branch: String, mode: WorktreeUpdateMode, at main: URL, origin: String,
-    context: ResourceReadContext, cache: inout WorktreeFetchCache, item: inout ItemResult
-  ) async throws -> FetchedBranch? {
+    for branch: String, command: BranchUpdateCommand, expectedSource: String?,
+    at main: URL, origin: String, context: ResourceReadContext,
+    cache: inout WorktreeFetchCache, item: inout ItemResult
+  ) async throws -> FetchedBranch {
+    func recordSource(_ source: OriginBranch) throws {
+      let name = source.trackingName
+      item.data?["base"] = name
+      if let expectedSource, name != expectedSource {
+        throw WorktreeUpdateSkip("worktree-changed", .worktreeChangedDuringUpdate)
+      }
+    }
+
     let target = OriginBranch(name: branch)
     let source: WorktreeFetchSource
-    if mode == .followRemote {
-      item.data?["base"] = target.trackingName
+    if command == .fromMatchingRemoteBranch {
+      try recordSource(target)
       source = .named(target, origin: origin)
     } else {
       source = .remoteDefault(origin)
     }
-    return try await worktreeFetch(
-      source, at: main, context: context, cache: &cache, item: &item)
+    guard
+      let base = try await worktreeFetch(
+        source, at: main, context: context, cache: &cache, item: &item)
+    else {
+      throw WorktreeUpdateSkip("remote-branch-missing", .remoteBranchMissing(target.trackingName))
+    }
+    if command == .fromDefaultBranch { try recordSource(base.branch) }
+    return base
   }
 
   private func worktreeFetch(
@@ -171,7 +224,8 @@ extension WorkspaceService {
         cache[.named(fetched.branch, origin: origin)] = .success(fetched)
         snapshot = fetched
       case .named(let branch, let origin):
-        snapshot = try await fetchOriginBranch(branch, at: path, origin: origin)
+        snapshot = try await fetchOriginBranch(
+          branch, at: path, origin: origin, effects: &item.effects)
       }
       snapshot?.recordEffects(in: &item, at: path)
       cache[source] = .success(snapshot)
@@ -190,7 +244,7 @@ extension WorkspaceService {
   }
 
   private func checkWorktreeRebase(
-    from head: String, branch: String, to base: FetchedBranch, mode: WorktreeUpdateMode,
+    from head: String, branch: String, to base: FetchedBranch, command: BranchUpdateCommand,
     at main: URL, origin: String, context: ResourceReadContext,
     cache: inout WorktreeFetchCache,
     item: inout ItemResult
@@ -202,7 +256,7 @@ extension WorkspaceService {
     }
     guard common.status == 0 else { throw Git.failure("merge-base", common) }
     var pushCheck: WorktreePushCheck?
-    if mode == .followDefault {
+    if command == .fromDefaultBranch {
       pushCheck = try await checkWorktreePushTarget(
         for: branch, base: base, at: main, origin: origin, context: context, cache: &cache,
         item: &item)
@@ -287,11 +341,14 @@ extension WorkspaceService {
   }
 
   private func validateWorktreeUpdate(
-    _ state: WorktreeUpdateState, mode: WorktreeUpdateMode, origin: String, base: FetchedBranch,
-    pushCheck: WorktreePushCheck?, repository: RepositoryInspection, context: ResourceReadContext
+    _ state: WorktreeUpdateState, command: BranchUpdateCommand, origin: String, base: FetchedBranch,
+    pushCheck: WorktreePushCheck?, repository: RepositoryInspection, context: ResourceReadContext,
+    item: inout ItemResult
   ) async throws {
     let path = context.path
-    let record = context.workspace
+    let record =
+      context.resource.kind == .repository
+      ? try store.load(context.workspace.rootURL) : context.workspace
     let changed = WorktreeUpdateSkip("worktree-changed", .worktreeChangedDuringUpdate)
     guard context.isValid(in: record) else { throw changed }
     let current = try await checkedRepository(
@@ -300,19 +357,21 @@ extension WorkspaceService {
     try await checkWorktree(
       context.resource, at: path, repository: current.forLinkedWorktreeUpdate, validateHEAD: false)
     let (branch, _) = try state.checkedCheckout()
-    if try await git.branchOccupant(branch, at: current.mainWorktreeURL, excluding: path) != nil {
-      throw WorktreeUpdateSkip("branch-in-use", .branchIsAlreadyCheckedOut(branch))
+    if let owner = try await git.branchOccupant(
+      branch, at: current.mainWorktreeURL, excluding: path, registrations: current.registrations)
+    {
+      item.data?["worktree-path"] = owner
+      throw WorktreeUpdateSkip("branch-in-use", .branchInUseAt(branch, owner))
     }
     guard try await worktreeOrigin(in: current) == origin else { throw changed }
-    if mode == .followDefault {
+    if command == .fromDefaultBranch {
       let ref = try await git.run(
         ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], at: current.mainWorktreeURL,
         allowFailure: true)
       guard ref.status == 0 && ref.text == base.branch.trackingRef else { throw changed }
     }
     let latest = try await worktreeUpdateState(context)
-    _ = try latest.checkedCheckout()
-    guard latest.branch == state.branch, latest.head == state.head,
+    guard latest == state,
       try await git.oid(base.branch.trackingRef, at: current.mainWorktreeURL) == base.oid,
       context.isValid(in: record)
     else { throw changed }
@@ -366,20 +425,24 @@ extension WorkspaceService {
       item.data?["disposition"] = fastForward ? "updated" : "rebased"
     } catch {
       if context.isValid(in: context.workspace) {
-        item.data?["actual-head"] = try? await git.oid("HEAD", at: path, cancellable: false)
-        let status = try? await git.run(
-          ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"],
-          at: path, cancellable: false)
-        if let status { item.data?["working-tree"] = status.stdout.isEmpty ? "clean" : "dirty" }
+        await recordCheckoutState(at: path, item: &item)
       }
       throw error
     }
   }
 
+  private func recordCheckoutState(at path: URL, item: inout ItemResult) async {
+    item.data?["actual-head"] = try? await git.oid("HEAD", at: path, cancellable: false)
+    let status = try? await inspectionService().git.run(
+      ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"],
+      at: path, cancellable: false)
+    if let status { item.data?["working-tree"] = status.stdout.isEmpty ? "clean" : "dirty" }
+  }
+
   private func worktreeUpdateState(_ context: ResourceReadContext) async throws
     -> WorktreeUpdateState
   {
-    let state = try await git.workingStateForUpdate(at: context.path)
+    let state = try await inspectionService().git.workingStateForUpdate(at: context.path)
     let ref = try await git.run(
       ["symbolic-ref", "--quiet", "HEAD"], at: context.path, allowFailure: true)
     guard ref.status == 0 || ref.status == 1 else {
@@ -404,12 +467,10 @@ extension RepositoryInspection {
   }
 }
 
-private enum WorktreeUpdateMode {
-  case followDefault
-  case followRemote
-  var command: BranchUpdateCommand {
-    self == .followDefault ? .followDefaultBranch : .followRemoteBranch
-  }
+private struct WorktreeUpdateExpectation: Sendable {
+  let identity: ResourceDetailCacheIdentity?
+  let branch: String?
+  let source: String?
 }
 
 private enum WorktreeFetchSource: Hashable {
@@ -424,7 +485,7 @@ private struct WorktreePushCheck {
   let observedOID: String?
 }
 
-private struct WorktreeUpdateState {
+private struct WorktreeUpdateState: Equatable {
   let branch: String?
   let head: String?
   let dirty: Bool

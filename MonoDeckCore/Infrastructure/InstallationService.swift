@@ -158,10 +158,10 @@ public struct InstallationService: Sendable {
     skillPaths(from: source).map { "\(Self.workspaceSkillDirectory)/\($0)" }
   }
   private func skillPaths(from source: URL) -> [String] {
-    let policy = "agents/openai.yaml"
+    let directory = source.deletingLastPathComponent()
+    let resources = ["agents/openai.yaml", "assets/monodeck.png"]
     return [Self.skillFileName]
-      + (PathSafety.exists(source.deletingLastPathComponent().appending(path: policy))
-        ? [policy] : [])
+      + resources.filter { PathSafety.exists(directory.appending(path: $0)) }
   }
   private func skillContent(from source: URL) throws -> [String: Data] {
     try Dictionary(

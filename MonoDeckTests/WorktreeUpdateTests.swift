@@ -4,9 +4,10 @@ import Testing
 @testable import MonoDeckCore
 
 struct WorktreeUpdateTests {
-  @Test(arguments: WorktreeAction.allCases, [false, true])
+  @Test(
+    arguments: [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch], [false, true])
   func groupRootRequiresOriginEvenWhenWorkspaceBranchHasAdvanced(
-    _ action: WorktreeAction, _ hasFetchRefspec: Bool
+    _ action: BranchUpdateCommand, _ hasFetchRefspec: Bool
   ) async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
@@ -23,7 +24,7 @@ struct WorktreeUpdateTests {
     git.runner.environment["GIT_TRACE"] = trace.path
     let service = WorkspaceService(store: fixture.service.store, git: git)
 
-    let result = await action.run(service, at: fixture.root)
+    let result = await service.updateBranches(at: fixture.root, command: action, scope: .worktrees)
     let item = try #require(result.items.first)
     #expect(item.status == .skipped && item.reasonCode == "remote-unavailable", "\(item)")
     #expect(item.effects.isEmpty)
@@ -33,8 +34,8 @@ struct WorktreeUpdateTests {
       !commands.contains("built-in: git fetch ") && !commands.contains("built-in: git ls-remote "))
   }
 
-  @Test(arguments: WorktreeAction.allCases)
-  func groupRootUsesTheSelectedRemoteBranch(_ action: WorktreeAction) async throws {
+  @Test(arguments: [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch])
+  func groupRootUsesTheSelectedRemoteBranch(_ action: BranchUpdateCommand) async throws {
     let fixture = try await Fixture(template: .emptyWorkspace)
     defer { fixture.remove() }
     try await fixture.prepareEmptyGroup("feature")
@@ -51,15 +52,92 @@ struct WorktreeUpdateTests {
     let localTip = try await writeCommit(
       "notes", content: "workspace-only notes", at: root, git: git)
 
-    let result = await action.run(fixture.service, at: root)
+    let result = await fixture.service.updateBranches(at: root, command: action, scope: .worktrees)
     let item = try #require(result.items.first)
     #expect(item.status == .success && item.effects.contains { $0.action == "fast-forward" })
-    #expect(item.data?["base"] == (action == .follow ? "origin/trunk" : "origin/feature"))
-    #expect(try await git.oid("HEAD", at: group) == (action == .follow ? defaultTip : taskTip))
-    #expect(try await git.oid(trackingRef, at: root) == (action == .pull ? taskTip : nil))
+    #expect(
+      item.data?["base"] == (action == .fromDefaultBranch ? "origin/trunk" : "origin/feature"))
+    #expect(
+      try await git.oid("HEAD", at: group) == (action == .fromDefaultBranch ? defaultTip : taskTip))
+    #expect(
+      try await git.oid(trackingRef, at: root)
+        == (action == .fromMatchingRemoteBranch ? taskTip : nil))
     #expect(try await git.oid("HEAD", at: root) == localTip)
-    let repeated = await action.run(fixture.service, at: root)
-    #expect(repeated.status == .success && repeated.items.isEmpty)
+    let repeated = await fixture.service.updateBranches(
+      at: root, command: action, scope: .worktrees)
+    #expect(repeated.status == .success && !repeated.hasEffects)
+    #expect(repeated.items.first?.data?["disposition"] == "up-to-date")
+  }
+
+  @Test(arguments: [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch])
+  func updatesOnlyTheRequestedGroupAndItsMembers(_ action: BranchUpdateCommand) async throws {
+    let fixture = try await Fixture(template: .singleRepository)
+    defer { fixture.remove() }
+    try await fixture.prepareGroup("feature", branchName: "topic", repositoryIDs: ["repo"])
+    try await fixture.prepareGroup("feature-2", repositoryIDs: ["repo"])
+    let git = fixture.service.git
+    let record = try fixture.service.store.load(fixture.root)
+    let other = record.memberURL("feature-2", "repo")
+    let before = try #require(await git.oid("HEAD", at: other))
+    let source = fixture.directory.appending(path: "source")
+    let incoming = try await writeCommit("README", content: "new tip", at: source, git: git)
+    let branches = action == .fromMatchingRemoteBranch ? ["topic", "feature-2"] : ["main"]
+    _ = try await git.run(
+      ["push", fixture.remoteURL] + branches.map { "HEAD:refs/heads/\($0)" }, at: source)
+
+    let missing = await fixture.service.updateBranches(
+      at: fixture.root, command: action, scope: .group("missing"))
+    #expect(missing.status == .failed && missing.reasonCode == "target-not-configured")
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: action, scope: .group("feature"))
+    #expect(
+      result.items.map(\.resource) == [
+        .group("feature"), .member(groupName: "feature", repositoryID: "repo"),
+      ])
+    #expect(try await git.oid("HEAD", at: record.memberURL("feature", "repo")) == incoming)
+    #expect(try await git.oid("HEAD", at: other) == before)
+  }
+
+  @Test func aSingleGroupRootAndMemberNeverExpandToTheWholeGroup() async throws {
+    let f = try await Fixture(template: .singleRepository)
+    defer { f.remove() }
+    try await f.prepareGroup("task", branchName: "topic", repositoryIDs: ["repo"])
+    let git = f.service.git
+    let record = try f.service.store.load(f.root)
+    let member = record.memberURL("task", "repo")
+    let original = try #require(await git.oid("HEAD", at: member))
+    let groupTip = try await commit(at: f.root, git: git)
+    try await publishWorkspaceDefault(f, tip: groupTip)
+    let source = f.directory.appending(path: "source")
+    let incoming = try await commit(at: source, git: git)
+    _ = try await git.run(["push", f.remoteURL, "\(incoming):refs/heads/main"], at: source)
+
+    let rootOnly = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .single(.group("task")),
+      expectedBranch: "topic", expectedSource: "origin/main", expectedRecord: record)
+    #expect(rootOnly.items.map(\.resource) == [.group("task")])
+    #expect(try await git.oid("HEAD", at: record.groupURL("task")) == groupTip)
+    #expect(try await git.oid("HEAD", at: member) == original)
+
+    let missing = Resource.member(groupName: "other", repositoryID: "repo")
+    let invalid = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .single(missing))
+    #expect(invalid.status == .failed && invalid.reasonCode == "target-not-configured")
+    #expect(invalid.items.map(\.resource) == [missing] && !invalid.hasEffects)
+    let resource = Resource.member(groupName: "task", repositoryID: "repo")
+    var staleRecord = record
+    staleRecord.groups["task"]?.createdAt = "previous"
+    let stale = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .single(resource), expectedRecord: staleRecord
+    )
+    #expect(stale.items.first?.reasonCode == "worktree-changed" && !stale.hasEffects)
+    #expect(try await git.oid("HEAD", at: member) == original)
+    let memberOnly = await f.service.updateBranches(
+      at: f.root, command: .fromDefaultBranch, scope: .single(resource),
+      expectedBranch: "topic", expectedSource: "origin/main", expectedRecord: record)
+    #expect(memberOnly.items.map(\.resource) == [resource])
+    #expect(try await git.oid("HEAD", at: member) == incoming)
+    #expect(try await git.oid("HEAD", at: record.repositoryDirectoryURL("repo")) == original)
   }
 
   @Test(arguments: ["dirty", "staged", "untracked", "detached", "operation", "invalid-index"])
@@ -87,7 +165,8 @@ struct WorktreeUpdateTests {
     let base = try await commit(at: source, git: git)
     _ = try await git.run(["push", fixture.remoteURL, "\(base):refs/heads/main"], at: source)
 
-    let result = await fixture.service.updateWorktrees(at: fixture.root)
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: .fromDefaultBranch, scope: .worktrees)
     let item = try #require(
       result.items.first { $0.resource == .member(groupName: "feature", repositoryID: "repo") })
     let reasons = [
@@ -104,8 +183,8 @@ struct WorktreeUpdateTests {
     }
   }
 
-  @Test(arguments: WorktreeAction.allCases)
-  func replaysTwoCommitsAndAllowsOrdinaryPush(_ action: WorktreeAction) async throws {
+  @Test(arguments: [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch])
+  func replaysTwoCommitsAndAllowsOrdinaryPush(_ action: BranchUpdateCommand) async throws {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     try await fixture.prepareGroup("task", repositoryIDs: ["repo"])
@@ -130,10 +209,10 @@ struct WorktreeUpdateTests {
     let before = try await writeCommit("second", content: "second local commit", at: dev, git: git)
     let incoming = try await writeCommit("README", content: "server change", at: source, git: git)
     _ = try await git.run(["push", "team", "\(first):refs/heads/tasks/shared"], at: dev)
-    let fetchBranch = action == .pull ? "dev" : "main"
+    let fetchBranch = action == .fromMatchingRemoteBranch ? "dev" : "main"
     _ = try await git.run(
       ["push", fixture.remoteURL, "HEAD:refs/heads/\(fetchBranch)"], at: source)
-    if action == .pull {
+    if action == .fromMatchingRemoteBranch {
       _ = try await git.run(["push", fixture.remoteURL, "HEAD:refs/heads/sibling"], at: source)
     } else {
       // The default branch can fast-forward sibling even when its remote task branch has diverged.
@@ -144,7 +223,7 @@ struct WorktreeUpdateTests {
     tracedGit.runner.environment["GIT_TRACE"] = trace.path
     let service = WorkspaceService(store: fixture.service.store, git: tracedGit)
 
-    let result = await action.run(service, at: fixture.root)
+    let result = await service.updateBranches(at: fixture.root, command: action, scope: .worktrees)
     let updated = try #require(
       result.items.first { $0.resource == .member(groupName: "task", repositoryID: "repo") })
     #expect(updated.status == .success && updated.data?["disposition"] == "rebased", "\(updated)")
@@ -169,18 +248,29 @@ struct WorktreeUpdateTests {
       $0.contains("built-in: git fetch ") && $0.contains("refs/heads/\(fetchBranch):")
     }
     #expect(fetches.count == 1, "\(fetches)")
-    if action == .follow {
+    if action == .fromDefaultBranch {
       let queriedSibling = commands.split(separator: "\n").contains {
         ($0.contains("built-in: git ls-remote ") || $0.contains("built-in: git fetch "))
           && $0.contains("refs/heads/sibling")
       }
       #expect(!queriedSibling)
     }
-    let repeated = await action.run(service, at: fixture.root)
-    #expect(repeated.items.allSatisfy { $0.resource.kind != .member })
+    let repeated = await service.updateBranches(
+      at: fixture.root, command: action, scope: .worktrees)
+    let members = repeated.items.filter { $0.resource.kind == .member }
+    #expect(members.count == 2)
+    #expect(
+      Set(members.map(\.resource)) == [
+        updated.resource, .member(groupName: "sibling", repositoryID: "repo"),
+      ])
+    #expect(
+      members.allSatisfy {
+        $0.data?["disposition"] == "up-to-date" && $0.effects.isEmpty
+      })
     #expect(try await git.oid("HEAD", at: dev) == after)
     let advertised = try await git.run(["ls-remote", "origin", "refs/heads/dev"], at: dev)
-    #expect(advertised.text.hasPrefix((action == .pull ? incoming : original) + "\t"))
+    #expect(
+      advertised.text.hasPrefix((action == .fromMatchingRemoteBranch ? incoming : original) + "\t"))
     _ = try await git.run(["push", "origin", "HEAD:refs/heads/dev"], at: dev)
     #expect(
       try await git.run(["ls-remote", "origin", "refs/heads/dev"], at: dev).text.hasPrefix(
@@ -188,7 +278,9 @@ struct WorktreeUpdateTests {
   }
 
   @Test(arguments: [false, true])
-  func followsDefaultUsingOnlySameNamedBranchForPushCheck(_ sameNamePublished: Bool) async throws {
+  func updateFromDefaultChecksOnlyTheMatchingBranchForForcePushRisk(_ sameNamePublished: Bool)
+    async throws
+  {
     let fixture = try await Fixture(template: .singleRepository)
     defer { fixture.remove() }
     try await fixture.prepareGroup("dev", repositoryIDs: ["repo"])
@@ -209,7 +301,8 @@ struct WorktreeUpdateTests {
       "README", content: "new default branch commit", at: source, git: git)
     _ = try await git.run(["push", fixture.remoteURL, "HEAD:refs/heads/main"], at: source)
 
-    let result = await fixture.service.updateWorktrees(at: fixture.root)
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: .fromDefaultBranch, scope: .worktrees)
     let item = try #require(result.items.first { $0.resource.kind == .member })
     if sameNamePublished {
       #expect(item.status == .skipped && item.reasonCode == "require-force-push", "\(item)")
@@ -226,8 +319,10 @@ struct WorktreeUpdateTests {
     #expect(try await git.oid("REBASE_HEAD", at: dev) == nil)
   }
 
-  @Test(arguments: WorktreeAction.allCases)
-  func leavesConflictedRebaseForManualResolutionAndUpdatesOtherWorktrees(_ action: WorktreeAction)
+  @Test(arguments: [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch])
+  func leavesConflictedRebaseForManualResolutionAndUpdatesOtherWorktrees(
+    _ action: BranchUpdateCommand
+  )
     async throws
   {
     let fixture = try await Fixture(template: .singleRepository)
@@ -242,23 +337,27 @@ struct WorktreeUpdateTests {
     let source = fixture.directory.appending(path: "source")
     let incoming = try await writeCommit(
       "README", content: "conflicting upstream change\n", at: source, git: git)
-    let branches = action == .pull ? ["a", "b"] : ["main"]
+    let branches = action == .fromMatchingRemoteBranch ? ["a", "b"] : ["main"]
     _ = try await git.run(
       ["push", fixture.remoteURL] + branches.map { "HEAD:refs/heads/\($0)" }, at: source)
 
-    let result = await action.run(fixture.service, at: fixture.root)
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: action, scope: .worktrees)
     let conflict = try #require(
       result.items.first { $0.resource == .member(groupName: "a", repositoryID: "repo") })
     #expect(conflict.reasonCode == "rebase-conflict", "\(conflict)")
     #expect(
       conflict.data?["branch"] == "a"
-        && conflict.data?["base"] == (action == .pull ? "origin/a" : "origin/main"))
+        && conflict.data?["base"]
+          == (action == .fromMatchingRemoteBranch ? "origin/a" : "origin/main")
+    )
     #expect(
       try await git.run(["diff", "--name-only", "--diff-filter=U"], at: member).text == "README")
     #expect(try await git.oid("REBASE_HEAD", at: member) == before)
     #expect(try await git.oid("HEAD", at: record.memberURL("b", "repo")) == incoming)
-    for repeatedAction in WorktreeAction.allCases {
-      let repeated = await repeatedAction.run(fixture.service, at: fixture.root)
+    for repeatedAction in [BranchUpdateCommand.fromDefaultBranch, .fromMatchingRemoteBranch] {
+      let repeated = await fixture.service.updateBranches(
+        at: fixture.root, command: repeatedAction, scope: .worktrees)
       #expect(
         repeated.items.first { $0.resource == conflict.resource }?.reasonCode
           == "git-operation-in-progress")
@@ -290,15 +389,22 @@ struct WorktreeUpdateTests {
       _ = try await git.run(["update-ref", "-d", "refs/heads/dev"], at: remote)
       try #require(await git.oid(trackingRef, at: member) == published)
     }
-    let result = await fixture.service.pullWorktrees(at: fixture.root)
+    let resource = Resource.member(groupName: "dev", repositoryID: "repo")
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: .fromMatchingRemoteBranch, scope: .single(resource))
+    let item = try #require(result.items.first)
+    #expect(result.items.count == 1 && item.resource == resource)
+    #expect(item.data?["base"] == "origin/dev")
     if offline {
-      let item = try #require(result.items.first)
-      #expect(result.status == .failed && result.items.count == 1)
-      #expect(item.resource == .member(groupName: "dev", repositoryID: "repo"))
       #expect(item.status == .failed && item.reasonCode == "git-failed", "\(item)")
+      #expect(item.effects.isEmpty)
     } else {
-      #expect(result.status == .success && result.items.isEmpty)
-      #expect(try await git.oid(trackingRef, at: member) == published)
+      #expect(item.status == .skipped && item.reasonCode == "remote-branch-missing")
+      #expect(
+        item.effects == [
+          .init("update-refs", fixture.root.appending(path: "repositories/repo").path)
+        ])
+      #expect(try await git.oid(trackingRef, at: member) == nil)
     }
     #expect(try await git.oid("HEAD", at: group) == groupHEAD)
     #expect(try await git.oid("HEAD", at: member) == original)
@@ -334,7 +440,21 @@ struct WorktreeUpdateTests {
     let base = try await commit(at: source, git: git)
     _ = try await git.run(["push", fixture.remoteURL, "\(base):refs/heads/main"], at: source)
     let gate = try WorktreeUpdateGate(fixture)
-    let operation = Task { await gate.service.updateWorktrees(at: fixture.root) }
+    let operation = Task {
+      await gate.service.updateBranches(
+        at: fixture.root, command: .fromDefaultBranch, scope: .worktrees
+      ) { progress in
+        if progress.completed == 0 {
+          #expect(progress.activeResources.count == 6)
+        } else if progress.completed == 1 {
+          let finished = Resource.member(groupName: "a", repositoryID: "repo1")
+          #expect(!progress.activeResources.contains(finished))
+          #expect(progress.activeResources.contains(.member(groupName: "a", repositoryID: "repo5")))
+        } else if progress.completed == 7 {
+          #expect(progress.activeResources.isEmpty)
+        }
+      }
+    }
     do {
       try await gate.waitFor("a_repo4")
       for name in ["a", "a_repo0", "a_repo1", "a_repo2", "a_repo3"] { try await gate.waitFor(name) }
@@ -390,7 +510,9 @@ struct WorktreeUpdateTests {
             exit 0
         fi
         """)
-    let operation = Task { await gate.service.updateWorktrees(at: root) }
+    let operation = Task {
+      await gate.service.updateBranches(at: root, command: .fromDefaultBranch, scope: .worktrees)
+    }
     do {
       try await gate.waitFor("feature")
       _ = try await git.run(["symbolic-ref", "HEAD", "refs/heads/replacement"], at: group)
@@ -442,7 +564,8 @@ struct WorktreeUpdateTests {
       _ = try await git.run(["push", fixture.remoteURL, "HEAD:refs/heads/main"], at: main)
     }
 
-    let result = await fixture.service.updateWorktrees(at: fixture.root)
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: .fromDefaultBranch, scope: .worktrees)
     let item = try #require(isRoot ? result.items.first : result.items.last)
     #expect(
       item.status == .failed && item.reasonCode == (isRoot ? "path-conflict" : "git-failed"),
@@ -475,7 +598,8 @@ struct WorktreeUpdateTests {
     }
     _ = try await git.run(["push", fixture.remoteURL, "+\(incoming):refs/heads/main"], at: source)
     let before = try #require(await git.oid("HEAD", at: member))
-    let result = await fixture.service.updateWorktrees(at: fixture.root)
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: .fromDefaultBranch, scope: .worktrees)
     let item = try #require(result.items.first { $0.resource.kind == .member })
     #expect(item.status == .skipped && item.reasonCode == reason, "\(item)")
     #expect(try await git.oid("HEAD", at: member) == before)
@@ -497,7 +621,8 @@ struct WorktreeUpdateTests {
     _ = try await writeCommit("notes", content: "new workspace commit", at: fixture.root, git: git)
     try await publishWorkspaceDefault(fixture)
 
-    let result = await fixture.service.updateWorktrees(at: fixture.root)
+    let result = await fixture.service.updateBranches(
+      at: fixture.root, command: .fromDefaultBranch, scope: .worktrees)
     let item = try #require(result.items.first { $0.resource == .group("feature") })
     #expect(item.status == .skipped && item.reasonCode == "path-conflict", "\(item)")
     #expect(try await git.oid("HEAD", at: group) == before)
@@ -539,17 +664,6 @@ struct WorktreeUpdateTests {
   ) async throws {
     _ = try await git.run(["config", "branch.\(local).remote", remote], at: path)
     _ = try await git.run(["config", "branch.\(local).merge", "refs/heads/\(branch)"], at: path)
-  }
-}
-
-enum WorktreeAction: CaseIterable, Sendable {
-  case follow, pull
-
-  func run(_ service: WorkspaceService, at root: URL) async -> OperationResult {
-    switch self {
-    case .follow: await service.updateWorktrees(at: root)
-    case .pull: await service.pullWorktrees(at: root)
-    }
   }
 }
 

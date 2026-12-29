@@ -7,9 +7,21 @@ public actor RepositoryHistoryReader {
     let summary: GitSummary
     let history: RepositoryHistoryCacheState?
 
-    public func baseChanged(since previous: GitSummary?, historyFrom cached: Self?) -> Bool {
+    public func sharedReferencesChanged(
+      since previous: GitSummary?, historyFrom cached: Self? = nil
+    ) -> Bool {
       guard let previous else { return false }
-      if summary.base != previous.base || summary.baseOID != previous.baseOID { return true }
+      if summary.hasRemotes != previous.hasRemotes || summary.base != previous.base
+        || summary.baseOID != previous.baseOID
+      {
+        return true
+      }
+      // Sibling worktrees normally compare different same-name branches.
+      if summary.remote == previous.remote, summary.remoteMessage == nil,
+        summary.remoteOID != previous.remoteOID
+      {
+        return true
+      }
       guard let history, let previousHistory = cached?.history else { return false }
       return history != previousHistory
     }
@@ -21,6 +33,8 @@ public actor RepositoryHistoryReader {
     public let behindCommits: [GitCommit]?
     public let uniqueCommitsError: MonoDeckError?
     public let behindCommitsError: MonoDeckError?
+    public let remoteBehindCommits: [GitCommit]?
+    public let remoteBehindCommitsError: MonoDeckError?
     public let needsRefresh: Bool
 
     fileprivate static func failure(
@@ -28,7 +42,9 @@ public actor RepositoryHistoryReader {
     ) -> Self {
       .init(
         inputs: inputs, uniqueCommits: nil, behindCommits: nil, uniqueCommitsError: error,
-        behindCommitsError: error, needsRefresh: needsRefresh)
+        behindCommitsError: error, remoteBehindCommits: nil,
+        remoteBehindCommitsError: inputs?.summary.remoteOID == nil ? nil : error,
+        needsRefresh: needsRefresh)
     }
   }
 
@@ -61,31 +77,42 @@ public actor RepositoryHistoryReader {
     let started = ContinuousClock.now
     defer { diagnostics?.record("detail.history", duration: started.duration(to: .now)) }
     guard !Task.isCancelled else { return nil }
-    guard let baseOID = summary.baseOID else {
-      return Comparison(
-        inputs: summary.hasRemotes ? nil : Inputs(summary: summary, history: nil),
-        uniqueCommits: summary.hasRemotes ? nil : [], behindCommits: nil,
-        uniqueCommitsError: summary.baseError.map {
-          MonoDeckError("base-unavailable", $0, userMessage: summary.baseMessage)
-        }, behindCommitsError: nil, needsRefresh: false)
+    let baseError = summary.baseError.map {
+      MonoDeckError("base-unavailable", $0, userMessage: summary.baseMessage)
     }
-    let key = RepositoryHistoryCacheKey(
-      repository: identity.repository, head: summary.headOID, base: baseOID)
+    let remoteError = summary.remoteMessage.map { MonoDeckError("remote-unavailable", $0) }
+    if summary.baseOID == nil && summary.remoteOID == nil {
+      return Comparison(
+        inputs: Inputs(summary: summary, history: nil),
+        uniqueCommits: summary.hasRemotes ? nil : [], behindCommits: nil,
+        uniqueCommitsError: baseError, behindCommitsError: nil,
+        remoteBehindCommits: nil, remoteBehindCommitsError: remoteError, needsRefresh: false)
+    }
+    func key(for oid: String) -> RepositoryHistoryCacheKey {
+      .init(repository: identity.repository, head: summary.headOID, base: oid)
+    }
+    let baseKey = summary.baseOID.map(key)
+    let sharedRange = summary.remoteOID == summary.baseOID
+    let remoteKey = sharedRange ? nil : summary.remoteOID.map(key)
     do {
       let before = try await service.historyCacheState(context, session: session)
       try Task.checkCancellation()
-      let cached = await cachedHistory(for: key, state: before)
+      let cached = await cachedHistory(for: baseKey, state: before)
+      let cachedRemote = await cachedHistory(for: remoteKey, state: before)
       try Task.checkCancellation()
       async let unique = readRange(
-        at: context.path, head: key.head, base: key.base, cached: cached?.uniqueCommits)
+        at: context.path, head: summary.headOID, base: baseKey?.base, cached: cached?.uniqueCommits)
       async let behind = readRange(
-        at: context.path, head: key.base, base: key.head, cached: cached?.behindCommits)
-      let (uniqueResult, behindResult) = await (unique, behind)
+        at: context.path, head: baseKey?.base, base: summary.headOID, cached: cached?.behindCommits)
+      async let remote = readRange(
+        at: context.path, head: remoteKey?.base, base: summary.headOID,
+        cached: cachedRemote?.behindCommits)
+      let (uniqueResult, behindResult, remoteResult) = await (unique, behind, remote)
       try Task.checkCancellation()
       let after = try await service.historyCacheState(context, session: session)
       try Task.checkCancellation()
       guard before == after else {
-        await invalidateHistory(for: key.repository)
+        await invalidateHistory(for: identity.repository)
         try Task.checkCancellation()
         let error = MonoDeckError("repository-changed", "Repository history changed while reading.")
         return .failure(error, needsRefresh: true)
@@ -93,17 +120,25 @@ public actor RepositoryHistoryReader {
       guard identity.isCurrent() else {
         throw MonoDeckError("repository-changed", "Repository identity changed while reading.")
       }
+      let remoteBehind = sharedRange ? behindResult : remoteResult
       let comparison = Comparison(
         inputs: Inputs(summary: summary, history: after),
         uniqueCommits: uniqueResult.commits, behindCommits: behindResult.commits,
-        uniqueCommitsError: uniqueResult.error, behindCommitsError: behindResult.error,
+        uniqueCommitsError: baseError ?? uniqueResult.error, behindCommitsError: behindResult.error,
+        remoteBehindCommits: remoteBehind.commits,
+        remoteBehindCommitsError: remoteError ?? remoteBehind.error,
         needsRefresh: false)
       if after.reusable {
-        remember(comparison, for: key)
+        if let remoteKey {
+          remember(
+            unique: cachedRemote?.uniqueCommits, behind: remoteBehind.commits, for: remoteKey)
+        }
+        guard let baseKey else { return comparison }
+        remember(unique: comparison.uniqueCommits, behind: comparison.behindCommits, for: baseKey)
         if cached?.uniqueCommits == nil || cached?.behindCommits == nil,
           let unique = comparison.uniqueCommits, let behind = comparison.behindCommits
         {
-          await diskCache?.saveHistory(.init(ahead: unique, behind: behind), for: key)
+          await diskCache?.saveHistory(.init(ahead: unique, behind: behind), for: baseKey)
           try Task.checkCancellation()
         }
       }
@@ -114,9 +149,12 @@ public actor RepositoryHistoryReader {
     }
   }
 
-  private func cachedHistory(for key: RepositoryHistoryCacheKey, state: RepositoryHistoryCacheState)
+  private func cachedHistory(
+    for key: RepositoryHistoryCacheKey?, state: RepositoryHistoryCacheState
+  )
     async -> Entry?
   {
+    guard let key else { return nil }
     guard state.reusable else {
       if invalidatedStates[key.repository] != state {
         await invalidateHistory(for: key.repository)
@@ -142,22 +180,23 @@ public actor RepositoryHistoryReader {
     await diskCache?.invalidateHistory(for: repository)
   }
 
-  private func readRange(at path: URL, head: String, base: String, cached: [GitCommit]?) async
+  private func readRange(at path: URL, head: String?, base: String?, cached: [GitCommit]?) async
     -> (commits: [GitCommit]?, error: MonoDeckError?)
   {
+    guard let head, let base else { return (nil, nil) }
     if let cached { return (cached, nil) }
     do { return (try await readCommits(path, head, base), nil) } catch {
       return (nil, .wrap(error))
     }
   }
 
-  private func remember(_ comparison: Comparison, for key: RepositoryHistoryCacheKey) {
+  private func remember(
+    unique: [GitCommit]?, behind: [GitCommit]?, for key: RepositoryHistoryCacheKey
+  ) {
     // Keep a successful range for retries even if the other direction failed.
-    guard comparison.uniqueCommits != nil || comparison.behindCommits != nil else { return }
+    guard unique != nil || behind != nil else { return }
     lastUse += 1
-    entries[key] = Entry(
-      uniqueCommits: comparison.uniqueCommits, behindCommits: comparison.behindCommits,
-      lastUse: lastUse)
+    entries[key] = Entry(uniqueCommits: unique, behindCommits: behind, lastUse: lastUse)
     let repositoryEntries = entries.filter { $0.key.repository == key.repository }
     if repositoryEntries.count > 2,
       let oldest = repositoryEntries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key

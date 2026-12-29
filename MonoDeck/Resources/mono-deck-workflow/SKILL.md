@@ -20,10 +20,14 @@ description: Inspect existing MonoDeck workspaces and manage their repositories,
 - Queries read local snapshots without taking the workspace lock, writing, or fetching. The tree checks directory and `.git` entry types, omitting missing, mistyped, and symlinked paths even when registered. Use resource status or operation checks for Git health, remotes, and ownership. Refresh relevant lists when state may have changed.
 - Get `resource["repository-id"]` from `repository` items in `repo list --json` and `resource["group-name"]` from `group` items in `group list --json`, which also lists `member` items. `resource.path` is relative to the workspace. Repository IDs use the URL basename without trailing `.git`, are unique ignoring case, and are independent of `--display-name`.
 - The `repo add` plan action `maintain-workspace-ignore` can commit the entire workspace `.gitignore` when it differs from HEAD, including manual edits. Automatic commits require HEAD to resolve to a local branch.
-- Use the App to initialize or recover a workspace, scan local repositories, or import or export YAML. **Sync Default Branch** fetches each member repository's default branch from `origin` and fast-forwards its local counterpart.
-- **Follow Default Branch** fast-forwards to the default branch on `origin` when possible. On divergence, it rebases only if the same-name branch on `origin` is absent or the fetched default branch contains its tip, avoiding a force push.
-- **Follow Remote Branch** fetches the same-name branch on `origin` regardless of the configured upstream, then fast-forwards or rebases onto its tip. If the branch is absent on `origin`, the worktree is left unchanged and omitted from the results.
-- Both worktree actions skip group roots when the workspace has no `origin`. A rebase conflict stays in the reported worktree for manual resolution.
+- Use the app to initialize or recover a workspace, scan local repositories, or import or export YAML.
+
+## Branch updates in the app
+
+- Direct users to the app for branch updates. The CLI has no branch update command. Use ⌘R to refresh both comparisons for the selected checkout without changing local branches or working files.
+- Both actions update the **currently checked-out branch** in each target. **Update from Default Branch** uses the default branch on `origin`. **Update from Matching Remote Branch** uses the same-named branch on `origin` regardless of upstream. Report a missing match as skipped. Never substitute the default branch.
+- Right-click a repository or member for one checkout, a group for its root and members, or a section header for the whole section. The **Actions** menu follows the selection. The branch summary updates only the displayed checkout, including just the root for a selected group. A group root without `origin` is skipped independently of its members.
+- MonoDeck fast-forwards when possible and never pushes. On divergence it rebases only if the matching branch on `origin` is confirmed absent or the fetched source contains its tip. A rebase conflict stays in the reported worktree for manual resolution.
 
 ## Planning and execution
 
@@ -61,5 +65,5 @@ description: Inspect existing MonoDeck workspaces and manage their repositories,
 
 ## Custom workflows
 
-- Put workspace-specific instructions in `.agents/skills/mono-deck-workflow-addon/SKILL.md` under the workspace root. Opening or manually reloading the workspace replaces local edits to the bundled `SKILL.md` and `agents/openai.yaml` in both the working tree and index.
+- Put workspace-specific instructions in `.agents/skills/mono-deck-workflow-addon/SKILL.md` under the workspace root. Opening or manually reloading the workspace replaces local edits to the bundled `SKILL.md`, `agents/openai.yaml`, and `assets/monodeck.png` in both the working tree and index.
 - A new group includes addon content from its group root commit. Existing groups keep their own checkout. Commit custom workflow changes only with the user's authorization.

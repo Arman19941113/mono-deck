@@ -34,12 +34,13 @@ While a mock is bound, start each subsequent turn with `python3 -B "$helper" res
 
 ## Capture
 
-Follow the plan in README order, using the default window size and language.
+By default, capture all three scenes in README order. Use the default window size and language for every full-window screenshot.
 
 - **Workspace home** — Click empty sidebar space (Show Workspace). Expand `feature-store-pickup` and collapse `fix-overselling`.
 - **Worktree changes** — Expand both groups. Select `feature-store-pickup` → `order-service` and open **Changes**.
+- **Update branches menu** — Use the same selection and **Changes** tab, but collapse `fix-overselling`. Leave the menu closed. Ask the user to right-click the selected `order-service` row, keep the pointer off the menu items, and capture the entire window with both update actions visible and no tooltip. Do not interact with the app while waiting. A focus change dismisses the menu.
 
-1. Bring the window forward and match the reference. Tell the user the scene and its position. For the first shot, suggest **Shift-Command-4, then Space, then click the window**.
+1. Bring the window forward and match the reference. Tell the user the scene and its position. For a standard window capture, suggest **Shift-Command-4, then Space, then click the window**. For the menu scene, remind the user to include the entire window and its shadow.
 2. **Stop and wait for the original PNG.** Check the scene and full shadow. Request a retake under the same number for clipping, tooltips or private data.
 3. Run `python3 -B "$helper" accept "$session" "$number" "$attachment"`. Keep the scene unchanged until it succeeds.
 

@@ -3,14 +3,28 @@ import SwiftUI
 struct CommitLaneView: View {
   let index: Int
   let count: Int
-  var rowHeight: CGFloat = 24
+  let rowHeight: CGFloat
 
   var body: some View {
-    Image("DesignIcons/CommitLane").resizable().frame(width: 24, height: 72)
-      .offset(y: index == 0 ? 0 : index == count - 1 ? -48 : -24)
-      .offset(y: (rowHeight - 24) / 2)
-      .frame(width: 24, height: rowHeight, alignment: .top).clipped()
-      .mask { if count == 1 { Circle().frame(width: 6, height: 6) } else { Rectangle() } }
-      .accessibilityHidden(true)
+    let width: CGFloat = 24
+    let diameter: CGFloat = 4.6
+    let lineWidth: CGFloat = 1.4
+    let midX = width / 2
+    let midY = rowHeight / 2
+    // Draw both shapes in one path so pixel rounding can't shift the line off center.
+    Path { path in
+      path.addEllipse(
+        in: CGRect(
+          x: midX - diameter / 2, y: midY - diameter / 2, width: diameter, height: diameter))
+      if count > 1 {
+        let top = index == 0 ? midY : 0
+        let bottom = index == count - 1 ? midY : rowHeight
+        path.addRect(
+          CGRect(x: midX - lineWidth / 2, y: top, width: lineWidth, height: bottom - top))
+      }
+    }
+    .fill(DesignStyle.commitIndicator)
+    .frame(width: width, height: rowHeight)
+    .accessibilityHidden(true)
   }
 }

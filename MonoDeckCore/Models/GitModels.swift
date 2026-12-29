@@ -66,9 +66,11 @@ public struct GitSummary: Sendable, Equatable {
   public var baseOID: String?
   public var baseError: String?
   public var baseMessage: UserMessage? = nil
+  public var remoteOID: String?
+  public var remoteMessage: UserMessage?
   public init(
     head: String, headOID: String, hasRemotes: Bool = true, base: String? = nil,
-    baseOID: String? = nil, baseError: String? = nil
+    baseOID: String? = nil, baseError: String? = nil, remoteOID: String? = nil
   ) {
     self.head = head
     self.headOID = headOID
@@ -76,6 +78,13 @@ public struct GitSummary: Sendable, Equatable {
     self.base = base
     self.baseOID = baseOID
     self.baseError = baseError
+    self.remoteOID = remoteOID
+  }
+
+  // The update source is known even before its remote-tracking ref exists locally.
+  public var remote: String? { currentOriginBranch?.trackingName }
+  var currentOriginBranch: OriginBranch? {
+    detachedHeadShortOID == nil ? OriginBranch(name: head) : nil
   }
 
   // Cached summaries store the same HEAD label as CLI inspection.

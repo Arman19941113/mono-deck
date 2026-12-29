@@ -1,6 +1,8 @@
 interface:
   display_name: "MonoDeck Workflow"
   short_description: "Manage MonoDeck repositories, worktree groups, and worktrees"
+  icon_small: "./assets/monodeck.png"
+  icon_large: "./assets/monodeck.png"
   default_prompt: "Use $mono-deck-workflow to show the repositories, worktree groups, and worktrees in this workspace."
 
 policy:
