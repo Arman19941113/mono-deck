@@ -215,14 +215,11 @@ struct SetupView: View {
 
   private func continueSetup() {
     guard setup.canContinueSetup, let root = setup.selectedWorkspace else { return }
-    let terminalPaths = model.terminalPathsForWorkspaceChange(to: root)
     guard
-      terminalPaths.isEmpty
-        || confirmEndingTerminalSessions(
-          model.text, paths: terminalPaths, action: .terminalEndSessionsAndSwitchWorkspace,
-          anchor: AuxiliaryWindowPlacement.Anchor(window: NSApp.keyWindow))
+      let paths = confirmWorkspaceSwitch(
+        model, to: root, anchor: { AuxiliaryWindowPlacement.Anchor(window: NSApp.keyWindow) })
     else { return }
-    setup.continueSetup(confirmedTerminalPaths: Set(terminalPaths)) {
+    setup.continueSetup(confirmedTerminalPaths: paths) {
       openWindow(id: "main")
       dismiss()
     }

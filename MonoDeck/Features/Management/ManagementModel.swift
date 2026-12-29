@@ -227,9 +227,7 @@ final class ManagementModel {
             progressPresentation = nil
             if Task.isCancelled { sheet = nil } else { presentError(error) }
           }
-          operations.finish(operationID)
-          session.startDetailPreload()
-          if presentation.quitPending { presentation.finishQuitIfPossible() }
+          finishBeforeMutation(operationID)
           return
         }
       }
@@ -266,9 +264,7 @@ final class ManagementModel {
             formError = text.string(.terminalCannotEndSessions)
             formErrorDetails = Git.sanitize(error.localizedDescription)
           }
-          operations.finish(operationID)
-          session.startDetailPreload()
-          if presentation.quitPending { presentation.finishQuitIfPossible() }
+          finishBeforeMutation(operationID)
           return
         }
       }
@@ -343,6 +339,13 @@ final class ManagementModel {
     }
     operations.attach(task, to: operationID)
   }
+
+  private func finishBeforeMutation(_ operationID: Int) {
+    operations.finish(operationID)
+    session.startDetailPreload()
+    presentation.finishQuitIfPossible()
+  }
+
   func add(_ url: String, displayName: String) {
     guard formSession?.action == .addRepository, sheet == .add else {
       presentError(WorkspaceActionIssue.workspaceChanged)

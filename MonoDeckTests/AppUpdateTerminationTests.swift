@@ -11,25 +11,18 @@ import Testing
     defer { fixture.remove() }
     let model = try makeModel(fixture)
     let cleanup = CleanupGate()
-    var started = false
     defer {
       cleanup.release()
       model.updates.cancel()
     }
-    model.updates.runInstallation { _ in
-      started = true
-      do { try await Task.sleep(for: .seconds(30)) } catch { await cleanup.wait() }
-    }
-    try await waitUntil { started }
+    try await cleanup.startInstallation(in: model.updates)
     let quit = QuitProbe()
-    let delegate = AppDelegate(terminate: quit.request)
-    quit.delegate = delegate
-    delegate.model = model
+    let delegate = quit.attach(to: model)
 
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
     let preparation = try #require(delegate.terminationTask)
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
-    try await waitUntil { cleanup.waiting }
+    try await eventually(timeout: .seconds(5)) { cleanup.waiting }
     #expect(model.presentation.quitPending && quit.replies.isEmpty)
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
     cleanup.release()
@@ -55,22 +48,17 @@ import Testing
     }
 
     let cleanup = CleanupGate()
-    var started = false
     defer {
       cleanup.release()
       model.updates.cancel()
     }
-    model.updates.runInstallation { _ in
-      started = true
-      do { try await Task.sleep(for: .seconds(30)) } catch { await cleanup.wait() }
-    }
-    try await waitUntil { started }
+    try await cleanup.startInstallation(in: model.updates)
     let quit = QuitProbe()
     let delegate = quit.attach(to: model)
 
     #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
     let preparation = try #require(delegate.terminationTask)
-    try await waitUntil { cleanup.waiting }
+    try await eventually(timeout: .seconds(5)) { cleanup.waiting }
     #expect(busy.inputSuspended && idle.inputSuspended)
     #expect(busy.stopCount == 0 && idle.stopCount == 0)
     idle.showsSidebarActivity = true
@@ -106,7 +94,7 @@ import Testing
       model.defaults.set(record.root, forKey: "workspace")
       model.workspace.record = record
       model.workspace.selection = .group("feature")
-      try await waitUntil { !model.workspace.detailLoading }
+      try await eventually(timeout: .seconds(5)) { !model.workspace.detailLoading }
       #expect(model.workspace.detail.changes?.isEmpty == true)
       let process = TerminalProcessStub()
       process.showsSidebarActivity = true
@@ -132,12 +120,14 @@ import Testing
       ]
       try JSONSerialization.data(withJSONObject: failure).write(
         to: prepared.failure, options: .atomic)
-      try await waitUntil { !updates.restartPending }
+      try await eventually(timeout: .seconds(5)) { !updates.restartPending }
       #expect(!model.presentation.quitPending && updates.error != nil)
-      try await waitUntil { fixture.helperHasExited(prepared) }
-      try await waitUntil { model.workspace.detail.changes?.map(\.path) == ["pending.txt"] }
+      try await eventually(timeout: .seconds(5)) { fixture.helperHasExited(prepared) }
+      try await eventually(timeout: .seconds(5)) {
+        model.workspace.detail.changes?.map(\.path) == ["pending.txt"]
+      }
       try await browsing.prepareEmptyGroup("added")
-      try await waitUntil { model.workspace.record?.groups["added"] != nil }
+      try await eventually(timeout: .seconds(5)) { model.workspace.record?.groups["added"] != nil }
 
       let retry = try fixture.prepared()
       updates.restart(afterPreparing: retry)
@@ -146,7 +136,9 @@ import Testing
       await (try #require(delegate.terminationTask)).value
       #expect(PathSafety.exists(retry.ready) && quit.replies == [.terminateNow, .terminateNow])
       AppUpdateInstaller().cancelHandoff(retry)
-      try await waitUntil { !updates.restartPending && fixture.helperHasExited(retry) }
+      try await eventually(timeout: .seconds(5)) {
+        !updates.restartPending && fixture.helperHasExited(retry)
+      }
       await model.workspace.stopReads()
     } catch {
       await model.workspace.stopReads()
@@ -187,20 +179,21 @@ import Testing
       updates: updates, terminal: terminal)
   }
 
-  private func waitUntil(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
-  }
-
   @MainActor private final class CleanupGate {
     private var continuation: CheckedContinuation<Void, Never>?
     private var released = false
     var waiting: Bool { continuation != nil }
 
-    func wait() async {
+    func startInstallation(in updates: AppUpdateModel) async throws {
+      var started = false
+      updates.runInstallation { _ in
+        started = true
+        do { try await Task.sleep(for: .seconds(30)) } catch { await self.wait() }
+      }
+      try await eventually(timeout: .seconds(5)) { started }
+    }
+
+    private func wait() async {
       guard !released else { return }
       await withCheckedContinuation { continuation = $0 }
     }

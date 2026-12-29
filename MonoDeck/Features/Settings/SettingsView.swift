@@ -191,14 +191,9 @@ struct SettingsView: View {
           prompt: model.text.string(.uiOpen)), model.canChangeWorkspace
       else { return }
       let root = PathSafety.canonical(url)
-      let terminalPaths = model.terminalPathsForWorkspaceChange(to: root)
-      guard
-        terminalPaths.isEmpty
-          || confirmEndingTerminalSessions(
-            model.text, paths: terminalPaths, action: .terminalEndSessionsAndSwitchWorkspace,
-            anchor: terminalConfirmationAnchor())
+      guard let paths = confirmWorkspaceSwitch(model, to: root, anchor: terminalConfirmationAnchor)
       else { return }
-      confirmedTerminalPaths = Set(terminalPaths)
+      confirmedTerminalPaths = paths
       openingWorkspaceURL = root
     }
   }

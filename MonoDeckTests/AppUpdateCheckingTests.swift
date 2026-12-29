@@ -41,12 +41,12 @@ import Testing
 
     model.check()
     try #require(model.checking)
-    try await waitUntil { !model.checking }
+    try await eventually(timeout: .seconds(5)) { !model.checking }
     #expect(model.update?.version == "99.0.0" && !model.automaticUpdatePending)
     #expect(try fixture.preferences().lastUpdateCheck != nil)
     model.check()
     try #require(model.checking)
-    try await waitUntil { !model.checking }
+    try await eventually(timeout: .seconds(5)) { !model.checking }
     #expect(model.error == nil && !model.automaticUpdatePending)
   }
 
@@ -60,7 +60,7 @@ import Testing
     let now = Date()
     model.checkAutomatically(now: now)
     try #require(model.checking)
-    try await waitUntil { !model.checking }
+    try await eventually(timeout: .seconds(5)) { !model.checking }
     #expect(model.automaticUpdatePending && model.phase == .available)
     #expect(
       model.update?.releaseURL.absoluteString
@@ -80,7 +80,7 @@ import Testing
     relaunched.windowClosed()
     relaunched.checkAutomatically(now: now.addingTimeInterval(24 * 60 * 60))
     try #require(relaunched.checking)
-    try await waitUntil { !relaunched.checking }
+    try await eventually(timeout: .seconds(5)) { !relaunched.checking }
     #expect(relaunched.automaticUpdatePending)
   }
 
@@ -97,13 +97,13 @@ import Testing
     let now = Date()
     model.checkAutomatically(now: now)
     try #require(model.checking)
-    try await waitUntil { !model.checking }
+    try await eventually(timeout: .seconds(5)) { !model.checking }
     #expect(model.update == nil && model.error == nil && !model.automaticUpdatePending)
     model.checkAutomatically(now: now.addingTimeInterval(60))
     #expect(!model.checking)
     if response == "failure" {
       model.check()
-      try await waitUntil { !model.checking }
+      try await eventually(timeout: .seconds(5)) { !model.checking }
       #expect(model.error == model.text.message(.githubRequestFailedHTTPPleaseTryAgainLater(503)))
     }
   }
@@ -121,7 +121,7 @@ import Testing
     if manual {
       model.check()
       try #require(model.checking)
-      try await waitUntil { !model.checking }
+      try await eventually(timeout: .seconds(5)) { !model.checking }
       #expect(model.update != nil && !model.automaticUpdatePending)
     } else {
       model.automaticallyChecksForUpdates = false
@@ -169,14 +169,6 @@ import Testing
     configuration.protocolClasses = [UpdateCheckProtocol.self]
     configuration.httpAdditionalHeaders = ["X-MonoDeck-Test-Response": response]
     return URLSession(configuration: configuration)
-  }
-
-  private func waitUntil(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
   }
 }
 

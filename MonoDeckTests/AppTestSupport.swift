@@ -16,10 +16,11 @@ import Testing
 }
 
 @MainActor func eventually(
+  timeout: Duration = .seconds(10),
   diagnostics: @autoclosure () -> String = "", sourceLocation: SourceLocation = #_sourceLocation,
   _ condition: () -> Bool
 ) async throws {
-  let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+  let deadline = ContinuousClock.now.advanced(by: timeout)
   while !condition(), ContinuousClock.now < deadline {
     try await Task.sleep(for: .milliseconds(10))
   }

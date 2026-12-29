@@ -536,9 +536,7 @@ import Testing
           #expect(PathSafety.exists(stopped))
         default:
           let quit = QuitProbe()
-          let delegate = AppDelegate(terminate: quit.request)
-          quit.delegate = delegate
-          delegate.model = model
+          let delegate = quit.attach(to: model)
           #expect(delegate.applicationShouldTerminate(.shared) == .terminateCancel)
           await delegate.terminationTask?.value
           #expect(quit.replies == [.terminateNow])

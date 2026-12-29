@@ -274,22 +274,26 @@ import SwiftUI
   }
 }
 
-@MainActor func confirmEndingTerminalSessions(
-  _ text: InterfaceText, paths: [String], action: LocalizedStringResource,
-  anchor: AuxiliaryWindowPlacement.Anchor? = nil
-) -> Bool {
+@MainActor func confirmWorkspaceSwitch(
+  _ model: AppModel, to root: URL, anchor: () -> AuxiliaryWindowPlacement.Anchor?
+) -> Set<String>? {
+  let paths = model.terminalPathsForWorkspaceChange(to: root)
+  guard !paths.isEmpty else { return [] }
+  let text = model.text
+  let action = text.string(.terminalEndSessionsAndSwitchWorkspace)
+  let placement = anchor()
   let alert = NSAlert()
   alert.alertStyle = .warning
-  alert.messageText = text.string(action)
+  alert.messageText = action
   alert.informativeText =
     text.string(.terminalSessionsWillEnd) + "\n\n" + paths.joined(separator: "\n")
-  let confirm = alert.addButton(withTitle: text.string(action))
+  let confirm = alert.addButton(withTitle: action)
   confirm.hasDestructiveAction = true
   confirm.keyEquivalent = ""
   let cancel = alert.addButton(withTitle: text.string(.uiCancel))
   cancel.keyEquivalent = "\u{1b}"
 
-  let observer = anchor.map { anchor in
+  let observer = placement.map { anchor in
     alert.layout()
     let window = alert.window
     // AppKit positions the alert as it opens. Center it once that placement is set.
@@ -302,5 +306,5 @@ import SwiftUI
   defer {
     if let observer { NotificationCenter.default.removeObserver(observer) }
   }
-  return alert.runModal() == .alertFirstButtonReturn
+  return alert.runModal() == .alertFirstButtonReturn ? Set(paths) : nil
 }

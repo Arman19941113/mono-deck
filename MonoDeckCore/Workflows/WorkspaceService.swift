@@ -27,14 +27,9 @@ public struct WorkspaceService: Sendable {
     try checkCancellation()
     let root = PathSafety.canonical(url)
     try store.checkBoundary(root)
-    let existing = PathSafety.exists(store.recordURL(root))
-    guard existing || !requireExistingRecord else {
-      throw MonoDeckError(
-        "workspace-record-missing", .workspaceRecordIsMissing(store.recordURL(root).path))
-    }
-    if existing { _ = try store.load(root) }
+    let existing = try recordForOpening(root, required: requireExistingRecord)
     _ = try await checkCandidate(
-      root, hasRecord: existing, recoverUnregisteredResources: recoverUnregisteredResources)
+      root, hasRecord: existing != nil, recoverUnregisteredResources: recoverUnregisteredResources)
     return root
   }
 
@@ -59,17 +54,14 @@ public struct WorkspaceService: Sendable {
     do {
       let lease = try await store.lock(root)
       defer { lease.unlock() }
-      let existing = PathSafety.exists(store.recordURL(root))
-      guard existing || !requireExistingRecord else {
-        throw MonoDeckError(
-          "workspace-record-missing", .workspaceRecordIsMissing(store.recordURL(root).path))
-      }
-      var record = existing ? try store.load(root) : WorkspaceRecord(root: root.path)
+      let existing = try recordForOpening(root, required: requireExistingRecord)
+      var record = existing ?? WorkspaceRecord(root: root.path)
       var stash: String?
       var pendingCommitPaths: [String] = []
       do {
         let recovered = try await checkCandidate(
-          root, hasRecord: existing, recoverUnregisteredResources: recoverUnregisteredResources)
+          root, hasRecord: existing != nil,
+          recoverUnregisteredResources: recoverUnregisteredResources)
         progress(.init(root.path, .openingWorkspace))
         if !PathSafety.exists(root.appending(path: ".git")) {
           _ = try await git.run(["init"], at: root)
@@ -134,7 +126,7 @@ public struct WorkspaceService: Sendable {
             item.effects.append(.init("save-workspace-record", store.recordURL(root).path))
           }
         }
-        if !existing && recovered == nil {
+        if existing == nil && recovered == nil {
           progress(.init(root.path, .saving, cancellable: false))
           try persist(record, into: &record)
           item.effects.append(.init("save-workspace-record", store.recordURL(root).path))
@@ -196,6 +188,11 @@ public struct WorkspaceService: Sendable {
     var record = try store.load(root)
     _ = try await validateAndClean(&record)
     return record
+  }
+
+  private func recordForOpening(_ root: URL, required: Bool) throws -> WorkspaceRecord? {
+    guard required || PathSafety.exists(store.recordURL(root)) else { return nil }
+    return try store.load(root)
   }
 
   private func checkCandidate(_ root: URL, hasRecord: Bool, recoverUnregisteredResources: Bool)

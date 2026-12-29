@@ -229,9 +229,7 @@ import Testing
       in: record.groupURL("feature"), workspace: record.rootURL, resource: .group("feature"),
       process: process)
     let quit = QuitProbe()
-    let delegate = AppDelegate(terminate: quit.request)
-    quit.delegate = delegate
-    delegate.model = model
+    let delegate = quit.attach(to: model)
     var handoff: AppRelaunch?
     var handoffPID: Int32?
     defer { if let handoff { helperExited = clean(handoff, pid: handoffPID, using: relauncher) } }
