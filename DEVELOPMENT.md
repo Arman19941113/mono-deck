@@ -58,6 +58,8 @@ Install Task 3 and full Xcode with its command line tools. Run [tasks](Taskfile.
 | `task verify -- --mock linked-worktree-selected` | Check process launch only, print the PID, and leave the app running. |
 | `task run` | Launch the development build. Add `-- --reset` to clear the saved workspace selection. |
 
+- In `feature-store-pickup`, the mock opens `order-service` with 5 changes. Select `inventory-service` (80 changes) or `ios-client` (160 changes) to check scrolling in **Changes**. The [sample files](script/fixtures/) are applied after the example commits.
+- Update all worktrees from the default branch to see `fix-overselling/inventory-service` rebase onto `origin/main` and `feature-store-pickup/macos-client` skip the update because HEAD is detached.
 - Append `-- --mock linked-worktree-selected` to `task debug`, `task logs`, or `task telemetry` for isolation. Enter `run` in LLDB. Ctrl-C stops the PID-scoped log stream only. [Clean up temporary instances](#cleaning-up-temporary-instances) after verification.
 - Inspect commands with `task --dry --verbose <task>`. For full [build output](script/build_and_run.sh), use `task debug -- --mock linked-worktree-selected --verbose`. Set `MONO_DECK_DERIVED_DATA_PATH` to isolate build artifacts.
 - Task builds, tests, and packaging approve the [pinned SwiftTerm plugin](script/swiftpm_plugins.json) in a temporary Xcode profile. In Xcode, approve `SwiftTermBuildInfoPlugin` when prompted. Review the plugin and update its fingerprint alongside `Package.resolved` when upgrading SwiftTerm.

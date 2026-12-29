@@ -291,6 +291,9 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
   let preferences: AppPreferences
   @ViewBuilder var terminalContent: () -> TerminalContent
   private let rowHeight = DesignStyle.workspaceRowHeight
+  private let preRenderLimit = 250
+  private let batchSize = 8
+  @State private var preparedRows = 24
   @State private var topChangePath: String?
   @State private var topCommitID: String?
   private var text: InterfaceText { preferences.text }
@@ -345,19 +348,63 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
 
   private func changeList(_ changes: [FileChange]) -> some View {
     let rows = presentation.changeRows(changes, collapsed: workspace.details.collapsedPaths)
-    return ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        ForEach(rows) { row in
-          changeRow(row.node, depth: row.depth)
+    let verticalPadding: CGFloat = 8
+    let preparing = rows.count <= preRenderLimit && preparedRows < rows.count
+    return ScrollViewReader { proxy in
+      ScrollView {
+        changeStack(rows)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, 6)
+          .padding(.trailing, 12)
+          .padding(.vertical, verticalPadding)
+      }
+      // Keep up with a tall window or a jump ahead of the next batch.
+      .onScrollGeometryChange(for: Int.self) { geometry in
+        preparing ? Int(ceil(geometry.visibleRect.maxY / rowHeight)) : 0
+      } action: { _, end in
+        if end > preparedRows {
+          preparedRows = min(rows.count, end + batchSize)
         }
       }
-      .scrollTargetLayout()
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.leading, 6)
-      .padding(.trailing, 12)
-      .padding(.vertical, 8)
+      // Record the top row without feeding a scroll position binding back into the list.
+      .onScrollGeometryChange(for: String?.self) { geometry in
+        let offset = geometry.contentOffset.y - verticalPadding
+        let index = Int((offset / rowHeight).rounded())
+        guard index > 0, rows.indices.contains(index) else { return nil }
+        return rows[index].id
+      } action: { previous, path in
+        // The initial layout must not overwrite the path saved before switching tabs.
+        if previous != path { topChangePath = path }
+      }
+      .task {
+        guard let topChangePath else { return }
+        if preparing { preparedRows = rows.count }
+        // The first LazyVStack layout can reset a scroll request made during onAppear.
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo(topChangePath, anchor: .top)
+      }
     }
-    .scrollPosition(id: $topChangePath, anchor: .top)
+  }
+
+  @ViewBuilder private func changeStack(_ rows: [ChangeNode.Row]) -> some View {
+    let preRender = rows.count <= preRenderLimit
+    let content = ForEach(rows.prefix(preRender ? preparedRows : rows.count)) { row in
+      ChangeTreeRow(workspace: workspace, row: row)
+    }
+    if preRender {
+      VStack(alignment: .leading, spacing: 0) { content }
+        // Reserve the full scroll range while building rows beyond the first screen in batches.
+        .frame(height: CGFloat(rows.count) * rowHeight, alignment: .top)
+        .task(id: rows.count) {
+          while preparedRows < rows.count {
+            do { try await Task.sleep(for: .milliseconds(12)) } catch { return }
+            preparedRows = min(rows.count, preparedRows + batchSize)
+          }
+        }
+    } else {
+      LazyVStack(alignment: .leading, spacing: 0) { content }
+    }
   }
 
   private func commitList(_ commits: [GitCommit]) -> some View {
@@ -401,12 +448,21 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
       .scrollPosition(id: $topCommitID, anchor: .top)
     }
   }
+}
 
-  private func changeRow(_ node: ChangeNode, depth: Int) -> some View {
+private struct ChangeTreeRow: View {
+  let workspace: WorkspaceModel
+  let row: ChangeNode.Row
+
+  var body: some View {
+    let node = row.node
+    let indent = CGFloat(row.depth) * DesignStyle.workspaceIndent
     let path = node.change?.originalPath.map { "\($0) → \(node.id)" } ?? node.id
-    let staged = node.change.flatMap { text.fileStatusHelp($0, staged: true) }
-    let unstaged = node.change.flatMap { text.fileStatusHelp($0, staged: false) }
-    return HStack(spacing: 0) {
+    let text = workspace.text
+    let labels = node.change.map {
+      workspace.details.presentationCache.fileStatusLabels($0, text: text)
+    }
+    HStack(spacing: 0) {
       if node.children != nil {
         let expanded = !workspace.details.collapsedPaths.contains(node.id)
         Button {
@@ -419,30 +475,30 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(text.disclosureLabel(node.name, expanded: expanded))
-      } else {
-        Color.clear.frame(width: 20, height: 20)
       }
-      HStack(spacing: 6) {
-        if let change = node.change {
-          if let staged { status(change.index, conflict: change.conflict, label: staged) }
-          if let unstaged { status(change.workingTree, conflict: change.conflict, label: unstaged) }
-        } else {
-          DesignIcon(name: "ChangeTreeFolder")
+      if let change = node.change {
+        let conflict = change.conflict
+        if let staged = labels?.staged {
+          status(change.index, conflict: conflict, label: staged)
         }
-        Text(node.name).font(.system(size: 13)).lineLimit(1).help(path)
-        Spacer(minLength: 0)
+        if let unstaged = labels?.unstaged {
+          status(change.workingTree, conflict: conflict, label: unstaged)
+        }
+      } else {
+        DesignIcon(name: "ChangeTreeFolder").padding(.trailing, 6)
       }
-    }.padding(.leading, CGFloat(depth) * DesignStyle.workspaceIndent).frame(height: rowHeight)
-      .accessibilityElement(children: .contain)
-      .accessibilityLabel([path, staged, unstaged].compactMap { $0 }.joined(separator: "\n"))
-      .contextMenu {
-        Button(preferences.text.string(.uiRevealInFinder), image: .DesignIcons.revealInFinder) {
-          if let url = safeChangedPath(node.id) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-          }
-        }.labelStyle(.titleAndIcon).textSelection(.disabled).disabled(
-          safeChangedPath(node.id) == nil)
-      }
+      Text(node.name).font(.system(size: 13)).lineLimit(1).help(path)
+    }
+    .padding(.leading, indent + (node.children == nil ? 20 : 0))
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(height: DesignStyle.workspaceRowHeight)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(
+      [path, labels?.staged, labels?.unstaged].compactMap { $0 }.joined(separator: "\n")
+    )
+    .contextMenu {
+      RevealChangeButton(workspace: workspace, relativePath: node.id)
+    }
   }
 
   private func status(_ value: String, conflict: Bool, label: String) -> some View {
@@ -461,13 +517,28 @@ private struct GitBrowserPanelContent<TerminalContent: View>: View {
     }
     .help(label)
     .accessibilityLabel(label)
+    .padding(.trailing, 6)
+  }
+}
+
+// SwiftUI builds the menu closure with each row, but evaluates this view when the menu opens.
+private struct RevealChangeButton: View {
+  let workspace: WorkspaceModel
+  let relativePath: String
+
+  var body: some View {
+    Button(workspace.text.string(.uiRevealInFinder), image: .DesignIcons.revealInFinder) {
+      if let url = safeChangedPath {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      }
+    }.labelStyle(.titleAndIcon).textSelection(.disabled).disabled(safeChangedPath == nil)
   }
 
-  private func safeChangedPath(_ relative: String) -> URL? {
-    guard let root = workspace.currentURL, !relative.hasPrefix("/"),
-      !relative.split(separator: "/").contains("..")
+  private var safeChangedPath: URL? {
+    guard let root = workspace.currentURL, !relativePath.hasPrefix("/"),
+      !relativePath.split(separator: "/").contains("..")
     else { return nil }
-    let path = root.appending(path: relative)
+    let path = root.appending(path: relativePath)
     let real = PathSafety.canonical(path)
     guard real.path.hasPrefix(PathSafety.canonical(root).path + "/"), PathSafety.exists(path) else {
       return nil

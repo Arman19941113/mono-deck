@@ -23,10 +23,14 @@
           readySelection == mock.initialSelection
             && model.workspace.selection == mock.initialSelection)
         #expect(
-          model.workspace.detail.changes?.isEmpty == false
+          model.workspace.detail.changes?.count == 5
             && model.workspace.detail.uniqueCommits?.isEmpty == false)
         #expect(model.workspace.detail.behindCommits?.isEmpty == false)
         #expect(model.workspace.detail.remoteBehindCommits?.count == 2)
+        for (repository, count) in [("inventory-service", 80), ("ios-client", 160)] {
+          let member = record.memberURL("feature-store-pickup", repository)
+          #expect(try await model.service.git.changes(at: member).count == count)
+        }
         let resources = record.registeredResources
         #expect(
           resources.allSatisfy {
@@ -54,6 +58,20 @@
             ["ls-remote", "--symref", "--", remote.url, "HEAD"], at: record.rootURL
           ).text.contains("refs/heads/main"))
       }
+    }
+
+    @Test func mockBranchUpdatesStillExerciseRebaseAndDetachedHead() async throws {
+      let fixture = try await MockWorkspacePreparation.prepare()
+      defer { fixture.remove() }
+      let result = await fixture.service.updateBranches(
+        at: fixture.root, command: .fromDefaultBranch, scope: .worktrees)
+      let inventory = Resource.member(
+        groupName: "fix-overselling", repositoryID: "inventory-service")
+      let macOS = Resource.member(groupName: "feature-store-pickup", repositoryID: "macos-client")
+      let rebased = try #require(result.items.first { $0.resource == inventory })
+      let detached = try #require(result.items.first { $0.resource == macOS })
+      #expect(rebased.status == .success && rebased.data?["disposition"] == "rebased", "\(rebased)")
+      #expect(detached.reasonCode == "detached-head", "\(detached)")
     }
 
     @Test func mockPreviewShowsActivityAndQuitsWithBothDemoAndUserTasks() async throws {

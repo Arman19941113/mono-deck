@@ -2,6 +2,12 @@ import AppKit
 import MonoDeckCore
 
 @MainActor final class GitBrowserPresentation {
+  private struct FileStatus: Hashable {
+    let index: String
+    let workingTree: String
+    let locale: AppLocale
+  }
+
   struct CommitRow: Identifiable {
     let commit: GitCommit
     let date: String
@@ -21,6 +27,7 @@ import MonoDeckCore
   private var tree: [ChangeNode] = []
   private var collapsed: Set<String>?
   private var rows: [ChangeNode.Row] = []
+  private var statusLabels: [FileStatus: (staged: String?, unstaged: String?)] = [:]
   private var uniqueCommits: [GitCommit]?
   private var locale: AppLocale?
   private var timeZone: String?
@@ -43,6 +50,19 @@ import MonoDeckCore
       diagnostics?.record("presentation.change-rows")
     }
     return rows
+  }
+
+  func fileStatusLabels(_ change: FileChange, text: InterfaceText) -> (
+    staged: String?, unstaged: String?
+  ) {
+    // Localizing each status can reload the strings table as rows enter the viewport.
+    let key = FileStatus(index: change.index, workingTree: change.workingTree, locale: text.locale)
+    if let labels = statusLabels[key] { return labels }
+    let labels = (
+      text.fileStatusHelp(change, staged: true), text.fileStatusHelp(change, staged: false)
+    )
+    statusLabels[key] = labels
+    return labels
   }
 
   func commitRows(

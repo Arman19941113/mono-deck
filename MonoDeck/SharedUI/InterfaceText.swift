@@ -12,8 +12,10 @@ struct InterfaceText {
 
   func number(_ value: Int) -> String { value.formatted(.number.locale(locale.locale)) }
 
-  func disclosureLabel(_ name: String, expanded: Bool) -> String {
-    string(expanded ? .uiCollapseItem(name) : .uiExpandItem(name))
+  func disclosureLabel(_ name: String, expanded: Bool) -> LocalizedStringResource {
+    var label: LocalizedStringResource = expanded ? .uiCollapseItem(name) : .uiExpandItem(name)
+    label.locale = locale.locale
+    return label
   }
 
   func message(_ error: Error) -> String {

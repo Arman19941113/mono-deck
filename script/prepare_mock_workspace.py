@@ -156,11 +156,22 @@ def generate(directory, jobs):
     git(root, "worktree", "add", "--quiet", "-b", group, str(destination), "HEAD")
     for name in members:
       git(root / "repositories" / name, "worktree", "add", "--quiet", "-b", group, str(destination / name), "origin/main")
-  order_changes(root / "worktrees/feature-store-pickup/order-service", git, commit)
+  pickup = root / "worktrees/feature-store-pickup"
+  order_changes(pickup / "order-service", git, commit)
   order_base_updates(directory, git)
-  write(root / "worktrees/feature-store-pickup/storefront-web/src/pickup.ts",
+  inventory = pickup / "inventory-service"
+  write(inventory / "docs/pickup-stock.md", "# Pickup stock\n\nReserve stock at the selected pickup location.\n")
+  commit(inventory, "docs(inventory): document pickup stock reservations", "2026-08-30T10:00:00Z")
+  write(pickup / "storefront-web/src/pickup.ts",
         "export function pickupMessage(location: string): string {\n  return `Ready for pickup at ${location}`;\n}\n")
   prepare_worktree_update_examples(directory, git, commit)
+  for name in ("inventory-service", "ios-client"):
+    fixture = Path(__file__).parent / "fixtures" / f"{name}.json"
+    for relative, contents in json.loads(fixture.read_text(encoding="utf-8")).items():
+      path = Path(relative)
+      if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"Expected a path inside {name}: {path}")
+      write(pickup / name / path, contents)
   record = {"version": 2, "root": str(root), "repositories": [{"url": f"https://example.invalid/{name}.git"} for name in REPOSITORIES],
             "groups": {name: {"branch-name": name, "created-at": "2026-08-30T00:00:00Z", "repository-ids": members} for name, members in GROUPS.items()}}
   identity = unicodedata.normalize("NFC", str(root))
@@ -180,14 +191,14 @@ def prepare_worktree_update_examples(directory, git, commit):
   commit(root, "docs: add a shared review checklist", "2026-08-31T10:00:00Z")
   write(overselling / "review-notes.md", "# Review notes\n\nReproduce the concurrent checkout case.\n")
 
-  inventory_member = pickup / "inventory-service"
-  write(inventory_member / "docs/pickup-stock.md", "# Pickup stock\n\nReserve stock at the selected pickup location.\n")
-  commit(inventory_member, "docs(inventory): document pickup stock reservations", "2026-08-30T10:00:00Z")
+  inventory_member = overselling / "inventory-service"
+  write(inventory_member / "docs/reservation-retries.md", "# Reservation retries\n\nReuse the reservation ID when retrying a checkout.\n")
+  commit(inventory_member, "docs(inventory): clarify reservation retries", "2026-08-30T11:00:00Z")
   inventory_source = directory / "sources/inventory-service"
   write(inventory_source / "docs/reconciliation.md", "# Stock reconciliation\n\nReview inventory levels at the end of each day.\n")
   commit(inventory_source, "docs(inventory): add stock reconciliation guidance", "2026-08-31T10:10:00Z")
   publish_mock_base(directory, "inventory-service", git)
-  git(pickup / "ios-client", "switch", "--quiet", "--detach")
+  git(pickup / "macos-client", "switch", "--quiet", "--detach")
 
 
 def order_changes(path, git, commit):
