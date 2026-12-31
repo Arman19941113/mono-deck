@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.4.0] - 2026-12-31
+
+### Added
+
+- Split a terminal pane to the right with **⌘D** or down with **⌘⇧D**. New panes inherit the shell’s current directory when available. The **Terminal** badge counts panes running foreground tasks.
+- Sidebar arrows flag checkouts behind the default branch or the same-named branch on `origin`. Press **⌘R** to fetch both branches for the selected checkout without changing local branches or files.
+- Open a checkout in **Orca** from the toolbar. MonoDeck registers it with Orca if needed.
+
+### Changed
+
+- **Branch updates now act on the checked-out branch**, including in repositories. To update the local default branch, check it out first. Choose the default or same-named branch on `origin` as the source for one checkout, a group, or a whole sidebar section.
+- Updates fast-forward when possible and may rebase diverged branches if a force push can be avoided. Resolve or abort a conflicted rebase in the affected worktree. Cancelling a batch leaves completed updates in place.
+- **Quitting or restarting now stops foreground terminal tasks without confirmation.** Detached jobs may keep running.
+- The workspace home guides you through adding your first repository. The window title follows your selection, and batch results show each item’s status.
+- Large change lists load in batches, and long commit histories scroll more smoothly.
+
+### Fixed
+
+- The sidebar divider stays adjustable at the minimum window width.
+
 ## [1.3.1] - 2026-12-18
 
 ### Changed
